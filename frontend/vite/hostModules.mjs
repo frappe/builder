@@ -86,13 +86,45 @@ export default function hostModules({ root, configFile }) {
 		),
 	});
 
-	const builtUrl = (bundle, file) => {
+	const getEntryChunk = (bundle, file) => {
 		const entry = path.resolve(root, file);
 		const chunk = Object.values(bundle).find(
 			(output) => output.type === "chunk" && output.facadeModuleId === entry,
 		);
 		if (!chunk) throw new Error(`[builder-host-modules] the build has no chunk for ${file}`);
-		return `${base}${chunk.fileName}`;
+		return chunk;
+	};
+
+	const builtUrl = (bundle, file) => `${base}${getEntryChunk(bundle, file).fileName}`;
+
+	/** The CSS a chunk and its static imports bring, such as frappe-ui/list's structural styles. */
+	const getChunkCss = (bundle, chunk, seen = new Set()) => {
+		if (seen.has(chunk.fileName)) return [];
+		seen.add(chunk.fileName);
+		const imported = chunk.imports.map((fileName) => bundle[fileName]).filter(Boolean);
+		return [
+			...(chunk.viteMetadata?.importedCss ?? []),
+			...imported.flatMap((child) => getChunkCss(bundle, child, seen)),
+		];
+	};
+
+	/**
+	 * An import map loads scripts only, and a module's CSS loads with the import that Vite
+	 * writes for it. A plugin imports a host module by its bare name, so the page links the
+	 * CSS of the shared modules that the editor's own entry does not link already.
+	 */
+	const hostStylesheets = (bundle, html) => {
+		const seen = new Set();
+		const files = Object.values(HOST_MODULES).flatMap((file) =>
+			getChunkCss(bundle, getEntryChunk(bundle, file), seen),
+		);
+		return [...new Set(files)]
+			.filter((fileName) => !html.includes(fileName))
+			.map((fileName) => ({
+				tag: "link",
+				attrs: { rel: "stylesheet", href: `${base}${fileName}` },
+				injectTo: "head",
+			}));
 	};
 
 	const importMap = (bundle) => ({
@@ -133,13 +165,14 @@ export default function hostModules({ root, configFile }) {
 			order: "post",
 			// before every module script, or the browser ignores the map. Indented, so the
 			// page's Jinja never meets a "}}"
-			handler: (_html, { bundle }) => [
+			handler: (html, { bundle }) => [
 				{
 					tag: "script",
 					attrs: { type: "importmap" },
 					children: JSON.stringify(importMap(bundle), null, "\t"),
 					injectTo: "head-prepend",
 				},
+				...(bundle ? hostStylesheets(bundle, html) : []),
 			],
 		},
 	};
