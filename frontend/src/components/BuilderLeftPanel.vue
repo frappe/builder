@@ -77,6 +77,11 @@ const PANEL_MIN_WIDTH = 200;
 const activeTab = computed(() => tabs.value.find((tab) => tab.name === builderStore.leftPanelActiveTab));
 const minWidth = computed(() => Math.max(PANEL_MIN_WIDTH, activeTab.value?.minWidth ?? 0));
 
+// an open tab whose condition ended, or whose plugin was removed, gives way to the layers
+watch(activeTab, (tab, before) => {
+	if (!tab && before?.name === builderStore.leftPanelActiveTab) builderStore.leftPanelActiveTab = "Layers";
+});
+
 // widen the stored width rather than only the drawn one: the canvas is laid out from it
 watch(
 	minWidth,
