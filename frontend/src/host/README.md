@@ -15,7 +15,7 @@ Every other module under `src/` is reachable as `builder/internal/<path>`, with 
 
 `frontend/vite/hostModules.mjs` makes each module a build entry and writes the import map. An entry per module would make the bundler split the editor much more finely, so the editor would load several times as many files at startup. So the plugin first runs a quiet build without the internal entries, and pins each module to the chunk that build gives it. Each internal entry then only re-exports from the editor's usual chunks, and the editor loads what it loaded before.
 
-An import map loads scripts only. So the editor page also links the CSS of the modules in the table, such as `frappe-ui/list`'s grid styles, when the editor's own entry does not link it already. Without that link, a plugin's list has no columns in a production build. The Vite dev server injects the CSS itself, so the dev server does not show the problem.
+An import map loads scripts only. So the editor page lists, in `<script type="application/json" id="builder-host-css">`, the CSS of each module in the table that the editor's own entry does not link already, such as `frappe-ui/list`'s grid styles. Each of those modules links its own CSS from that list when a plugin first imports it, so an editor with no plugin loads none of it. Without it, a plugin's list has no columns in a production build. The Vite dev server injects the CSS itself, so the dev server does not show the problem.
 
 `builder.ts` is the stable surface. A change to its exports breaks plugins, so keep `frontend/plugin-sdk/types/builder.d.ts` in step with it.
 
