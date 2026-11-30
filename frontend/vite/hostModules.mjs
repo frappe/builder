@@ -100,7 +100,7 @@ export default function hostModules({ root, configFile }) {
 
 	const builtUrl = (bundle, file) => `${base}${getEntryChunk(bundle, file).fileName}`;
 
-	/** The CSS a chunk and its static imports bring, such as frappe-ui/list's structural styles. */
+	/** The CSS files of a chunk and of the chunks that it imports statically. */
 	const getChunkCss = (bundle, chunk, seen = new Set()) => {
 		if (seen.has(chunk.fileName)) return [];
 		seen.add(chunk.fileName);
@@ -112,11 +112,10 @@ export default function hostModules({ root, configFile }) {
 	};
 
 	/**
-	 * An import map loads scripts only, and a module's CSS loads with the import that Vite
-	 * writes for it. A plugin imports a host module by its bare name, so the page lists, for
-	 * each shared module, the CSS that the editor's own entry does not link already. The
-	 * module links it when a plugin first imports it (see `linkOwnCss`), so an editor with no
-	 * plugin loads none of it.
+	 * An import map loads scripts, not stylesheets, and Vite links CSS only through the imports
+	 * that it writes. A plugin imports a shared module by its bare name, so this map gives, for
+	 * each shared module, the CSS that the editor page does not already link. The module links
+	 * that CSS when it is first imported (see `linkOwnCss`).
 	 */
 	const hostCssMap = (bundle, html) =>
 		Object.fromEntries(
@@ -132,8 +131,9 @@ export default function hostModules({ root, configFile }) {
 		);
 
 	/**
-	 * Code each shared module runs when imported: link the CSS the page lists for it. It names
-	 * the module, never a built file, so a module's hash still follows its own code.
+	 * The code that a shared module runs when it is first imported. It links the CSS that the
+	 * page lists for the module. The code names the module, not a built file, so the hash of
+	 * the module still follows its own code.
 	 */
 	const linkOwnCss = (name) => `
 ;(() => {

@@ -52,9 +52,10 @@ export default defineConfig({
 	build: {
 		chunkSizeWarningLimit: 1500,
 		target: "es2015",
-		// the CSS target follows `target` unless set, and es2015 lowers logical properties (padding-inline-start)
-		// to padding-left with :lang() fallbacks, which raises their specificity: frappe-ui's list rows then beat
-		// the overrides meant for them. The editor needs import maps, so no browser it runs in lacks them
+		// Vite uses `target` for CSS too, unless `cssTarget` is set. For an old target, it changes logical
+		// properties into physical properties with :lang() selectors, which have a higher specificity than
+		// the source rules. Then a rule that overrides one of them can stop working. The editor needs
+		// import maps, and all browsers with import maps support logical properties.
 		cssTarget: ["chrome89", "edge89", "firefox108", "safari16.4"],
 	},
 	resolve: {
