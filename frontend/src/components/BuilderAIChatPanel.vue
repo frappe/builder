@@ -226,7 +226,7 @@
 							v-else-if="message.metadata?.status === 'pending_action'"
 							class="mt-2 w-full rounded-6 border border-outline-gray-2 bg-surface-gray-1 p-3">
 							<p class="text-p-sm font-medium text-ink-gray-8">
-								{{ pendingPreview(message.metadata) }}
+								{{ pendingPreview(message) }}
 							</p>
 							<div v-if="message.id === lastMessageId" class="mt-2.5 flex gap-2">
 								<Button
@@ -631,7 +631,8 @@ function fieldNames(fields: any[]): string {
 		.join(", ");
 }
 
-function pendingPreview(m: Record<string, any>): string {
+function pendingPreview(message: ChatMessage): string {
+	const m = message.metadata || {};
 	const p = m.payload || {};
 	const fields = fieldNames(p.fields);
 	switch (m.kind) {
@@ -643,12 +644,13 @@ function pendingPreview(m: Record<string, any>): string {
 			const n = (p.rows || []).length;
 			return `Add ${n} sample ${n === 1 ? "record" : "records"} to “${p.doctype}”.`;
 		}
-		case "global_settings":
+		case "edit_global_settings":
 			return `Update site-wide code (${Object.keys(p).join(", ")}). This loads on every page.`;
-		case "home_page":
+		case "set_home_page":
 			return `Make “/${String(p.route || "").replace(/^\//, "")}” the site's home page.`;
 		default:
-			return "Confirm this change?";
+			// an app's tool: the summary its needs_approval wrote
+			return message.content || "Confirm this change?";
 	}
 }
 
@@ -658,8 +660,8 @@ const APPLY_LABELS: Record<string, string> = {
 	create_doctype: "Create it",
 	connect_form: "Connect form",
 	seed_sample_data: "Add records",
-	home_page: "Set home page",
-	global_settings: "Apply",
+	set_home_page: "Set home page",
+	edit_global_settings: "Apply",
 };
 const applyLabel = (m: Record<string, any> = {}) => APPLY_LABELS[m.kind || ""] || "Apply";
 const builderStore = useBuilderStore();

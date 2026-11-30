@@ -53,7 +53,7 @@ class TestReach(FrappeTestCase):
 		return doc.name
 
 	def context(self, page_id: str, *hooks) -> str:
-		with hosting_hooks(builder_agent_tools=list(hooks or [page_tools])):
+		with hosting_hooks(builder_allowed_agent_tools=list(hooks or [page_tools])):
 			runner = AgentRunner("rename the brand", model="m", api_key="k", page_id=page_id)
 		runner.tree = WorkingTree(page_writer.load_page_root(page_id))
 		return runner.build_withheld_context()

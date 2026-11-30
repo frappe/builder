@@ -195,9 +195,9 @@ class TestPreviewOffTheWeb(FrappeTestCase):
 		return full_page.call_args.kwargs["block_external"]
 
 	def test_bobs_screenshot_fetches_nothing_from_outside_off_the_web(self):
-		with hosting_hooks(builder_agent_tools=[page_tools, preview_tools]):
+		with hosting_hooks(builder_allowed_agent_tools=[page_tools, preview_tools]):
 			kept_off = AgentRunner("hi", model="m", api_key="k", page_id=self.page_id)
-		with hosting_hooks(builder_agent_tools=[]):
+		with hosting_hooks(builder_allowed_agent_tools=[]):
 			anywhere = AgentRunner("hi", model="m", api_key="k", page_id=self.page_id)
 
 		self.assertTrue(self.blocking(kept_off))
@@ -207,7 +207,7 @@ class TestPreviewOffTheWeb(FrappeTestCase):
 		"""Not to Google Fonts: those faces are the ones that fall back there"""
 
 		def rubric(*hooks) -> str:
-			with hosting_hooks(builder_agent_tools=list(hooks)):
+			with hosting_hooks(builder_allowed_agent_tools=list(hooks)):
 				runner = AgentRunner("hi", model="m", api_key="k", page_id=self.page_id)
 			with (
 				patch("builder.html_preview_image.render_full_page", return_value=b"webp"),
@@ -223,7 +223,7 @@ class TestPreviewOffTheWeb(FrappeTestCase):
 		self.assertIn("a real Google Fonts name", anywhere)
 
 	def test_a_web_image_is_not_fetched_for_bob_to_view_off_the_web(self):
-		with hosting_hooks(builder_agent_tools=[page_tools]):
+		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
 			runner = AgentRunner("hi", model="m", api_key="k", page_id=self.page_id)
 		block = {"element": "img", "attributes": {"src": "https://images.example.com/hero.png"}}
 

@@ -30,7 +30,7 @@ class TestPublishPage(FrappeTestCase):
 		super().setUp()
 		self.route = f"pub-{frappe.generate_hash(length=6)}"
 		self.page_id = make_page("Launch", self.route, [heading("pubhead", "Hi")])
-		with hosting_hooks(builder_agent_tools=[]):
+		with hosting_hooks(builder_allowed_agent_tools=[]):
 			self.runner = AgentRunner("publish it", model="m", api_key="k", page_id=self.page_id)
 
 	def publish(self, *pages: str) -> str:

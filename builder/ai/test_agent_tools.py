@@ -1,4 +1,4 @@
-"""The tools a hosting app lets Bob have (builder_agent_tools): frappe.page gives its own site's
+"""The tools a hosting app lets Bob have (builder_allowed_agent_tools): frappe.page gives its own site's
 editor page tools only, and a call to any other tool must be refused, not run."""
 
 from unittest.mock import patch
@@ -21,20 +21,20 @@ def offered(**hooks) -> set[str]:
 
 class TestAgentToolsHook(FrappeTestCase):
 	def test_every_tool_is_offered_without_a_hook_that_limits_them(self):
-		every_tool = offered(builder_agent_tools=[])
+		every_tool = offered(builder_allowed_agent_tools=[])
 
 		self.assertLessEqual({"run_python", "query_records", "set_home_page", "write_plugin"}, every_tool)
-		self.assertEqual(offered(builder_agent_tools=[no_say]), every_tool)
+		self.assertEqual(offered(builder_allowed_agent_tools=[no_say]), every_tool)
 
 	def test_only_the_tools_the_hooks_allow_are_offered(self):
-		self.assertEqual(offered(builder_agent_tools=[page_tools]), {"read_page", "edit_page"})
+		self.assertEqual(offered(builder_allowed_agent_tools=[page_tools]), {"read_page", "edit_page"})
 		self.assertEqual(
-			offered(builder_agent_tools=[no_say, page_tools, preview_tools]),
+			offered(builder_allowed_agent_tools=[no_say, page_tools, preview_tools]),
 			{"read_page", "edit_page", "preview_page"},
 		)
 
 	def test_the_model_is_sent_only_the_allowed_tools(self):
-		with hosting_hooks(builder_agent_tools=[page_tools]):
+		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
 			registry = build_default_registry()
 
 		self.assertEqual(
@@ -43,7 +43,7 @@ class TestAgentToolsHook(FrappeTestCase):
 
 	def test_a_call_to_a_withheld_tool_is_refused(self):
 		"""A name the registry does not know runs as a client op, and set_page_script is one"""
-		with hosting_hooks(builder_agent_tools=[page_tools]):
+		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
 			runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 
 		for name in ("run_python", "set_page_script", "set_home_page"):
@@ -54,7 +54,7 @@ class TestAgentToolsHook(FrappeTestCase):
 
 	def test_the_model_hears_which_tools_the_host_withheld(self):
 		"""His instructions name search_images and set_page_script, and his next steps become buttons"""
-		with hosting_hooks(builder_agent_tools=[page_tools]):
+		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
 			runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 
 		context = runner.build_withheld_context()
@@ -68,7 +68,7 @@ class TestAgentToolsHook(FrappeTestCase):
 		self.assertIn(LOCAL_FACES, context)
 
 	def test_nothing_is_said_where_no_hook_limits_the_tools(self):
-		with hosting_hooks(builder_agent_tools=[no_say]):
+		with hosting_hooks(builder_allowed_agent_tools=[no_say]):
 			runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 
 		self.assertEqual(runner.build_withheld_context(), "")
@@ -77,7 +77,7 @@ class TestAgentToolsHook(FrappeTestCase):
 		"""The draw's faces load from Google Fonts, and frappe.page's own site loads no font from outside"""
 
 		def runner(hook):
-			with hosting_hooks(builder_agent_tools=[hook]):
+			with hosting_hooks(builder_allowed_agent_tools=[hook]):
 				return AgentRunner("hi", model="m", api_key="k", page_id="page-x", session_id="chat-a")
 
 		draw = ", ".join(FontDraw("chat-a").sample())
@@ -112,7 +112,7 @@ class TestAgentToolsHook(FrappeTestCase):
 		).insert()
 
 		def read(hook):
-			with hosting_hooks(builder_agent_tools=[hook]):
+			with hosting_hooks(builder_allowed_agent_tools=[hook]):
 				runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 			with patch("builder.ai.agent.tools.query.google_font_exists", return_value=False) as probe:
 				return run_read_page(runner, {"page_id": page.name}), probe

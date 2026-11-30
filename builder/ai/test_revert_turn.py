@@ -73,7 +73,7 @@ class TestRevertTurn(FrappeTestCase):
 		return snapshot
 
 	def publish_page(self) -> str:
-		with hosting_hooks(builder_agent_tools=[]):
+		with hosting_hooks(builder_allowed_agent_tools=[]):
 			runner = AgentRunner("publish it", model="m", api_key="k", page_id=self.page.name)
 		return runner.run_handler(
 			runner.registry.get("publish_page"), {"tool_name": "publish_page", "args": {}}
