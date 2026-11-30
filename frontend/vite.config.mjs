@@ -52,6 +52,10 @@ export default defineConfig({
 	build: {
 		chunkSizeWarningLimit: 1500,
 		target: "es2015",
+		// the CSS target follows `target` unless set, and es2015 lowers logical properties (padding-inline-start)
+		// to padding-left with :lang() fallbacks, which raises their specificity: frappe-ui's list rows then beat
+		// the overrides meant for them. The editor needs import maps, so no browser it runs in lacks them
+		cssTarget: ["chrome89", "edge89", "firefox108", "safari16.4"],
 	},
 	resolve: {
 		dedupe: ["prosemirror-model", "prosemirror-view", "prosemirror-state", "prosemirror-transform"],
