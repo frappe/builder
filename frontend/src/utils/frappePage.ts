@@ -65,6 +65,13 @@ export const pageEditorURL = (pageName: string) => {
 /** The origin that serves the published pages. */
 export const liveOrigin = () => (isMounted && fp.live_origin) || window.location.origin;
 
+/**
+ * A site file's address that carries this site's login. Under a mount the session cookie is scoped to the
+ * mount, so a root-relative /private/files URL goes without it and is refused; the mount's own route sends it.
+ */
+export const siteFileURL = (url: string) =>
+	isMounted && /^\/(private\/)?files\//.test(url) ? `${fp.mount}${url}` : url;
+
 /** This site's address in the editor: the app host is shared, so the mount tells its sites apart. */
 export const siteURL = () => window.location.origin + (fp.mount ?? "");
 

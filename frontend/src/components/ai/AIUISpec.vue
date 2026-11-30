@@ -76,7 +76,10 @@
 
 			<!-- image -->
 			<figure v-else-if="el.kind === 'image' && safeSrc(el.src)" class="m-0">
-				<img :src="el.src" class="max-h-48 w-auto max-w-full rounded-4 border border-outline-gray-2" alt="" />
+				<img
+					:src="siteFileURL(el.src)"
+					class="max-h-48 w-auto max-w-full rounded-4 border border-outline-gray-2"
+					alt="" />
 				<figcaption v-if="el.caption" class="mt-1 text-xs text-ink-gray-5">{{ el.caption }}</figcaption>
 			</figure>
 
@@ -100,10 +103,17 @@
 								: 'bg-surface-white border-outline-gray-2 hover:border-outline-gray-3 hover:bg-surface-gray-2'
 						"
 						@click="onOptionClick(i, el, j, option)">
+						<!-- a direction's mockup, screenshotted: its first screen, whole width -->
+						<img
+							v-if="option.screenshot && safeSrc(option.screenshot)"
+							:src="siteFileURL(option.screenshot)"
+							class="aspect-[16/10] w-full rounded-4 border border-black/10 object-cover object-top"
+							loading="lazy"
+							alt="" />
 						<!-- photo option (search_images thumb): the picture IS the choice -->
 						<img
-							v-if="option.image && safeSrc(option.image)"
-							:src="option.image"
+							v-else-if="option.image && safeSrc(option.image)"
+							:src="siteFileURL(option.image)"
 							class="h-24 w-full rounded-4 border border-black/10 object-cover"
 							loading="lazy"
 							alt="" />
@@ -124,11 +134,13 @@
 				</div>
 			</div>
 
-			<!-- input -->
+			<!-- input: the label is a question that can wrap, and frappe-ui's labels
+			     keep a one-line height (1.15) that cramps two lines -->
 			<FormControl
 				v-else-if="el.kind === 'input'"
 				v-model="inputs[i]"
 				type="text"
+				class="[&_label]:leading-snug"
 				:class="{ '!mt-4': i > 0 && controlLabel(i) }"
 				:label="controlLabel(i)"
 				:placeholder="el.placeholder || ''"
@@ -224,6 +236,7 @@
 
 <script setup lang="ts">
 import ColorInput from "@/components/Controls/ColorInput.vue";
+import { siteFileURL } from "@/utils/frappePage";
 import { Button, FileUploader, FormControl } from "frappe-ui";
 import { computed, reactive, ref, watchEffect } from "vue";
 import {
@@ -280,10 +293,16 @@ const steps = computed<number[][]>(() => {
 	const out: number[][] = [];
 	let pending: number[] = [];
 	elements.value.forEach((el, i) => {
-		pending.push(i);
-		// An unlabelled input straight after a question is that question's escape
-		// hatch ("or paste a link"), not a question of its own.
+		// An unlabelled input after a question is that question's escape hatch ("or
+		// paste a link"), not a question of its own.
 		const escapeHatch = el.kind === "input" && !el.label && !consumedAsLabel(i - 1);
+		// Straight after its question, a hatch or an upload stays on that question's
+		// step; pending would carry it onto the next question's.
+		if (out.length && !pending.length && (escapeHatch || el.kind === "upload")) {
+			out[out.length - 1].push(i);
+			return;
+		}
+		pending.push(i);
 		if (QUESTION_KINDS.has(el.kind) && !(escapeHatch && out.length)) {
 			out.push(pending);
 			pending = [];

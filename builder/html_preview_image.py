@@ -119,6 +119,54 @@ def evaluate(page, function: str):
 	return result["result"].get("value")
 
 
+def render_screens(documents: list[str], width: int = 1280, height: int = 800) -> list[bytes]:
+	"""Screenshot the first screen of several HTML documents at once: each is its own
+	top-level page in one browser context, so their loads overlap and the call waits
+	about as long as one. Top-level matters: the request interceptor serves only a
+	page's main frame, so a document in an iframe would stall on its fonts and images.
+	Raises ImportError where Frappe has no in-process Chromium."""
+	from frappe.utils.chromium import CDPSocketClient, ChromiumManager, Page
+	from frappe.utils.pdf import get_host_url
+	from frappe.utils.preview import safe_execute
+
+	generator, browser_id = ChromiumManager.acquire()
+	session, pages = None, []
+	try:
+		try:
+			if not generator._devtools_url:
+				generator._set_devtools_url()
+			session = CDPSocketClient(generator._devtools_url)
+			session.connect()
+			context, error = session.send("Target.createBrowserContext", {"disposeOnDetach": True})
+			if error:
+				raise RuntimeError(f"Error creating browser context: {error}")
+			for _ in documents:
+				page = Page(session, context["browserContextId"], "screenshot")
+				page.is_print_designer = False
+				page.set_media_emulation("screen")
+				page.set_device_metrics(width, height)
+				page.set_tab_url(get_host_url())
+				pages.append(page)
+			for page in pages:
+				page.wait_for_navigate()
+			for page, document in zip(pages, documents, strict=True):
+				page.set_content(document, wait_for=["load", "DOMContentLoaded", "networkIdle"])
+			for page in pages:
+				page.wait_for_set_content()
+			return [page.capture_screenshot(image_format="webp", quality=82) for page in pages]
+		finally:
+			for page in pages:
+				safe_execute(page.close)
+			safe_execute(session and session.disconnect)
+			generator.remove_browser(browser_id)
+	except Exception:
+		# same recovery as frappe.utils.preview.capture_screenshot: reset only a dead local Chrome
+		proc = generator._chromium_process
+		if proc is not None and proc.poll() is not None:
+			generator._close_browser()
+		raise
+
+
 def capture_document(page, width: int, max_height: int) -> bytes:
 	metrics, error = page.send("Page.getLayoutMetrics")
 	if error:

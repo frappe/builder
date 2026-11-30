@@ -3,6 +3,9 @@ from frappe.tests.utils import FrappeTestCase
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tree import WorkingTree
+from builder.ai.prompts import Prompts
+from builder.ai.session import AISession
+from builder.ai.skills import Skills
 
 
 def offered(skills=None) -> set[str]:
@@ -43,3 +46,42 @@ class TestSkillBoundTools(FrappeTestCase):
 
 		self.assertIn("components skill in full", out)
 		self.assertIn("components", runner.attached_skills)
+
+
+class TestSkillsAcrossTurns(FrappeTestCase):
+	def runner_after(self, message_type: str, skills: list[str], children=()) -> AgentRunner:
+		session = AISession.create({}, "m")
+		session.append_message(
+			"assistant",
+			"Which of the 412 do you still remember?",
+			message_type=message_type,
+			metadata={"status": "ui", "skills": skills},
+		)
+		runner = runner_on({"blockId": "root", "children": list(children)})
+		runner.session_id = session.name
+		return runner
+
+	def test_an_answer_to_an_interview_card_gets_its_skill_back(self):
+		runner = self.runner_after("clarification", ["new-page", "personal-site"])
+
+		self.assertIn("personal-site skill in full", runner.build_carried_skill_context())
+
+	def test_it_comes_back_with_new_page_on_a_page_with_content_too(self):
+		heading = {"blockId": "h1", "element": "h1", "innerHTML": "Hi", "children": []}
+		out = self.runner_after(
+			"clarification", ["new-page", "personal-site"], [heading]
+		).build_carried_skill_context()
+
+		self.assertIn("personal-site skill in full", out)
+		self.assertIn("new-page skill in full", out)
+
+	def test_only_a_card_carries_it(self):
+		self.assertEqual(self.runner_after("chat", ["personal-site"]).build_carried_skill_context(), "")
+		self.assertEqual(self.runner_after("clarification", ["new-page"]).build_carried_skill_context(), "")
+
+
+class TestSkillIndex(FrappeTestCase):
+	def test_a_personal_site_is_routed_to_its_skill(self):
+		self.assertIn("- personal-site: a person's own site", Skills.index())
+		self.assertIn("read_skill('personal-site')", Prompts.AGENT_SYSTEM)
+		self.assertTrue(Skills.read("personal-site").startswith("# Personal site"))

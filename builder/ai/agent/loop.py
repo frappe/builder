@@ -773,6 +773,16 @@ class AgentRunner:
 			return ""
 		return self.attach_skill("new-page", "For building on this empty page")
 
+	def build_carried_skill_context(self) -> str:
+		"""The personal-site interview asks one card per turn and skills reset every turn,
+		so a turn answering its card gets the skill back."""
+		skills = AISession.skills_behind_open_card(self.session_id)
+		if "personal-site" not in skills:
+			return ""
+		# with the skills it was asked under: on a page with content, new-page isn't attached
+		attached = (self.attach_skill(name, "This turn answers a personal-site card") for name in skills)
+		return "\n\n".join(text for text in attached if text)
+
 	def attach_skill(self, name: str, reason: str) -> str:
 		"""A skill the open page's state calls for, put in context before the model asks."""
 		if name in self.attached_skills:
@@ -830,6 +840,7 @@ class AgentRunner:
 			self.build_withheld_context(),
 			self.build_agent_context(),
 			self.build_initial_page_context(),
+			self.build_carried_skill_context(),
 			self.build_memory_context(),
 			self.build_plugins_context(),
 		]

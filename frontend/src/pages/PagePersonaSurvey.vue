@@ -199,21 +199,6 @@ const questions: {
 			{ value: "other", label: __("Other") },
 		],
 	},
-	{
-		key: "use_case",
-		heading: __("What do you want to build first?"),
-		subtitle: __("We'll point you to the right starting templates"),
-		otherPlaceholder: __("A booking site for my clinic"),
-		options: [
-			{ value: "marketing_site", label: __("Marketing / landing site") },
-			{ value: "ecommerce", label: __("Online store / E-commerce") },
-			{ value: "portfolio", label: __("Portfolio / personal site") },
-			{ value: "web_app_ui", label: __("Web app UI") },
-			{ value: "internal_tool", label: __("Internal tool / dashboard") },
-			{ value: "exploring", label: __("Just exploring") },
-			{ value: "other", label: __("Other") },
-		],
-	},
 ];
 
 const answers = reactive<Record<QuestionKey, string | undefined>>({
