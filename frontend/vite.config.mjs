@@ -52,6 +52,11 @@ export default defineConfig({
 	build: {
 		chunkSizeWarningLimit: 1500,
 		target: "es2015",
+		// Vite uses `target` for CSS too, unless `cssTarget` is set. For an old target, it changes logical
+		// properties into physical properties with :lang() selectors, which have a higher specificity than
+		// the source rules. Then a rule that overrides one of them can stop working. The editor needs
+		// import maps, and all browsers with import maps support logical properties.
+		cssTarget: ["chrome89", "edge89", "firefox108", "safari16.4"],
 	},
 	resolve: {
 		dedupe: ["prosemirror-model", "prosemirror-view", "prosemirror-state", "prosemirror-transform"],
