@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -32,8 +33,15 @@ const NOT_INTERNAL = new Set(["src/main.ts"]);
 /** Set while the plugin runs its own baseline build, which leaves the internal modules out. */
 const BASELINE_BUILD = "BUILDER_HOST_MODULES_BASELINE";
 
-/** The element of the editor page that lists the CSS of each shared module. */
-const HOST_CSS_ID = "builder-host-css";
+/**
+ * The bare names of the CSS loaders. Each shared module imports `builder-css/<name>`, and the
+ * import map of the editor page gives that name the CSS loader of the module.
+ */
+const CSS_PREFIX = "builder-css/";
+
+/** Where the build writes the CSS loaders, and the module for each CSS file. */
+const CSS_LOADERS_DIR = "assets/host/css";
+const CSS_FILES_DIR = `${CSS_LOADERS_DIR}/files`;
 
 /** A `.ts` module drops its suffix, as an import names it. A `.vue` module keeps it. */
 const internalName = (file) => INTERNAL_PREFIX + file.slice("src/".length).replace(/\.ts$/, "");
@@ -79,6 +87,7 @@ const getBaselineChunks = async (configFile) => {
 
 export default function hostModules({ root, configFile }) {
 	let base = "/";
+	let isBuild = false;
 	const isBaseline = Boolean(process.env[BASELINE_BUILD]);
 	const modules = isBaseline ? HOST_MODULES : { ...HOST_MODULES, ...internalModules(root) };
 
@@ -112,51 +121,75 @@ export default function hostModules({ root, configFile }) {
 	};
 
 	/**
-	 * An import map loads scripts, not stylesheets, and Vite links CSS only through the imports
-	 * that it writes. A plugin imports a shared module by its bare name, so this map gives, for
-	 * each shared module, the CSS that the editor page does not already link. The module links
-	 * that CSS when it is first imported (see `linkOwnCss`).
+	 * A module that links one CSS file and waits until it loads. The browser runs a module one
+	 * time, so a CSS file that several shared modules need is linked one time.
 	 */
-	const hostCssMap = (bundle, html) =>
-		Object.fromEntries(
-			Object.entries(HOST_MODULES)
-				.map(([name, file]) => {
-					const files = getChunkCss(bundle, getEntryChunk(bundle, file));
-					const hrefs = [...new Set(files)]
-						.filter((fileName) => !html.includes(fileName))
-						.map((fileName) => `${base}${fileName}`);
-					return [name, hrefs];
-				})
-				.filter(([, hrefs]) => hrefs.length),
-		);
+	const cssFileModule = (cssFile) => `const link = document.createElement("link");
+link.rel = "stylesheet";
+link.href = new URL(${JSON.stringify(path.posix.relative(CSS_FILES_DIR, cssFile))}, import.meta.url).href;
+await new Promise((resolve) => {
+	link.onload = link.onerror = resolve;
+	document.head.append(link);
+});
+`;
 
 	/**
-	 * The code that a shared module runs when it is first imported. It links the CSS that the
-	 * page lists for the module. The code names the module, not a built file, so the hash of
-	 * the module still follows its own code.
+	 * An import map loads scripts, not stylesheets, and Vite links CSS only through the imports
+	 * that it writes. A plugin imports a shared module by its bare name, so the CSS of the module
+	 * does not load. Thus each shared module gets a CSS loader, which imports a module for each
+	 * CSS file of the shared module and of its static imports that the editor page does not
+	 * already link. The import map gives the loader its bare name. The loader for a module with
+	 * no CSS is an empty module.
 	 */
-	const linkOwnCss = (name) => `
-;(() => {
-	const map = typeof document !== "undefined" && document.getElementById("${HOST_CSS_ID}");
-	if (!map) return;
-	for (const href of JSON.parse(map.textContent || "{}")[${JSON.stringify(name)}] || []) {
-		if (document.querySelector(\`link[rel="stylesheet"][href="\${href}"]\`)) continue;
-		const link = document.createElement("link");
-		link.rel = "stylesheet";
-		link.href = href;
-		document.head.append(link);
-	}
-})();
-`;
+	const emitCssLoaders = (context, bundle) => {
+		const indexChunk = Object.values(bundle).find(
+			(output) => output.type === "chunk" && output.facadeModuleId === path.resolve(root, "index.html"),
+		);
+		if (!indexChunk) throw new Error("[builder-host-modules] the build has no chunk for index.html");
+		const linked = new Set(getChunkCss(bundle, indexChunk));
+		const emitted = new Set();
+		for (const [name, file] of Object.entries(HOST_MODULES)) {
+			const cssFiles = [...new Set(getChunkCss(bundle, getEntryChunk(bundle, file)))].filter(
+				(cssFile) => !linked.has(cssFile),
+			);
+			// the name of a CSS file holds its hash, so the name of its module follows its content
+			const imports = cssFiles.map((cssFile) => {
+				const moduleName = `${path.posix.basename(cssFile, ".css")}.js`;
+				if (!emitted.has(moduleName)) {
+					context.emitFile({
+						type: "asset",
+						fileName: `${CSS_FILES_DIR}/${moduleName}`,
+						source: cssFileModule(cssFile),
+					});
+					emitted.add(moduleName);
+				}
+				return `import "./files/${moduleName}";`;
+			});
+			const source = imports.length ? `${imports.join("\n")}\n` : "export {};\n";
+			const hash = createHash("sha256").update(source).digest("base64url").slice(0, 8);
+			const fileName = `${CSS_LOADERS_DIR}/${name.replace(/[^a-zA-Z0-9]+/g, "-")}-${hash}.js`;
+			context.emitFile({ type: "asset", fileName, source });
+			cssLoaders.set(name, fileName);
+		}
+	};
+
+	const cssLoaders = new Map();
 
 	const hostFiles = new Map(
 		Object.entries(HOST_MODULES).map(([name, file]) => [path.resolve(root, file), name]),
 	);
 
 	const importMap = (bundle) => ({
-		imports: Object.fromEntries(
-			Object.entries(modules).map(([name, file]) => [name, bundle ? builtUrl(bundle, file) : `/${file}`]),
-		),
+		imports: {
+			...Object.fromEntries(
+				Object.entries(modules).map(([name, file]) => [name, bundle ? builtUrl(bundle, file) : `/${file}`]),
+			),
+			...(bundle
+				? Object.fromEntries(
+						[...cssLoaders].map(([name, fileName]) => [CSS_PREFIX + name, `${base}${fileName}`]),
+					)
+				: {}),
+		},
 	});
 
 	const pinnedChunks = async () => {
@@ -171,6 +204,7 @@ export default function hostModules({ root, configFile }) {
 	return {
 		name: "builder-host-modules",
 		async config(_config, { command }) {
+			isBuild = command === "build";
 			if (command !== "build") return;
 			return {
 				build: {
@@ -187,31 +221,34 @@ export default function hostModules({ root, configFile }) {
 		configResolved(config) {
 			base = config.base;
 		},
+		// the line names the module, not a built file, so the hash of the module follows its own code
 		transform(code, id) {
 			const name = hostFiles.get(id);
-			if (name) return { code: code + linkOwnCss(name), map: null };
+			if (name) return { code: `import "${CSS_PREFIX}${name}";\n${code}`, map: null };
+		},
+		// a build leaves the name to the import map. The dev server adds CSS itself, so there the
+		// name is an empty module
+		resolveId(source) {
+			if (!source.startsWith(CSS_PREFIX)) return;
+			return isBuild ? { id: source, external: true } : `\0${source}`;
+		},
+		load(id) {
+			if (id.startsWith(`\0${CSS_PREFIX}`)) return "export {};";
+		},
+		generateBundle(_options, bundle) {
+			if (!isBaseline) emitCssLoaders(this, bundle);
 		},
 		transformIndexHtml: {
 			order: "post",
 			// before every module script, or the browser ignores the map. Indented, so the
 			// page's Jinja never meets a "}}"
-			handler: (html, { bundle }) => [
+			handler: (_html, { bundle }) => [
 				{
 					tag: "script",
 					attrs: { type: "importmap" },
 					children: JSON.stringify(importMap(bundle), null, "\t"),
 					injectTo: "head-prepend",
 				},
-				...(bundle
-					? [
-							{
-								tag: "script",
-								attrs: { type: "application/json", id: HOST_CSS_ID },
-								children: JSON.stringify(hostCssMap(bundle, html), null, "\t"),
-								injectTo: "head",
-							},
-						]
-					: []),
 			],
 		},
 	};
