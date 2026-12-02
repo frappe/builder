@@ -220,7 +220,7 @@ const appMenuItems = computed<SidebarHeaderProps["menuItems"]>(() => [
 		options: [
 			{
 				label: __("Help"),
-				onClick: () => window.open("https://t.me/frappebuilder"),
+				onClick: () => window.open("mailto:builder@frappe.io"),
 				icon: "lucide-info",
 			},
 		],

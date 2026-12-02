@@ -115,7 +115,7 @@ const mainMenuOptions = computed(() => [
 				label: __("Help"),
 				onClick: () => {
 					// @ts-ignore
-					window.open("https://t.me/frappebuilder");
+					window.open("mailto:builder@frappe.io");
 				},
 				icon: "lucide-info",
 			},
