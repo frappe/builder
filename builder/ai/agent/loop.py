@@ -45,6 +45,7 @@ before the event fires, so a session reload on receipt is race-free.
 import json
 import logging
 import re
+import sys
 import time
 
 import frappe
@@ -80,6 +81,8 @@ logger.setLevel(logging.INFO)
 # a runaway loop can't spin. When the cap IS hit the turn ends with a "continue" hint.
 MAX_ROUNDS = 40
 EVENT_PREFIX = "ai_chat"
+# The events that end a turn for the chat: it waits for one of them before it takes the next prompt.
+TERMINAL_EVENTS = frozenset({"complete", "error", "clarify"})
 
 # A step can spend its whole max_tokens thinking, drafting the edit it never gets to
 # call. Ending the turn there leaves an empty reply, so the model is told to act.
@@ -543,6 +546,8 @@ class AgentRunner:
 		self.prompt_index = 0
 		# Redis run-lock token for this session's turn (see AISession.start_run).
 		self.run_token: str | None = None
+		# Whether this turn has sent the chat one of TERMINAL_EVENTS.
+		self.ended = False
 		# Per-turn token tally, summed across every LLM call this turn (the loop's
 		# tool-calling rounds + the generation stream). Surfaced in debug metadata and
 		# logged so the selector/tiered-context changes can be measured against baseline.
@@ -611,6 +616,8 @@ class AgentRunner:
 			event = f"{event}_{channel}"
 		if self.build_page:
 			kwargs["build_page"] = self.build_page
+		if suffix in TERMINAL_EVENTS:
+			self.ended = True
 		frappe.publish_realtime(
 			event,
 			{"page_id": page_id, "session_id": self.session_id, **kwargs},
@@ -1530,6 +1537,35 @@ class AgentRunner:
 		)
 		self.emit("error", message=message, after_commit=True)
 
+	def fail_unexpectedly(self) -> None:
+		"""The last resort when a turn, or the commit that ends it, raises. What the
+		transaction held is gone with its rollback, the end event queued for after
+		the commit included, so the error is sent at once. Never raises."""
+		error = sys.exc_info()[1]
+		logger.error(f"Agent turn failed: {redacted_traceback()}")
+		message = llm.user_facing_error(error) + self.page_changes.dropped_note()
+		try:
+			frappe.db.rollback()
+			AISession.try_append_message(
+				self.session_id,
+				"assistant",
+				message,
+				message_type="status",
+				metadata={"status": "error", **self.page_marks()},
+			)
+			# before the event, so the chat's reload on it finds the row
+			self.checkpoint()
+		except Exception:
+			logger.error(f"Agent turn could not save its error: {redacted_traceback()}")
+			try:
+				frappe.db.rollback()
+			except Exception:
+				pass
+		try:
+			self.emit("error", message=message)
+		except Exception:
+			logger.error(f"Agent turn could not send its error: {redacted_traceback()}")
+
 	def run(self):
 		# Clear any stale cancel flag or notes from a previous turn before starting.
 		self.clear_cancel_flag()
@@ -1553,6 +1589,16 @@ class AgentRunner:
 
 		try:
 			self.run_turn(started)
+			if not self.ended:
+				logger.error(f"AgentRunner.run: turn on session {self.session_id} ended without telling the chat")
+				self.fail_turn(llm.GENERIC_FAILURE)
+			# Sends the end event queued for after the commit. Here rather than in the job
+			# wrapper: a failing commit lands below, and the lock goes once the chat has heard.
+			self.checkpoint()
+		except Exception:
+			# Nothing may leave a turn without an end the chat can see, and a raise
+			# would make execute_job re-run the whole turn on a deadlock (and bill it again).
+			self.fail_unexpectedly()
 		finally:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.

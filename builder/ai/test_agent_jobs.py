@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -259,3 +259,43 @@ class TestTurnEnds(FrappeTestCase):
 
 		self.assertEqual([e[0] for e in self.events if e[0] in ("complete", "error")], ["error"])
 		self.assertEqual(self.statuses(), ["error"])
+
+	def test_a_final_commit_that_raises_sends_the_error_at_once_and_is_not_retried(self):
+		runner = self.runner()
+		commit = MagicMock(side_effect=[frappe.QueryDeadlockError, None])
+		with (
+			patch.object(runner, "run_turn", lambda started: runner.emit("complete", after_commit=True)),
+			patch.object(frappe.db, "commit", commit),
+			patch.object(frappe.db, "rollback"),
+		):
+			runner.run()  # raising would make execute_job run the turn again
+
+		self.assertEqual([(e[0], e[2]) for e in self.events], [("complete", True), ("error", False)])
+		self.assertEqual(self.statuses(), ["error"])
+		self.assertFalse(AISession.is_session_running(self.session_id))
+
+	def test_a_turn_that_ends_without_an_event_sends_an_error(self):
+		runner = self.runner()
+		with patch.object(runner, "run_turn"), patch.object(frappe.db, "commit"):
+			runner.run()
+
+		self.assertEqual([e[0] for e in self.events], ["error"])
+		self.assertEqual(self.statuses(), ["error"])
+
+	def test_the_end_event_is_sent_before_the_session_is_free(self):
+		from frappe.realtime import flush_realtime_log, publish_realtime
+
+		order = []
+		runner = self.runner()
+		end_run = AISession.end_run
+		with (
+			patch.object(runner, "run_turn", lambda started: runner.emit("complete", after_commit=True)),
+			patch("frappe.publish_realtime", publish_realtime),
+			patch("frappe.realtime.emit_via_redis", lambda event, *a: order.append(event)),
+			patch.object(frappe.db, "commit", flush_realtime_log),
+			patch.object(AISession, "end_run", lambda *a: (order.append("free"), end_run(*a))),
+		):
+			runner.run()
+
+		sent = [o for o in order if o == "free" or o.startswith("ai_chat_")]
+		self.assertEqual(sent, [f"ai_chat_complete_{self.session_id}", "free"])
