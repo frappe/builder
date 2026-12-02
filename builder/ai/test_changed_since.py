@@ -34,6 +34,7 @@ class TestChangedSince(FrappeTestCase):
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
 			patch.object(AgentRunner, "maybe_name_session"),
+			patch.object(frappe.db, "commit"),  # the test's data goes with its rollback
 		):
 			runner.run()
 		return sent[0]
@@ -73,6 +74,7 @@ class TestChangedSince(FrappeTestCase):
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime", lambda event, *args, **kwargs: events.append(event)),
 			patch.object(AgentRunner, "maybe_name_session"),
+			patch.object(frappe.db, "commit"),  # the test's data goes with its rollback
 		):
 			runner.run()
 

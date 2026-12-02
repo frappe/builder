@@ -1,6 +1,6 @@
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -173,8 +173,8 @@ class TestPageChanges(FrappeTestCase):
 
 
 class TestPageChangesInATurn(FrappeTestCase):
-	"""A turn checkpoints (commits) as it goes, so its pages outlive the test: every
-	route is unique to the run."""
+	"""A turn checkpoints (commits) as it goes; here its commits are patched out, so its
+	pages go with the test's rollback. Every route is unique to the run all the same."""
 
 	def setUp(self):
 		self.tag = frappe.generate_hash(length=6)
@@ -195,6 +195,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 			patch.object(llm, "complete_with_tools", ScriptedModel(*rounds)),
 			patch("frappe.publish_realtime", record),
 			patch.object(AgentRunner, "maybe_name_session"),
+			patch.object(frappe.db, "commit"),  # the test's data goes with its rollback
 		):
 			runner.run()
 		return runner
@@ -337,7 +338,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 		with (
 			patch("builder.ai.api.queue_page_build") as queue,
 			# the commit that ends the turn fails, after the turn decided to hand on
-			patch.object(frappe.db, "commit", MagicMock(side_effect=[frappe.QueryDeadlockError, None])),
+			patch.object(AgentRunner, "checkpoint", side_effect=[frappe.QueryDeadlockError, None]),
 			patch.object(frappe.db, "rollback"),
 		):
 			self.run_turn("Built it.", next_builds=builds)

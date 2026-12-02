@@ -78,6 +78,7 @@ class TestPublicFiles(IntegrationTestCase):
 				"frappe.publish_realtime", lambda event, message, **kwargs: events.append((event, message))
 			),
 			patch.object(AgentRunner, "maybe_name_session"),
+			patch.object(frappe.db, "commit"),  # the test's data goes with its rollback
 		):
 			runner.run()
 
