@@ -488,12 +488,22 @@ class TestResumedTurn(FrappeTestCase):
 		self.assertNotIn("Read page 1;", prompt)
 		self.assertTrue(prompt.endswith("If it was your last step, say so in one sentence and stop."))
 
-	def test_the_recap_is_capped(self):
-		steps = [{"kind": "tool", "summary": "x" * 300} for _ in range(12)]
+	def test_the_recap_is_capped_and_keeps_the_newest_steps(self):
+		steps = [{"kind": "tool", "summary": f"Step {i} " + "x" * 300} for i in range(12)]
 
 		recap = api.card_recap({"steps": steps, "sameStep": []})
 
+		self.assertLessEqual(len(recap), api.RECAP_LIMIT)
+		self.assertNotIn("Step 0 ", recap)
+		self.assertTrue(recap.endswith(f"Step 11 {'x' * 300}."))
+
+	def test_a_recap_too_long_without_its_steps_is_cut(self):
+		same = [{"tool": "run_python", "status": "ran", "result": "x" * 200} for _ in range(12)]
+
+		recap = api.card_recap({"steps": [{"kind": "tool", "summary": "Read"}], "sameStep": same})
+
 		self.assertEqual(len(recap), api.RECAP_LIMIT)
+		self.assertNotIn("Steps you took", recap)
 
 	def test_a_card_from_before_the_recap_resumes_as_it_always_did(self):
 		steps = [{"kind": "text", "text": "Now the home page."}]

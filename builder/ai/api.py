@@ -335,15 +335,20 @@ def resume_prompt(outcome: str, card: dict) -> str:
 def card_recap(card: dict) -> str:
 	"""What the card's turn did before asking, from what the card kept: history replays only the
 	card's text, so the resumed turn would not know. Its last narration, how the other calls of the
-	step that asked came out, then the steps it took, cut at RECAP_LIMIT."""
+	step that asked came out, then the steps it took, within RECAP_LIMIT."""
 	steps = card.get("steps") or []
 	lines = []
 	if said := [s["text"] for s in steps if s.get("kind") == "text" and s.get("text")]:
 		lines.append(f"Before asking you said: {said[-1].strip()[:400]}")
 	if same := [same_step_line(step) for step in card.get("sameStep") or []]:
 		lines.append(f"In the step that asked: {'; '.join(same)}.")
-	if done := [s["summary"] for s in steps if s.get("kind") == "tool" and s.get("summary")][-12:]:
-		lines.append(f"Steps you took this turn: {'; '.join(done)}.")
+	done = [s["summary"] for s in steps if s.get("kind") == "tool" and s.get("summary")][-12:]
+	# the oldest steps go first: the newest are what led up to the card
+	while done:
+		recap = "\n".join([*lines, f"Steps you took this turn: {'; '.join(done)}."])
+		if len(recap) <= RECAP_LIMIT:
+			return recap
+		done = done[1:]
 	recap = "\n".join(lines)
 	return recap if len(recap) <= RECAP_LIMIT else recap[: RECAP_LIMIT - 1] + "…"
 
