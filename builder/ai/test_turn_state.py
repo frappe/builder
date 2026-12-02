@@ -184,6 +184,17 @@ class TestTheJobsRecord(TurnStateTestCase):
 
 		self.assertEqual(TurnState.read(self.session_id), {"state": "queued"})
 
+	def test_a_turn_taken_for_dead_ending_leaves_the_next_turn_beating(self):
+		stale = self.start_turn()
+		self.stop_beating()  # its beat went missing, and a look at the session reaped it
+		self.assertFalse(AISession.is_session_running(self.session_id))
+		self.start_turn()
+
+		TurnState.end(self.session_id, stale)  # the first job was alive after all, and finishes
+
+		self.assertTrue(frappe.cache().exists(TurnState.alive_key(self.session_id)))
+		self.assertTrue(AISession.is_session_running(self.session_id))
+
 	def test_a_redis_error_never_fails_the_turn(self):
 		runner = self.runner()
 		with (

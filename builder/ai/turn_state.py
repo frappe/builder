@@ -132,14 +132,17 @@ if ok and type(record) == 'table' and record.state == 'queued' and (record.ticke
 end
 return 0
 """
-# The record goes only while it is this turn's: a turn queued meanwhile keeps its own.
+# The record goes only while it is this turn's: a turn queued meanwhile keeps its own. The heartbeat
+# goes unless another turn holds the session (KEYS[3]): this one was taken for dead, and the beat is
+# that turn's.
 END = """
 local raw = redis.call('get', KEYS[1])
 if raw then
 	local ok, record = pcall(cjson.decode, raw)
 	if ok and type(record) == 'table' and record.token == ARGV[1] then redis.call('del', KEYS[1]) end
 end
-redis.call('del', KEYS[2])
+local holder = redis.call('get', KEYS[3])
+if not holder or holder == ARGV[1] then redis.call('del', KEYS[2]) end
 return 1
 """
 
@@ -260,7 +263,9 @@ class TurnState:
 	@best_effort()
 	def end(cls, session_id: str, token: str | None) -> None:
 		"""The turn holding the session lock with `token` is over."""
-		frappe.cache().eval(END, 2, *cls.keys(session_id), token or "")
+		cache = frappe.cache()
+		lock_key = cache.make_key(locks.session_key(session_id))
+		cache.eval(END, 3, *cls.keys(session_id), lock_key, token or "")
 
 	@classmethod
 	def read(cls, session_id: str) -> dict | None:
