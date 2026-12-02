@@ -10,6 +10,7 @@ from builder.ai import api, llm, locks, turn_state
 from builder.ai.agent.loop import AgentRunner, run_agent_job
 from builder.ai.session import AISession
 from builder.ai.test_agent_jobs import chat_session
+from builder.ai.test_page_changes import chunk
 from builder.ai.turn_state import Heartbeat, TurnState
 from builder.ai.turns import TurnQueue
 
@@ -31,6 +32,7 @@ class TurnStateTestCase(FrappeTestCase):
 		cache.delete(
 			cache.make_key(locks.session_key(session_id)),
 			*TurnState.keys(session_id),
+			TurnState.stops(session_id),
 		)
 
 	def start_turn(self) -> str:
@@ -47,8 +49,8 @@ class TurnStateTestCase(FrappeTestCase):
 		token = cache.get(cache.make_key(locks.session_key(self.session_id)))
 		return token.decode() if token else None
 
-	def runner(self) -> AgentRunner:
-		return AgentRunner("hi", "m", "k", session_id=self.session_id)
+	def runner(self, ticket: str | None = None) -> AgentRunner:
+		return AgentRunner("hi", "m", "k", session_id=self.session_id, turn_ticket=ticket)
 
 
 class TestLiveness(TurnStateTestCase):
@@ -238,11 +240,12 @@ class TestQueuedTurns(TurnStateTestCase):
 		self.enterContext(patch("frappe.enqueue"))
 		self.enterContext(patch.object(TurnQueue, "goes_first", return_value=True))
 
-	def queue_turn(self):
-		TurnQueue.enqueue("ticket", 600, prompt="hi", session_id=self.session_id)
+	def queue_turn(self, ticket: str = "ticket"):
+		TurnQueue.enqueue(ticket, 600, prompt="hi", session_id=self.session_id)
+		frappe.db.after_commit.run()  # what a commit does once it lands
 
 	def test_a_turn_is_queued_once_the_request_commits(self):
-		self.queue_turn()
+		TurnQueue.enqueue("ticket", 600, prompt="hi", session_id=self.session_id)
 		self.assertEqual(TurnState.status(self.session_id), "idle")
 
 		frappe.db.after_commit.run()  # what a commit does once it lands
@@ -251,22 +254,32 @@ class TestQueuedTurns(TurnStateTestCase):
 		self.assertFalse(AISession.is_session_running(self.session_id))  # run's 429 stays as it was
 
 	def test_a_rolled_back_request_queues_nothing(self):
-		self.queue_turn()
+		TurnQueue.enqueue("ticket", 600, prompt="hi", session_id=self.session_id)
 		frappe.db.rollback()
 		frappe.db.after_commit.run()
 
 		self.assertIsNone(TurnState.read(self.session_id))
 
 	def test_a_failing_cache_never_fails_the_commit(self):
-		self.queue_turn()
+		TurnQueue.enqueue("ticket", 600, prompt="hi", session_id=self.session_id)
 		with patch.object(TurnState, "keys", side_effect=ConnectionError):
 			frappe.db.after_commit.run()
 
 		self.assertIsNone(TurnState.read(self.session_id))
 
+	def run_job(self, ticket: str, model=None):
+		"""Run the turn's job as a worker would, with `model` for the model."""
+		model = model or patch.object(
+			llm, "complete_with_tools", side_effect=AssertionError("the model was called")
+		)
+		with model, patch.object(frappe.db, "commit"):
+			self.runner(ticket).run()
+
+	def statuses(self) -> list[str]:
+		return [m["metadata"].get("status") for m in AISession.get(self.session_id).get_messages()]
+
 	def test_stop_while_queued_ends_the_turn_before_any_model_call(self):
 		self.queue_turn()
-		frappe.db.after_commit.run()
 
 		self.assertEqual(api.cancel(self.session_id), {"status": "queued"})
 		self.assertEqual(TurnState.status(self.session_id), "idle")
@@ -275,22 +288,61 @@ class TestQueuedTurns(TurnStateTestCase):
 			# the cancelled end goes out with this commit, and the chat reloads on it
 			self.assertFalse(AISession.is_session_running(self.session_id))
 
-		runner = self.runner()
-		with (
-			patch.object(llm, "complete_with_tools", side_effect=AssertionError("the model was called")),
-			patch.object(frappe.db, "commit", commit),
-		):
-			runner.run()
+		self.run_job("ticket", patch.object(frappe.db, "commit", commit))
 
 		self.assertEqual(self.events, ["complete"])
-		statuses = [m["metadata"].get("status") for m in AISession.get(self.session_id).get_messages()]
-		self.assertEqual(statuses, ["cancelled"])
+		self.assertEqual(self.statuses(), ["cancelled"])
 		self.assertIsNone(TurnState.read(self.session_id))
+		self.assertIsNone(self.lock())
+
+	def test_stop_then_a_new_send_stops_only_the_first_turn(self):
+		self.queue_turn("first")
+		self.assertEqual(api.cancel(self.session_id), {"status": "queued"})
+		self.queue_turn("second")
+		self.assertEqual(TurnState.status(self.session_id), "queued")
+
+		self.run_job("first")
+
+		# the chat shows the second turn: the first one's end would close its bubble
+		self.assertEqual(self.events, [])
+		self.assertEqual(self.statuses(), [])
+		self.assertEqual(TurnState.status(self.session_id), "queued")
+		self.assertIsNone(self.lock())
+
+		reply = iter([chunk(content="Hi."), chunk(finish_reason="stop")])
+		with patch.object(AgentRunner, "maybe_name_session"):
+			self.run_job("second", patch.object(llm, "complete_with_tools", return_value=reply))
+		self.assertEqual(self.statuses(), ["complete"])
+
+	def test_a_stopped_turn_starting_while_the_next_one_runs_leaves_it_alone(self):
+		self.queue_turn("first")
+		api.cancel(self.session_id)
+		self.queue_turn("second")
+		token = self.start_turn()
+		AISession.queue_note(self.session_id, "and make it blue")
+		self.addCleanup(AISession.clear_notes, self.session_id)
+
+		self.run_job("first")
+
+		self.assertEqual(self.events, [])  # no "Another AI request is still processing"
+		self.assertEqual(self.lock(), token)
+		self.assertTrue(AISession.is_session_running(self.session_id))
+		self.assertEqual(AISession.pop_notes(self.session_id), ["and make it blue"])
+
+	def test_stop_as_the_job_takes_the_session_still_ends_the_turn(self):
+		self.queue_turn()
+		self.assertTrue(TurnState.cancel_queued(self.session_id))
+
+		# the stop lands after the job's first look, and before it records its turn
+		with patch.object(TurnState, "stopped", return_value=None):
+			self.run_job("ticket")
+
+		self.assertEqual(self.events, ["complete"])
+		self.assertEqual(self.statuses(), ["cancelled"])
 		self.assertIsNone(self.lock())
 
 	def test_stop_once_the_job_runs_goes_to_the_running_turn(self):
 		self.queue_turn()
-		frappe.db.after_commit.run()
 		self.start_turn()
 
 		self.assertEqual(api.cancel(self.session_id), {"status": "ok"})
@@ -307,27 +359,33 @@ class TestQueuedTurns(TurnStateTestCase):
 
 	def test_a_job_that_cannot_start_its_turn_leaves_it_queued_no_more(self):
 		self.queue_turn()
-		frappe.db.after_commit.run()
 
 		with (
 			patch.object(llm, "resolve_api_key", return_value="k"),
 			patch("builder.ai.agent.loop.AgentRunner", side_effect=frappe.DoesNotExistError),
 			self.assertRaises(frappe.DoesNotExistError),
 		):
-			run_agent_job("hi", "m", session_id=self.session_id)
+			run_agent_job("hi", "m", turn_ticket="ticket", session_id=self.session_id)
 
 		self.assertEqual(TurnState.status(self.session_id), "idle")
 
 	def test_a_job_turned_away_by_a_running_turn_leaves_it_queued_no_more(self):
 		token = AISession.start_run(self.session_id)  # a turn from code without a record
 		self.queue_turn()
-		frappe.db.after_commit.run()
 
-		self.runner().run()
+		self.runner("ticket").run()
 
 		self.assertEqual(self.events, ["error"])
 		self.assertIsNone(TurnState.read(self.session_id))
 		self.assertEqual(self.lock(), token)
+
+	def test_a_duplicate_job_turned_away_leaves_the_next_turns_record(self):
+		AISession.start_run(self.session_id)
+		self.queue_turn("next")
+
+		self.runner("duplicate").run()
+
+		self.assertEqual(TurnState.read(self.session_id)["ticket"], "next")
 
 
 class TestWhereTheTurnIs(TurnStateTestCase):

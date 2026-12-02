@@ -1589,6 +1589,8 @@ class AgentRunner:
 			logger.error(f"Agent turn could not send its error: {redacted_traceback()}")
 
 	def run(self):
+		if self.stopped_while_queued():
+			return
 		# Clear any stale cancel flag or notes from a previous turn before starting.
 		self.clear_cancel_flag()
 		AISession.clear_notes(self.session_id)
@@ -1605,12 +1607,14 @@ class AgentRunner:
 			if self.run_token is None:
 				logger.warning(f"AgentRunner.run: session {self.session_id} already running, rejecting")
 				# a queued record may be this job's, which will never run now
-				TurnState.drop_queued(self.session_id)
+				TurnState.drop_queued(self.session_id, self.turn_ticket)
 				self.emit(
 					"error", message="Another AI request is still processing. Please wait for it to finish."
 				)
 				return
-			self.turn_record = TurnState.running(self.session_id, self.run_token, self.effort.lock_ttl)
+			self.turn_record = TurnState.running(
+				self.session_id, self.run_token, self.effort.lock_ttl, self.turn_ticket
+			)
 		stopped = bool(self.turn_record) and self.turn_record["state"] == "cancelled"
 		if stopped:
 			self.turn_record = None
@@ -1649,6 +1653,21 @@ class AgentRunner:
 			if self.session_id:
 				TurnState.end(self.session_id, self.run_token)
 				AISession.end_run(self.session_id, self.run_token)
+
+	def stopped_while_queued(self) -> bool:
+		"""Stop came while this turn waited for a worker: it ends here, before it touches the
+		session, where the user may have started another turn since. Only while none has does
+		the chat hear: the end would close that turn's bubble."""
+		stop = TurnState.stopped(self.session_id, self.turn_ticket) if self.session_id else None
+		if stop == "superseded":
+			logger.info(f"AgentRunner.run: turn stopped while queued on session {self.session_id}")
+		elif stop:
+			try:
+				self.emit_cancelled()
+				self.checkpoint()
+			except Exception:
+				self.fail_unexpectedly()
+		return bool(stop)
 
 	def run_turn(self, started: float):
 		# Load the page into the authoritative working tree, under the page lock.
@@ -2150,5 +2169,5 @@ def run_agent_job(prompt: str, model: str, turn_ticket: str | None = None, **kwa
 	finally:
 		if runner is None and kwargs.get("session_id"):
 			# the turn never started, so the chat must not go on waiting for it
-			TurnState.drop_queued(kwargs["session_id"])
+			TurnState.drop_queued(kwargs["session_id"], turn_ticket)
 		TurnQueue.release(runner.turn_ticket if runner else turn_ticket)

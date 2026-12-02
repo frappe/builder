@@ -7,10 +7,12 @@ the heartbeat gone the turn stops counting within HEARTBEAT_TTL instead, and the
 session frees what the dead job held.
 
 A turn is queued from when the request that queued its job commits until the job starts. Stop on a
-queued turn marks it cancelled, and its job ends as it starts, before any model call.
+queued turn marks it cancelled, and its job ends as it starts, before any model call. The mark is the
+job's, by its turn ticket (builder/ai/turns.py): a turn the user sends next writes a record of its own,
+and must neither undo the mark nor be stopped by it.
 
-Two keys per session, both scoped to the site:
-- `builder_ai_turn:<session>`, the record: {state: "queued", since, cancelled} while the job waits,
+Three keys per session, all scoped to the site:
+- `builder_ai_turn:<session>`, the record: {state: "queued", since, cancelled, ticket} while the job waits,
   then {state: "running", since, token, heartbeat, locks, steps}. `token` is the session lock's,
   `heartbeat: 1` says a heartbeat runs beside it, `locks` are the page locks the turn holds, so a reap
   frees those too, and `steps` is the turn's timeline so far (capped), for a chat that opens or comes
@@ -18,6 +20,7 @@ Two keys per session, both scoped to the site:
   Just before the turn sends its end it says {state: "ended"}: the chat reloads on that end while the
   job still holds the lock for a moment, and must find the turn over.
 - `builder_ai_turn_alive:<session>`, set for HEARTBEAT_TTL and refreshed every HEARTBEAT_EVERY.
+- `builder_ai_turn_stops:<session>`, the tickets of the turns stopped while they were queued.
 
 A lock held with no record, or a record without the heartbeat flag, is a turn started by code from
 before the heartbeat (or one between taking the lock and writing its record): it counts as running,
@@ -44,6 +47,8 @@ STEP_TEXT_CHARS = 2000
 RECORD_CHARS = 64_000
 # why a chat asks turn_status, as it says it; anything else is logged as "other"
 CHECK_REASONS = frozenset({"reconnect", "visible", "silence"})
+# how long a stop is kept when its queued record somehow has no expiry of its own
+STOP_TTL = 3600
 
 logger = frappe.logger("builder.ai.turns")
 logger.setLevel(logging.INFO)
@@ -65,20 +70,45 @@ end
 if record.state == 'ended' then return {0} end
 return {1}
 """
-# A turn stopped while it was queued is not started: its record says ended (ARGV[4]), and the job ends.
-START = """
-local raw = redis.call('get', KEYS[1])
-if raw then
+# Whether the record is another turn's: one queued since, or one running under another lock.
+NEWER = """
+local function newer(raw, ticket, token)
+	if not raw then return false end
 	local ok, record = pcall(cjson.decode, raw)
-	if ok and type(record) == 'table' and record.state == 'queued' and record.cancelled == 1 then
+	if not (ok and type(record) == 'table') then return false end
+	if record.state == 'queued' then return (record.ticket or '') ~= ticket end
+	if record.state == 'running' then return record.token ~= token end
+	return false
+end
+"""
+# A turn stopped while it was queued (ARGV[5] its ticket) is not started: its record says ended
+# (ARGV[4]), and the job ends.
+START = (
+	NEWER
+	+ """
+if redis.call('srem', KEYS[3], ARGV[5]) == 1 then
+	if not newer(redis.call('get', KEYS[1]), ARGV[5], ARGV[6]) then
 		redis.call('set', KEYS[1], ARGV[4], 'EX', ARGV[2])
-		return 0
 	end
+	return 0
 end
 redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('set', KEYS[2], 1, 'EX', ARGV[3])
 return 1
 """
+)
+# Before a job takes the session: 0 when its turn (ARGV[1] its ticket) wasn't stopped, 1 when it was
+# and its record is gone with it, 2 when it was and a newer turn has the session's record.
+STOPPED = (
+	NEWER
+	+ """
+if redis.call('srem', KEYS[2], ARGV[1]) == 0 then return 0 end
+local raw = redis.call('get', KEYS[1])
+if newer(raw, ARGV[1], '') then return 2 end
+if raw then redis.call('del', KEYS[1]) end
+return 1
+"""
+)
 CANCEL_QUEUED = """
 local raw = redis.call('get', KEYS[1])
 if not raw then return 0 end
@@ -86,18 +116,20 @@ local ok, record = pcall(cjson.decode, raw)
 if not (ok and type(record) == 'table' and record.state == 'queued') then return 0 end
 record.cancelled = 1
 local ttl = redis.call('pttl', KEYS[1])
-if ttl > 0 then
-	redis.call('set', KEYS[1], cjson.encode(record), 'PX', ttl)
-else
-	redis.call('set', KEYS[1], cjson.encode(record))
-end
+if ttl <= 0 then ttl = tonumber(ARGV[1]) * 1000 end
+redis.call('set', KEYS[1], cjson.encode(record), 'PX', ttl)
+redis.call('sadd', KEYS[2], record.ticket or '')
+if redis.call('pttl', KEYS[2]) < ttl then redis.call('pexpire', KEYS[2], ttl) end
 return 1
 """
+# Only the job's own queued record (ARGV[1] its ticket): a turn queued after it keeps its own.
 DROP_QUEUED = """
 local raw = redis.call('get', KEYS[1])
 if not raw then return 0 end
 local ok, record = pcall(cjson.decode, raw)
-if ok and type(record) == 'table' and record.state == 'queued' then return redis.call('del', KEYS[1]) end
+if ok and type(record) == 'table' and record.state == 'queued' and (record.ticket or '') == ARGV[1] then
+	return redis.call('del', KEYS[1])
+end
 return 0
 """
 # The record goes only while it is this turn's: a turn queued meanwhile keeps its own.
@@ -138,47 +170,71 @@ class TurnState:
 	def alive_key(session_id: str) -> str:
 		return f"builder_ai_turn_alive:{session_id}"
 
+	@staticmethod
+	def stops_key(session_id: str) -> str:
+		return f"builder_ai_turn_stops:{session_id}"
+
+	@classmethod
+	def stops(cls, session_id: str) -> str:
+		return frappe.cache().make_key(cls.stops_key(session_id))
+
 	@classmethod
 	def keys(cls, session_id: str) -> tuple[str, str]:
 		cache = frappe.cache()
 		return cache.make_key(cls.record_key(session_id)), cache.make_key(cls.alive_key(session_id))
 
 	@classmethod
-	def queued(cls, session_id: str, ttl: int) -> None:
-		"""Record a turn queued for `session_id` once the request commits: a rolled-back one queued
-		nothing. Call it before the job is enqueued after the commit, so the record is there first."""
+	def queued(cls, session_id: str, ttl: int, ticket: str | None = None) -> None:
+		"""Record a turn queued for `session_id`, its job holding `ticket`, once the request commits: a
+		rolled-back one queued nothing. Call it before the job is enqueued after the commit, so the
+		record is there first."""
 		# best effort inside the callback too: frappe 15 and 16 don't catch an after_commit callback
 		# that raises, and it would fail the request's commit
-		frappe.db.after_commit.add(lambda: cls.write_queued(session_id, ttl))
+		frappe.db.after_commit.add(lambda: cls.write_queued(session_id, ttl, ticket))
 
 	@classmethod
 	@best_effort()
-	def write_queued(cls, session_id: str, ttl: int) -> None:
-		record = {"state": "queued", "since": time.time(), "cancelled": 0}
+	def write_queued(cls, session_id: str, ttl: int, ticket: str | None = None) -> None:
+		record = {"state": "queued", "since": time.time(), "cancelled": 0, "ticket": ticket or ""}
 		frappe.cache().set(cls.keys(session_id)[0], json.dumps(record), ex=ttl)
 
 	@classmethod
 	@best_effort(default=False)
 	def cancel_queued(cls, session_id: str) -> bool:
-		"""Stop a turn still waiting for a worker. False when no turn is queued."""
-		return bool(frappe.cache().eval(CANCEL_QUEUED, 1, cls.keys(session_id)[0]))
+		"""Stop the turn waiting for a worker: its job, by its ticket, ends as it starts. False when
+		no turn is queued."""
+		keys = (cls.keys(session_id)[0], cls.stops(session_id))
+		return bool(frappe.cache().eval(CANCEL_QUEUED, 2, *keys, STOP_TTL))
 
 	@classmethod
 	@best_effort()
-	def drop_queued(cls, session_id: str) -> None:
-		"""Forget a queued turn whose job won't run it, so the chat doesn't wait on it."""
-		frappe.cache().eval(DROP_QUEUED, 1, cls.keys(session_id)[0])
+	def drop_queued(cls, session_id: str, ticket: str | None = None) -> None:
+		"""Forget the queued turn whose job, holding `ticket`, won't run it, so the chat doesn't wait
+		on it."""
+		frappe.cache().eval(DROP_QUEUED, 1, cls.keys(session_id)[0], ticket or "")
 
 	@classmethod
 	@best_effort()
-	def running(cls, session_id: str, token: str, ttl: int) -> dict | None:
-		"""Record the turn whose job just took the session lock with `token`, and beat once. Returns
-		the record, which the job keeps up to date (save); its state is "cancelled" when Stop came
-		while the turn was queued, and then the record says the turn has ended."""
+	def stopped(cls, session_id: str, ticket: str | None) -> str | None:
+		"""Whether Stop came for the turn of the job holding `ticket` while it was queued: None if
+		not, "stopped" if so, "superseded" if so and the user has sent a turn since, which the
+		session's record is now about."""
+		keys = (cls.keys(session_id)[0], cls.stops(session_id))
+		found = frappe.cache().eval(STOPPED, 2, *keys, ticket or "")
+		return {1: "stopped", 2: "superseded"}.get(int(found or 0))
+
+	@classmethod
+	@best_effort()
+	def running(cls, session_id: str, token: str, ttl: int, ticket: str | None = None) -> dict | None:
+		"""Record the turn whose job, holding `ticket`, just took the session lock with `token`, and
+		beat once. Returns the record, which the job keeps up to date (save); its state is
+		"cancelled" when Stop came while the turn was queued, and then the record says the turn has
+		ended."""
 		record = {"state": "running", "since": time.time(), "token": token, "heartbeat": 1, "locks": []}
 		ended = json.dumps({"state": "ended", "since": record["since"], "token": token})
-		keys = cls.keys(session_id)
-		if not frappe.cache().eval(START, 2, *keys, json.dumps(record), ttl, HEARTBEAT_TTL, ended):
+		keys = (*cls.keys(session_id), cls.stops(session_id))
+		args = (json.dumps(record), ttl, HEARTBEAT_TTL, ended, ticket or "", token)
+		if not frappe.cache().eval(START, 3, *keys, *args):
 			return {"state": "cancelled"}
 		return record
 

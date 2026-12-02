@@ -90,7 +90,7 @@ class TurnQueue:
 
 		# the chat can tell a turn waiting for a worker from one that is over
 		if session_id := job.get("session_id"):
-			TurnState.queued(session_id, job_timeout + QUEUE_WAIT)
+			TurnState.queued(session_id, job_timeout + QUEUE_WAIT, ticket)
 		frappe.enqueue(
 			run_agent_job,
 			queue=cls.queue(),
