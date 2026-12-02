@@ -7,7 +7,14 @@ import { contextUsageOf } from "@/components/ai/contextUsage";
 import { ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
-import type { AIProvider, AITurnRequest, AITurnStep, ChatMessage } from "@/components/ai/types";
+import type { AIProvider, AITurnRequest, AITurnStep, ChatMessage, TurnStatus } from "@/components/ai/types";
+import {
+	decide,
+	LOST_TURN_GRACE_MS,
+	stopsChecking,
+	TURN_SILENCE_MS,
+	type TurnCheckReason,
+} from "@/components/ai/turnCheck";
 import { buildLocalMessage } from "@/components/ai/blockFields";
 import type BuilderCanvas from "@/components/BuilderCanvas.vue";
 import useBuilderStore from "@/stores/builderStore";
@@ -73,6 +80,15 @@ export class AIChatController {
 	// both outlive their turn, so a new turn clears them before they can touch it
 	private completeTimer: ReturnType<typeof setTimeout> | undefined;
 	private cancelWatchdog: ReturnType<typeof setTimeout> | undefined;
+	// A chat may miss its turn's events (a dropped socket, a tab in the background), so it asks
+	// where the turn is (checkTurn) on a reconnect, when the tab comes back, and after
+	// TURN_SILENCE_MS without one.
+	private silenceTimer: ReturnType<typeof setTimeout> | undefined;
+	private lostTurnTimer: ReturnType<typeof setTimeout> | undefined;
+	// end events this chat has taken, so a check can tell whether one landed while it waited
+	private turnEnds = 0;
+	// sessions turn_status can't answer for (a server from before it), never asked again
+	private readonly uncheckedSessions = new Set<string>();
 
 	private invalidateSessionLoads() {
 		this.loadSessionEpoch++;
@@ -254,6 +270,7 @@ export class AIChatController {
 		watch(this.selectedGateway, this.refreshCredits, { immediate: true });
 		// a finished turn has spent some of the balance
 		watch(this.isSubmitting, (submitting) => submitting || this.refreshCredits());
+		watch(this.isSubmitting, (submitting) => (submitting ? this.armSilence() : this.stopTurnChecks()));
 
 		watch(this.pageId, async (newPageId, oldPageId) => {
 			if (oldPageId) detachAIChatListeners(this.builderStore.realtime, oldPageId, this.handlers);
@@ -310,6 +327,7 @@ export class AIChatController {
 	resetTransientState() {
 		this.clearStreamRenderTimer();
 		this.clearTurnTimers();
+		this.stopTurnChecks();
 		this.liveSend = 0;
 		this.heldEvents = [];
 		this.cancelOnceKnown = false;
@@ -396,6 +414,7 @@ export class AIChatController {
 				page_id?: string;
 				messages: ChatMessage[];
 				is_running?: boolean;
+				turn?: TurnStatus | null;
 			};
 			// a chat being opened starts at its latest; a refresh keeps the reader's place
 			const opened = session.session_id !== this.sessionId.value;
@@ -404,8 +423,14 @@ export class AIChatController {
 			this.messages.value = (session.messages || []).map(
 				(m) => ({ ...m, role: m.role === "user" ? "user" : "assistant" }) as ChatMessage,
 			);
+			// a queued or running turn, with its steps so far; a server from before `turn` says is_running
+			const turn: TurnStatus | null =
+				session.turn ?? (session.is_running ? { state: "running", steps: [] } : null);
 			// a turn running from another page reports there, so this one can't follow it
-			if (session.is_running && session.page_id === pageId) this.beginResumedTurn();
+			if (turn && session.page_id === pageId) {
+				this.beginResumedTurn();
+				this.seedSteps(turn.steps);
+			}
 			if (opened) this.scroll.toLatest();
 			else this.scroll.follow();
 			this.loadSessions();
@@ -500,6 +525,7 @@ export class AIChatController {
 		if (this.isForeignSession(data)) return;
 		this.ensureTurnBubble();
 		this.isSubmitting.value = true;
+		this.armSilence();
 		this.progressMessage.value = data.message || this.progressMessage.value;
 	};
 
@@ -520,6 +546,7 @@ export class AIChatController {
 		if (this.isForeignSession(data) || typeof data.id !== "number") return;
 		this.ensureTurnBubble();
 		this.isSubmitting.value = true;
+		this.armSilence();
 		const { session_id, page_id, build_page, ...step } = data as Record<string, any>;
 		if (build_page) this.markBuildTurn(build_page);
 		if (step.kind === "text") this.summaryContent.value = "";
@@ -580,6 +607,7 @@ export class AIChatController {
 			return;
 		}
 		this.isSubmitting.value = true;
+		this.armSilence();
 		if (data.kind === "page_blocks") {
 			this.acceptPageFrame(data.blocks);
 			return;
@@ -640,6 +668,7 @@ export class AIChatController {
 			if (!this.isForeignSession(data)) this.dispatcher.mergeAffected(aside);
 		});
 		const ownTurn = !undecided && !this.isForeignSession(data);
+		if (ownTurn) this.armSilence();
 		this.applyServerEdit(() => {
 			for (const op of operations) {
 				// before apply: a removed block can't be named afterwards
@@ -701,6 +730,7 @@ export class AIChatController {
 			this.endCanvasBuild();
 			return;
 		}
+		this.turnEnds++;
 		this.clearStreamRenderTimer();
 		this.endCanvasBuild(this.previewUnconfirmed);
 		this.previewUnconfirmed = false;
@@ -763,6 +793,7 @@ export class AIChatController {
 	onError = async (data: { message?: string; session_id?: string }) => {
 		if (this.holdUntilSessionKnown(data, () => this.onError(data))) return;
 		if (this.isForeignSession(data)) return;
+		this.turnEnds++;
 		this.clearStreamRenderTimer();
 		this.endCanvasBuild(this.previewUnconfirmed);
 		this.previewUnconfirmed = false;
@@ -789,6 +820,7 @@ export class AIChatController {
 	}) => {
 		if (this.holdUntilSessionKnown(data, () => this.onClarify(data))) return;
 		if (this.isForeignSession(data)) return;
+		this.turnEnds++;
 		this.clearStreamRenderTimer();
 		this.endCanvasBuild(this.previewUnconfirmed);
 		this.previewUnconfirmed = false;
@@ -818,6 +850,101 @@ export class AIChatController {
 		this.scroll.follow();
 		this.releaseNotes(false);
 	};
+
+	// --- turn recovery ----------------------------------------------------
+
+	/** (Re)start the wait for the running turn's next event. */
+	private armSilence() {
+		clearTimeout(this.silenceTimer);
+		if (this.isSubmitting.value)
+			this.silenceTimer = setTimeout(() => this.checkTurn("silence"), TURN_SILENCE_MS);
+	}
+
+	private stopTurnChecks() {
+		clearTimeout(this.silenceTimer);
+		clearTimeout(this.lostTurnTimer);
+	}
+
+	private onSocketConnect = (reconnected: boolean) => {
+		if (reconnected) this.checkTurn("reconnect");
+	};
+
+	private onVisibilityChange = () => {
+		if (document.visibilityState === "visible") this.checkTurn("visible");
+	};
+
+	/** Ask where the turn this chat shows as running is, when it may have missed its events, and catch up:
+	 * see turnCheck.decide. The chat's own events stay the way a turn normally ends. */
+	private checkTurn = async (reason: TurnCheckReason) => {
+		const sessionId = this.sessionId.value;
+		const pageId = this.pageId.value;
+		if (!this.isSubmitting.value || !sessionId || this.uncheckedSessions.has(sessionId)) return;
+		clearTimeout(this.silenceTimer);
+		const turnCount = this.turnCount;
+		const turnEnds = this.turnEnds;
+		const turn = (await createResource({ url: "builder.ai.api.turn_status" })
+			.submit({ session_id: sessionId, reason })
+			.catch((error: unknown) => {
+				if (stopsChecking(error)) this.uncheckedSessions.add(sessionId);
+				return null;
+			})) as TurnStatus | null;
+		const current = () =>
+			sessionId === this.sessionId.value && pageId === this.pageId.value && turnCount === this.turnCount;
+		if (!current()) return;
+		const act = (waitedMs: number) => {
+			if (!turn || !current()) return;
+			const submitting = this.isSubmitting.value;
+			const sawTerminalSince = this.turnEnds !== turnEnds;
+			const action = decide({ state: turn.state, reason, submitting, sawTerminalSince, waitedMs });
+			if (action === "wait") {
+				clearTimeout(this.lostTurnTimer);
+				this.lostTurnTimer = setTimeout(() => act(LOST_TURN_GRACE_MS), LOST_TURN_GRACE_MS);
+			} else if (action === "finish-lost") {
+				this.finishLostTurn();
+			} else if (action === "seed-steps" || action === "reload-canvas") {
+				this.seedSteps(turn.steps);
+				if (action === "reload-canvas") this.reloadCanvas();
+			}
+		};
+		act(0);
+		this.armSilence();
+	};
+
+	/** Fill in the timeline from the server's copy, upserted by id like onStep. A live step keeps the
+	 * longer text: the server's copy of older reasoning is cut short. */
+	private seedSteps(steps: AITurnStep[] = []) {
+		if (!steps.length) return;
+		for (const step of steps) {
+			const index = this.liveSteps.value.findIndex((s) => s.id === step.id);
+			if (index === -1) {
+				this.liveSteps.value.push(step);
+				continue;
+			}
+			const live = this.liveSteps.value[index];
+			const longer = (live.text?.length ?? 0) > (step.text?.length ?? 0) ? { text: live.text } : {};
+			this.liveSteps.value[index] = { ...live, ...step, ...longer };
+		}
+		this.liveSteps.value.sort((a, b) => a.id - b.id);
+		this.syncPendingSteps();
+	}
+
+	/** The turn ended and the chat never heard: close it, then load the chat and the canvas as the
+	 * server has them. */
+	private async finishLostTurn() {
+		const pageId = this.pageId.value;
+		this.resetTransientState();
+		const turnCount = this.turnCount;
+		await this.loadSession();
+		// a turn sent during the reload owns the chat now, and its own events bring the canvas along
+		if (turnCount === this.turnCount) this.reloadCanvas(pageId);
+	}
+
+	/** Load the committed draft onto the canvas: ops sent while the socket was down never arrive, and
+	 * the ops still to come apply to it all the same. */
+	private reloadCanvas(pageId = this.pageId.value) {
+		if (!pageId || pageId === "new" || pageId !== this.pageId.value) return;
+		this.pageStore.setPage(pageId, false);
+	}
 
 	// --- user actions -----------------------------------------------------
 
@@ -877,6 +1004,7 @@ export class AIChatController {
 		this.liveSteps.value = [];
 		this.dispatcher.reset();
 		this.isSubmitting.value = true;
+		this.armSilence();
 		this.scroll.follow();
 	};
 
@@ -928,6 +1056,7 @@ export class AIChatController {
 
 	onNote = (data: { text?: string; session_id?: string }) => {
 		if (this.isForeignSession(data) || !data.text) return;
+		this.armSilence();
 		const queued = this.queuedNotes.value.indexOf(data.text);
 		if (queued !== -1) this.queuedNotes.value.splice(queued, 1);
 		// before the turn's reply, where the server saved it
@@ -959,20 +1088,23 @@ export class AIChatController {
 		this.isCancelling.value = true;
 		this.progressMessage.value = "Cancelling…";
 		this.replacePendingAssistant("Cancelling…", { status: "running" });
-		const resetStuckCancel = async () => {
+		const settle = async (note?: string) => {
 			if (!this.isCancelling.value) return;
 			this.endCanvasBuild(!!this.previewBlocks.value);
 			this.resetTransientState();
 			await this.loadSession();
-			toast.info("That run is no longer active.");
+			if (note) toast.info(note);
 		};
+		const resetStuckCancel = () => settle("That run is no longer active.");
 		try {
 			const res: any = await createResource({ url: "builder.ai.api.cancel" }).submit({
 				session_id: this.sessionId.value,
 			});
-			// No live turn holds the session lock (it crashed or timed out): nothing
+			// No live job runs the turn (it crashed, was killed or timed out): nothing
 			// will ever acknowledge the flag, so resolve the UI now.
 			if (res?.status === "not_running") await resetStuckCancel();
+			// The turn was still waiting for a worker, and now never starts.
+			else if (res?.status === "queued") await settle();
 		} catch {
 			// Ignore — the user will see the event when it arrives.
 		}
@@ -1025,6 +1157,7 @@ export class AIChatController {
 		this.liveSteps.value = [];
 		this.dispatcher.reset();
 		this.isSubmitting.value = true;
+		this.armSilence();
 
 		try {
 			// The server edits the page authoritatively from draft_blocks — flush any
@@ -1128,6 +1261,8 @@ export class AIChatController {
 	async mount() {
 		if (this.pageId.value)
 			attachAIChatListeners(this.builderStore.realtime, this.pageId.value, this.handlers);
+		this.builderStore.realtime.onConnect(this.onSocketConnect);
+		document.addEventListener("visibilitychange", this.onVisibilityChange);
 		if (this.builderStore.isAIEnabled) this.loadModels();
 		await this.loadSession();
 	}
@@ -1135,5 +1270,8 @@ export class AIChatController {
 	unmount() {
 		if (this.pageId.value)
 			detachAIChatListeners(this.builderStore.realtime, this.pageId.value, this.handlers);
+		this.builderStore.realtime.offConnect(this.onSocketConnect);
+		document.removeEventListener("visibilitychange", this.onVisibilityChange);
+		this.stopTurnChecks();
 	}
 }

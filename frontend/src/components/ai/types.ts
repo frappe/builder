@@ -97,6 +97,16 @@ export interface AITurnStep {
 	ms?: number;
 }
 
+/** Where a chat's turn is: waiting for a worker, running, or over. */
+export type TurnState = "queued" | "running" | "idle";
+
+/** builder.ai.api.turn_status, and `turn` on get_ai_session while one is queued or running. */
+export interface TurnStatus {
+	state: TurnState;
+	/** a running turn's timeline so far, older reasoning cut short */
+	steps: AITurnStep[];
+}
+
 export interface ChatMessage {
 	id: string;
 	role: "user" | "assistant";
