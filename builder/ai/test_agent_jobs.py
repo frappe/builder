@@ -207,3 +207,55 @@ class TestAgentJobs(FrappeTestCase):
 
 		self.assertIn("forms-and-data", runner.attached_skills)
 		self.assertIn("seed_sample_data", offered)
+
+
+class AbortedTransaction:
+	"""A Postgres transaction an error aborted: every write raises until a rollback."""
+
+	def __init__(self):
+		self.aborted = False
+
+	def rollback(self, *args, **kwargs):
+		self.aborted = False
+
+	def log_error(self, *args, **kwargs):
+		if self.aborted:
+			raise Exception("InFailedSqlTransaction: current transaction is aborted")
+
+
+class TestTurnEnds(FrappeTestCase):
+	"""Every turn the server starts ends with an event the chat can see."""
+
+	def setUp(self):
+		_, self.session_id = chat_session()
+		self.events = []
+		self.enterContext(patch("frappe.publish_realtime", self.record))
+
+	def record(self, event, message=None, after_commit=False, **kwargs):
+		if event.startswith("ai_chat_"):
+			kind = event.removeprefix("ai_chat_").removesuffix(f"_{self.session_id}")
+			self.events.append((kind, message, after_commit))
+
+	def runner(self) -> AgentRunner:
+		return AgentRunner("hi", "m", "k", session_id=self.session_id)
+
+	def statuses(self) -> list[str]:
+		return [m["metadata"].get("status") for m in AISession.get(self.session_id).get_messages()]
+
+	def test_a_turn_failing_in_an_aborted_transaction_still_reports_its_error(self):
+		db = AbortedTransaction()
+
+		def fail(messages):
+			db.aborted = True
+			raise frappe.QueryDeadlockError
+
+		runner = self.runner()
+		with (
+			patch.object(runner, "call_tool_llm", fail),
+			patch.object(frappe.db, "rollback", db.rollback),
+			patch("frappe.log_error", db.log_error),
+		):
+			runner.run_turn(0)
+
+		self.assertEqual([e[0] for e in self.events if e[0] in ("complete", "error")], ["error"])
+		self.assertEqual(self.statuses(), ["error"])

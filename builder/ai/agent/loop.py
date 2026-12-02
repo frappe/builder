@@ -1665,6 +1665,10 @@ class AgentRunner:
 			self.fail_turn(llm.user_facing_error(e))
 			return
 		except Exception as e:
+			# First, or a Postgres error that aborted the transaction makes the Error Log
+			# insert raise too, and the turn ends with nothing in the chat. This round's
+			# unsaved work is lost either way; earlier rounds are committed (checkpoint).
+			frappe.db.rollback()
 			logger.error(f"Agent LLM call failed: {redacted_traceback()}")
 			frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
 			# Never the raw provider/exception string: it can leak internals (keys, model
