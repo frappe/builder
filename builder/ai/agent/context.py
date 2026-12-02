@@ -1,5 +1,7 @@
-"""The context message a turn starts with. Each provider gives one part of it, in
-CONTEXT_PROVIDERS order, and "" when it has nothing to say for this turn."""
+"""The context a turn starts with. Each provider gives one part of the context message,
+or "" when it has nothing for this turn."""
+
+from typing import TYPE_CHECKING
 
 import frappe
 
@@ -7,6 +9,9 @@ from builder.ai import markup
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.selectors import walk_blocks
 from builder.ai.session import AISession
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 # Skeletonising a page the model just wrote costs whole rounds re-reading its own
 # work, so the threshold has to clear a real generated page: a full read is once
@@ -69,22 +74,37 @@ def render_selected_context(
 
 
 class ContextProvider:
-	"""One part of the context message. `turn` is the AgentRunner the message is for."""
+	"""One part of a turn's context."""
 
-	def text(self, turn) -> str:
+	def text(self, turn: "AgentRunner") -> str:
 		raise NotImplementedError
 
 
-class OpenPageContext(ContextProvider):
-	def text(self, turn) -> str:
+PAGE_CHANGED = (
+	"This page has changed outside this chat since your last turn on it. Where your earlier "
+	"replies describe it differently, go by the page as it is now, and keep those changes "
+	"unless asked."
+)
+
+
+class PageContext(ContextProvider):
+	"""The page a turn works on: which page it is, whether it changed since this chat's
+	last turn on it, and its block tree."""
+
+	def __init__(self, page_id: str):
+		self.page_id = page_id
+
+	def text(self, turn: "AgentRunner") -> str:
+		parts = (self.open_page_text(turn), self.changed_text(turn), self.tree_text(turn))
+		return "\n\n".join(part for part in parts if part)
+
+	def open_page_text(self, turn: "AgentRunner") -> str:
 		"""The facts the agent cannot discover for itself: WHICH page the user has
 		open, and the theme the editor shows it in. Everything else about the site is
 		pulled on demand (run_python, read_page, query_records) — nothing is pre-baked
 		into the context."""
-		if not turn.page_id:
-			return ""
 		row = frappe.db.get_value(
-			"Builder Page", turn.page_id, ["page_title", "route", "published", "staging"], as_dict=True
+			"Builder Page", self.page_id, ["page_title", "route", "published", "staging"], as_dict=True
 		)
 		if not row:
 			return ""
@@ -92,13 +112,13 @@ class OpenPageContext(ContextProvider):
 		route = "/" + (row.route or "").lstrip("/")
 		if turn.off_screen:
 			return (
-				f"Working page: '{row.page_title or turn.page_id}', id {turn.page_id}, route {route}, "
+				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
 				f"{state}. A new page the user approved. They have '{page_row(turn.open_page_id)['title']}' "
 				"open in the editor, where this chat is, so they follow your progress here, not on a "
 				"canvas. Everything this turn applies to the working page unless edit_page names another."
 			)
 		context = (
-			f"Open page: '{row.page_title or turn.page_id}' — id {turn.page_id}, route {route}, {state}."
+			f"Open page: '{row.page_title or self.page_id}' — id {self.page_id}, route {route}, {state}."
 		)
 		if turn.canvas_theme:
 			context += (
@@ -107,39 +127,18 @@ class OpenPageContext(ContextProvider):
 			)
 		return context
 
-
-class ChangedSinceContext(ContextProvider):
-	def text(self, turn) -> str:
+	def changed_text(self, turn: "AgentRunner") -> str:
 		"""The replayed replies describe the page as this chat last left it; without this,
 		a page changed since reads as one those replies still describe."""
-		last = AISession.page_mark(turn.session_id, turn.page_id)
-		if not last or last == markup.page_mark(turn.page_root()):
+		last_mark = AISession.page_mark(turn.session_id, self.page_id)
+		if not last_mark or last_mark == markup.page_mark(turn.page_root()):
 			return ""
-		return (
-			"This page has changed outside this chat since your last turn on it. Where your earlier "
-			"replies describe it differently, go by the page as it is now, and keep those changes "
-			"unless asked."
-		)
+		return PAGE_CHANGED
 
-
-class AgentContext(ContextProvider):
-	def text(self, turn) -> str:
-		"""Instructions installed apps give for the open page, through the builder_agent_context hook."""
-		if not turn.page_id:
-			return ""
-		texts = (
-			frappe.get_attr(method)(turn.page_id) for method in frappe.get_hooks("builder_agent_context")
-		)
-		return "\n\n".join(text for text in texts if text)
-
-
-class InitialPageContext(ContextProvider):
-	def text(self, turn) -> str:
+	def tree_text(self, turn: "AgentRunner") -> str:
 		"""The open page rides in with the request: nearly every turn reads it first, and
 		a read costs a whole round. An empty page brings the new-page skill instead; a
 		page past the full-render limit only says where to read it."""
-		if not turn.page_id:
-			return ""
 		root = turn.page_root()
 		if not (root and root.get("children")):
 			return "The open page is empty.\n\n" + turn.build_skill_context()
@@ -149,14 +148,25 @@ class InitialPageContext(ContextProvider):
 		if context.startswith(PAGE_PREAMBLE):
 			return f"{context}\n\nThis is the page as the turn starts; your edits apply live, and read_page re-reads it."
 		return (
-			f"The open page is large; read_page('{turn.page_id}') returns its outline. Editor plugins "
+			f"The open page is large; read_page('{self.page_id}') returns its outline. Editor plugins "
 			"can use the page API at runtime without reading this page's blocks.\n\n"
 			+ render_selected_context(root, turn.selected_block_ids)
 		)
 
 
+class AgentContext(ContextProvider):
+	def text(self, turn: "AgentRunner") -> str:
+		"""Instructions installed apps give for the open page, through the builder_agent_context hook."""
+		if not turn.page_id:
+			return ""
+		texts = (
+			frappe.get_attr(method)(turn.page_id) for method in frappe.get_hooks("builder_agent_context")
+		)
+		return "\n\n".join(text for text in texts if text)
+
+
 class MemoryContext(ContextProvider):
-	def text(self, turn) -> str:
+	def text(self, turn: "AgentRunner") -> str:
 		"""Facts the agent saved in past conversations (see tools/memory.py) — part of
 		the cached context block, so remembering costs nothing per-round."""
 		from builder.ai.agent.tools.memory import memory_context
@@ -165,7 +175,7 @@ class MemoryContext(ContextProvider):
 
 
 class PluginsContext(ContextProvider):
-	def text(self, turn) -> str:
+	def text(self, turn: "AgentRunner") -> str:
 		"""History replays only the chat text, where a plugin shows by its label. Its id lets a
 		change read_plugin it in the first round instead of listing every plugin first."""
 		if plugins := AISession.plugins_written(turn.session_id):
@@ -176,11 +186,5 @@ class PluginsContext(ContextProvider):
 		return ""
 
 
-CONTEXT_PROVIDERS = (
-	OpenPageContext(),
-	ChangedSinceContext(),
-	AgentContext(),
-	InitialPageContext(),
-	MemoryContext(),
-	PluginsContext(),
-)
+# Every turn has these. A turn on a page puts its PageContext before them.
+CONTEXT_PROVIDERS = (AgentContext(), MemoryContext(), PluginsContext())

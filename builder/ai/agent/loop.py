@@ -52,7 +52,7 @@ import frappe
 from builder.ai import llm, locks, markup
 from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
-from builder.ai.agent.context import CONTEXT_PROVIDERS, render_page_context
+from builder.ai.agent.context import CONTEXT_PROVIDERS, PageContext, render_page_context
 from builder.ai.agent.edits import EditScript, composition_notes
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.pending import PendingAction, request_confirmation
@@ -313,8 +313,6 @@ def activity_summary(
 
 
 class AgentRunner:
-	context_providers = CONTEXT_PROVIDERS
-
 	def __init__(
 		self,
 		prompt: str,
@@ -342,6 +340,8 @@ class AgentRunner:
 		self.page_id = page_id
 		self.open_page_id = open_page_id or page_id
 		self.session_id = session_id
+		page_context = (PageContext(page_id),) if page_id else ()
+		self.context_providers = (*page_context, *CONTEXT_PROVIDERS)
 		# The realtime channel: the page the chat is attached to.
 		self.channel = self.open_page_id or session_id
 		# Edits to other pages and new pages, held for the user's OK at turn end.
