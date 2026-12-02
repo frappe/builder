@@ -93,6 +93,10 @@ def run_present_ui(ctx, args: dict) -> str | None:
 		metadata["sources"] = ctx.web_sources
 	if skills := getattr(ctx, "attached_skills", None):
 		metadata["skills"] = sorted(skills)
+	# The card ends the turn, so it carries the turn's Revert, as finish_turn's reply would.
+	if getattr(ctx, "revert_snapshot", None) and not getattr(ctx, "build_page", None):
+		metadata["revertSnapshot"] = ctx.revert_snapshot
+		metadata["pageId"] = ctx.page_id
 	# after_commit: the event triggers a session reload on the client, which must
 	# see this message already in the DB.
 	AISession.try_append_message(

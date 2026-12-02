@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai import api
+from builder.ai import api, llm
 from builder.ai.agent import loop, pending
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.pending import PendingAction
@@ -14,6 +14,8 @@ from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
 from builder.ai.session import AISession
+from builder.ai.test_page_changes import ScriptedModel, heading, make_page
+from builder.builder.tests.hosting_hooks import hosting_hooks, no_say
 
 
 def user_with_role(role: str) -> str:
@@ -312,3 +314,70 @@ class TestConfirmingACard(FrappeTestCase):
 		frappe.db.rollback(save_point="before_apply")
 
 		self.assertEqual(frappe.db.get_value("Builder AI Message", self.card, "status"), "pending_action")
+
+
+class TestCardsInATurn(FrappeTestCase):
+	"""The card that ends a turn keeps what the turn's last reply would have."""
+
+	def setUp(self):
+		self.tag = frappe.generate_hash(length=6)
+		self.page = make_page("Cards", f"cards-{self.tag}", [heading("cardhead", "Old")])
+		self.session_id = AISession.create({"page": self.page}).name
+		# every tool, whatever a hosting app on this site withholds
+		self.enterContext(hosting_hooks(builder_allowed_agent_tools=[no_say]))
+
+	def turn(self, *rounds, **runner_kwargs) -> AgentRunner:
+		runner = AgentRunner(
+			"make it new, then make it home",
+			"m",
+			"k",
+			**{"page_id": self.page, "session_id": self.session_id, **runner_kwargs},
+		)
+		with (
+			patch.object(llm, "complete_with_tools", ScriptedModel(*rounds)),
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+			# rounds stay in the test's transaction
+			patch.object(AgentRunner, "checkpoint"),
+		):
+			runner.run()
+		return runner
+
+	def card(self) -> dict:
+		return AISession.get(self.session_id).get_messages()[-1]
+
+	def test_a_card_after_an_edit_keeps_the_turns_revert(self):
+		runner = self.turn(
+			[("edit_page", {"ops": '@cardhead "New"'}), ("set_home_page", {"route": f"cards-{self.tag}"})]
+		)
+
+		meta = self.card()["metadata"]
+		self.assertEqual(meta["status"], "pending_action")
+		self.assertTrue(runner.revert_snapshot)
+		self.assertEqual((meta["revertSnapshot"], meta["pageId"]), (runner.revert_snapshot, self.page))
+
+	def test_a_card_that_only_asks_has_nothing_to_revert(self):
+		self.turn([("set_home_page", {"route": f"cards-{self.tag}"})])
+
+		self.assertNotIn("revertSnapshot", self.card()["metadata"])
+
+	def test_a_card_from_an_off_screen_build_has_no_revert_on_the_canvas(self):
+		built = make_page("Built", f"cards-built-{self.tag}", [heading("builthead", "Old")])
+		runner = self.turn(
+			[("edit_page", {"ops": '@builthead "New"'}), ("set_home_page", {"route": f"cards-{self.tag}"})],
+			open_page_id=self.page,
+			page_id=built,
+		)
+
+		self.assertTrue(runner.revert_snapshot)
+		self.assertNotIn("revertSnapshot", self.card()["metadata"])
+
+	def test_a_question_after_an_edit_keeps_the_turns_revert(self):
+		choices = {"kind": "choices", "options": [{"label": "Bold"}, {"label": "Calm"}]}
+		runner = self.turn(
+			[("edit_page", {"ops": '@cardhead "New"'}), ("present_ui", {"text": "Which?", "ui": [choices]})]
+		)
+
+		meta = self.card()["metadata"]
+		self.assertEqual(meta["status"], "ui")
+		self.assertEqual((meta["revertSnapshot"], meta["pageId"]), (runner.revert_snapshot, self.page))

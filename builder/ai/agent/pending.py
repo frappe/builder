@@ -54,6 +54,11 @@ def request_confirmation(ctx, kind: str, summary: str, payload: dict) -> None:
 		metadata["steps"] = timeline
 	if ctx.trace:
 		metadata["debug"] = {"loopModel": ctx.loop_model, "trace": ctx.trace}
+	# The card ends the turn, so it carries the turn's Revert, as finish_turn's reply would; an
+	# off-screen build's page isn't on the canvas to restore onto.
+	if getattr(ctx, "revert_snapshot", None) and not getattr(ctx, "build_page", None):
+		metadata["revertSnapshot"] = ctx.revert_snapshot
+		metadata["pageId"] = ctx.page_id
 	message_id = AISession.try_append_message(
 		ctx.session_id,
 		"assistant",
