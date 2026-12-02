@@ -193,7 +193,12 @@ class TestAgentJobs(FrappeTestCase):
 		):
 			api.confirm_pending_settings(card, "skip")
 
-		self.assertTrue(resume.call_args.args[1].startswith("Skipped. Nothing was changed."))
+		# the outcome reaches the next turn as the status row history replays, not in its prompt
+		self.assertEqual(
+			AISession.get(session).get_messages()[-1]["content"], "Skipped. Nothing was changed."
+		)
+		self.assertTrue(resume.call_args.args[1].startswith("The card above was answered."))
+		self.assertNotIn("Skipped", resume.call_args.args[1])
 		self.assertNotIn("skills", resume.call_args.kwargs)
 
 	def test_a_carried_skill_offers_its_tools_from_the_first_round(self):
