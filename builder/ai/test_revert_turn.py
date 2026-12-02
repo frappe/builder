@@ -166,11 +166,13 @@ class TestRevertAfterACard(FrappeTestCase):
 			runner.run()
 		return runner
 
-	def ask_then_apply(self) -> tuple[dict, dict]:
+	def ask_then_apply(self, asked_since: str = "") -> tuple[dict, dict]:
 		"""A turn edits the page and asks for the home page; Apply queues the next turn. Returns the
-		card and the queued turn's kwargs."""
+		card and the queued turn's kwargs. `asked_since` is a prompt the user sent before Apply."""
 		self.turn([("edit_page", {"ops": '@text0 "New"'}), ("set_home_page", {"route": "x"})])
 		card = self.session.get_messages()[-1]
+		if asked_since:
+			self.session.append_message("user", asked_since)
 		with (
 			patch("builder.ai.agent.pending.apply_pending_action", return_value="Home page set."),
 			patch.object(api, "continue_session", return_value=True) as resume,
@@ -257,6 +259,12 @@ class TestRevertAfterACard(FrappeTestCase):
 
 	def test_a_card_from_another_page_is_not_shared(self):
 		self.assert_takes_its_own_snapshot(lambda job: job["inherit_revert"].update(page_id="another-page"))
+
+	def test_a_card_applied_after_a_newer_prompt_is_not_shared(self):
+		card, job = self.ask_then_apply(asked_since="What does the home page do?")
+
+		self.assertNotIn("inherit_revert", job)
+		self.assertNotEqual(self.carry_on(job).revert_snapshot, card["metadata"]["revertSnapshot"])
 
 	def test_a_turn_queued_without_the_card_takes_its_own_snapshot(self):
 		card, _ = self.ask_then_apply()

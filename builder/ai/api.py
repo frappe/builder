@@ -205,7 +205,7 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 		if on_pages:
 			resumed = queue_page_build(msg.session, meta.get("next_builds") or [])
 		else:
-			resumed = resume_after_action(msg.session, outcome, meta, approved=False)
+			resumed = resume_after_action(msg.session, outcome, resume_card(msg, meta), approved=False)
 		return {"status": "skipped", "resumed": resumed}
 
 	if on_pages:
@@ -224,8 +224,18 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 	# The OUTCOME becomes part of the conversation — visible in the chat after a
 	# reload, and context for the agent's next turn (it knows what was applied).
 	AISession.try_append_message(msg.session, "assistant", result, message_type="status")
-	resumed = resume_after_action(msg.session, result, meta)
+	resumed = resume_after_action(msg.session, result, resume_card(msg, meta))
 	return {"status": "applied", "message": result, "resumed": resumed}
+
+
+def resume_card(msg, meta: dict) -> dict:
+	"""The card's metadata for the turn after it. Once the user has written since the card (it
+	stays open in another tab), reverting that turn's reply cuts the chat back only to their
+	message, so it must not share the card turn's snapshot."""
+	asked_since = frappe.db.exists(
+		AISession.MESSAGE_DOCTYPE, {"session": msg.session, "role": "user", "creation": (">", msg.creation)}
+	)
+	return {key: value for key, value in meta.items() if key != "revertMark"} if asked_since else meta
 
 
 def lock_card_status(message_id: str) -> str | None:
