@@ -1,10 +1,15 @@
 """read_skill: a skill's full guide, on demand (see builder/ai/skills)."""
 
+from typing import TYPE_CHECKING
+
 from builder.ai.agent.registry import Tool
 from builder.ai.skills import Skills
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
-def run_read_skill(ctx, args: dict) -> str:
+
+def run_read_skill(ctx: "AgentRunner", args: dict) -> str:
 	name = (args.get("name") or "").strip()
 	if name in ctx.attached_skills:
 		return f"The {name} skill is already in your context this turn."
