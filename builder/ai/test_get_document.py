@@ -26,6 +26,30 @@ class TestGetDocument(FrappeTestCase):
 		self.assertIn("no field 'no_such_field'", out["no_such_field"])
 
 
+class TestGetDocumentRecordPermission(FrappeTestCase):
+	"""ToDo is readable by its owner or assignee only: the record decides, not the DocType"""
+
+	def setUp(self):
+		self.reader = "bob-reader@example.com"
+		if not frappe.db.exists("User", self.reader):
+			frappe.get_doc(
+				{"doctype": "User", "email": self.reader, "first_name": "Reader", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+		frappe.get_doc("User", self.reader).add_roles("Desk User")
+		self.theirs = frappe.get_doc({"doctype": "ToDo", "description": "not yours"}).insert().name
+		frappe.set_user(self.reader)
+		self.mine = frappe.get_doc({"doctype": "ToDo", "description": "yours"}).insert().name
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_refuses_a_record_the_user_cannot_read(self):
+		self.assertIn("permission", read({"doctype": "ToDo", "name": self.theirs})["error"])
+
+	def test_reads_a_record_the_user_can_read(self):
+		self.assertEqual(read({"doctype": "ToDo", "name": self.mine})["description"], "yours")
+
+
 class TestQueryRecords(FrappeTestCase):
 	def test_bounds_page_block_trees_and_long_values(self):
 		page = frappe.get_doc(

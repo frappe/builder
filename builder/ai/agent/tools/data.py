@@ -117,6 +117,10 @@ def get_document(ctx, args: dict) -> str:
 			doc = frappe.get_doc(dt, name)
 	except Exception as e:
 		return json.dumps({"error": str(e)})
+	# the DocType check above passes on any one readable record; this one is the record's own
+	# (user permissions, owner-only rules, a controller's has_permission)
+	if not doc.has_permission("read"):
+		return json.dumps({"error": f"You don't have permission to read {dt} '{doc.name}'"})
 
 	data = doc.as_dict()
 	wanted = args.get("fields")
