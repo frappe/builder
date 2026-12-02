@@ -3,12 +3,14 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai import api
+from builder.ai import api, llm
 from builder.ai.agent.loop import AgentRunner, run_agent_job
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
+from builder.ai.test_page_changes import ScriptedModel
 from builder.ai.turns import TurnQueue
+from builder.builder.tests.hosting_hooks import hosting_hooks, no_say
 
 SECRET = "sk-or-secret"
 
@@ -134,3 +136,56 @@ class TestAgentJobs(FrappeTestCase):
 				runner.assert_called_once_with(
 					"hi", MODEL["name"], SECRET, turn_ticket=None, page_id="some-page"
 				)
+
+	def resume(self, card: dict | None = None) -> dict:
+		_, session = chat_session()
+		with (
+			patch.object(ModelRegistry, "find", return_value=MODEL),
+			patch("builder.ai.api.resolve_api_key", return_value=SECRET),
+			patch("frappe.enqueue") as enqueue,
+			# every tool, whatever a hosting app on this site withholds
+			hosting_hooks(builder_allowed_agent_tools=[no_say]),
+		):
+			self.assertTrue(api.resume_after_action(session, "Applied.", card))
+		return enqueue.call_args.kwargs
+
+	def test_a_resume_with_no_card_queues_the_job_it_always_did(self):
+		job = self.resume()
+
+		for added in ("skills", "inherit_revert", "next_builds"):
+			self.assertNotIn(added, job)
+		self.assertEqual(job["page_id"], job["open_page_id"])
+		self.assertEqual(
+			job["prompt"],
+			"The card above was answered. Continue with what you were doing. Do not repeat this step.",
+		)
+
+	def test_a_resume_after_a_skill_bound_tool_carries_its_skill(self):
+		self.assertEqual(
+			self.resume({"kind": "create_doctype", "sameStep": []})["skills"], ["forms-and-data"]
+		)
+		self.assertNotIn("skills", self.resume({"kind": "set_home_page", "sameStep": []}))
+		# a card saved before cards kept sameStep
+		self.assertNotIn("skills", self.resume({"kind": "create_doctype"}))
+
+	def test_a_carried_skill_offers_its_tools_from_the_first_round(self):
+		page, session = chat_session()
+		model = ScriptedModel("Done.")
+		offered = []
+
+		def first_round(*args, **kwargs):
+			offered.extend(tool["function"]["name"] for tool in args[2])
+			return model()
+
+		with (
+			hosting_hooks(builder_allowed_agent_tools=[no_say]),
+			patch.object(llm, "complete_with_tools", first_round),
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+			patch.object(AgentRunner, "checkpoint"),
+		):
+			runner = AgentRunner("x", "m", "k", page_id=page, session_id=session, skills=["forms-and-data"])
+			runner.run()
+
+		self.assertIn("forms-and-data", runner.attached_skills)
+		self.assertIn("seed_sample_data", offered)

@@ -271,9 +271,12 @@ def resume_after_action(session_id: str, outcome: str, card: dict | None = None)
 	# a card raised in a page build hands on the approved pages still to build, as its turn would have
 	if card.get("next_builds"):
 		job["next_builds"] = card["next_builds"]
+	# skills and inherit_revert are passed only when set, so a worker still on older code never gets them.
+	# A card saved before cards kept sameStep carries no skill on, as then.
+	if "sameStep" in card and (skill := approved_skill(card.get("kind"))):
+		job["skills"] = [skill]
 	# Reverting the next reply cuts the chat back to the card turn's prompt, so its Revert should undo
 	# that whole turn: the runner takes the card's snapshot while the page is as the card left it.
-	# Passed only when set, so a worker still on older code never gets it.
 	if card.get("revertSnapshot") and card.get("revertMark"):
 		job["inherit_revert"] = {
 			"snapshot": card["revertSnapshot"],
@@ -327,6 +330,16 @@ def card_recap(card: dict) -> str:
 def same_step_line(step: dict) -> str:
 	line = SAME_STEP_LINES.get(step.get("status"), "{tool}").format(tool=step.get("tool"))
 	return f"{line} ({step['result']})" if step.get("result") else line
+
+
+def approved_skill(kind: str | None) -> str | None:
+	"""The skill the card's tool is bound to: skills reset every turn, and without it the resumed
+	turn spends a round reading it again before its next tool (seed_sample_data after
+	create_doctype) is offered."""
+	from builder.ai.agent.registry import build_default_registry
+
+	tool = build_default_registry().get(kind) if kind else None
+	return tool.skill if tool else None
 
 
 def card_page(card: dict) -> str | None:

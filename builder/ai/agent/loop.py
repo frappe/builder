@@ -405,6 +405,7 @@ class AgentRunner:
 		system_prompt: str | None = None,
 		turn_ticket: str | None = None,
 		inherit_revert: dict | None = None,
+		skills: list[str] | None = None,
 	):
 		self.prompt = prompt
 		# the site's slot for this turn (builder/ai/turns.py), until the job ends or hands it on
@@ -435,6 +436,8 @@ class AgentRunner:
 		self.registry = registry or build_default_registry()
 		# Skills in context, including read_skill results; reset on every turn.
 		self.attached_skills: set[str] = set()
+		# Skills the turn before handed on: a turn after Apply gets the approved tool's.
+		self.carried_skills = list(skills or [])
 		self.round_skills: set[str] = set()
 		# Tools that can't work for this user or model, set once the turn's model is known.
 		self.unavailable_tools: frozenset[str] = frozenset()
@@ -818,13 +821,17 @@ class AgentRunner:
 		return self.attach_skill("new-page", "For building on this empty page")
 
 	def build_carried_skill_context(self) -> str:
-		"""The personal-site interview asks one card per turn and skills reset every turn,
-		so a turn answering its card gets the skill back."""
+		"""Skills reset every turn, so a turn that carries on from a card gets back the skills it
+		needs: after Apply, the approved tool's (its next tools are offered at once, no read_skill
+		round); answering the personal-site interview, which asks one card per turn, that skill."""
+		attached = [
+			self.attach_skill(name, f"This turn carries on after the user approved a {name} step")
+			for name in self.carried_skills
+		]
 		skills = AISession.skills_behind_open_card(self.session_id)
-		if "personal-site" not in skills:
-			return ""
-		# with the skills it was asked under: on a page with content, new-page isn't attached
-		attached = (self.attach_skill(name, "This turn answers a personal-site card") for name in skills)
+		if "personal-site" in skills:
+			# with the skills it was asked under: on a page with content, new-page isn't attached
+			attached += [self.attach_skill(name, "This turn answers a personal-site card") for name in skills]
 		return "\n\n".join(text for text in attached if text)
 
 	def attach_skill(self, name: str, reason: str) -> str:
