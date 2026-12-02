@@ -88,15 +88,17 @@ class TurnQueue:
 		from builder.ai.agent.loop import run_agent_job
 		from builder.ai.turn_state import TurnState
 
-		# the chat can tell a turn waiting for a worker from one that is over
+		# the chat can tell a turn waiting for a worker from one that is over, or whose job is gone
+		job_id = f"builder-ai-turn-{secrets.token_hex(8)}"
 		if session_id := job.get("session_id"):
-			TurnState.queued(session_id, job_timeout + QUEUE_WAIT, ticket)
+			TurnState.queued(session_id, job_timeout + QUEUE_WAIT, ticket, job_id)
 		frappe.enqueue(
 			run_agent_job,
 			queue=cls.queue(),
 			at_front=cls.goes_first(),
 			timeout=job_timeout,
 			enqueue_after_commit=True,
+			job_id=job_id,
 			turn_ticket=ticket,
 			**job,
 		)

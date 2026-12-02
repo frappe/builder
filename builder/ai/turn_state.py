@@ -12,7 +12,9 @@ job's, by its turn ticket (builder/ai/turns.py): a turn the user sends next writ
 and must neither undo the mark nor be stopped by it.
 
 Three keys per session, all scoped to the site:
-- `builder_ai_turn:<session>`, the record: {state: "queued", since, cancelled, ticket} while the job waits,
+- `builder_ai_turn:<session>`, the record: {state: "queued", since, cancelled, ticket, job} while the job
+  waits (`job` its RQ id: a job that failed before it ran the turn, or that a restart lost, leaves the
+  turn queued no more once QUEUED_GRACE has passed),
   then {state: "running", since, token, heartbeat, locks, steps}. `token` is the session lock's,
   `heartbeat: 1` says a heartbeat runs beside it, `locks` are the page locks the turn holds, so a reap
   frees those too, and `steps` is the turn's timeline so far (capped), for a chat that opens or comes
@@ -49,6 +51,8 @@ RECORD_CHARS = 64_000
 CHECK_REASONS = frozenset({"reconnect", "visible", "silence"})
 # how long a stop is kept when its queued record somehow has no expiry of its own
 STOP_TTL = 3600
+# a queued record younger than this is trusted without asking RQ: its job is enqueued just after it
+QUEUED_GRACE = 60
 
 logger = frappe.logger("builder.ai.turns")
 logger.setLevel(logging.INFO)
@@ -187,18 +191,22 @@ class TurnState:
 		return cache.make_key(cls.record_key(session_id)), cache.make_key(cls.alive_key(session_id))
 
 	@classmethod
-	def queued(cls, session_id: str, ttl: int, ticket: str | None = None) -> None:
-		"""Record a turn queued for `session_id`, its job holding `ticket`, once the request commits: a
-		rolled-back one queued nothing. Call it before the job is enqueued after the commit, so the
-		record is there first."""
+	def queued(cls, session_id: str, ttl: int, ticket: str | None = None, job_id: str | None = None) -> None:
+		"""Record a turn queued for `session_id`, its job `job_id` holding `ticket`, once the request
+		commits: a rolled-back one queued nothing. Call it before the job is enqueued after the commit,
+		so the record is there first."""
 		# best effort inside the callback too: frappe 15 and 16 don't catch an after_commit callback
 		# that raises, and it would fail the request's commit
-		frappe.db.after_commit.add(lambda: cls.write_queued(session_id, ttl, ticket))
+		frappe.db.after_commit.add(lambda: cls.write_queued(session_id, ttl, ticket, job_id))
 
 	@classmethod
 	@best_effort()
-	def write_queued(cls, session_id: str, ttl: int, ticket: str | None = None) -> None:
+	def write_queued(
+		cls, session_id: str, ttl: int, ticket: str | None = None, job_id: str | None = None
+	) -> None:
 		record = {"state": "queued", "since": time.time(), "cancelled": 0, "ticket": ticket or ""}
+		if job_id:
+			record["job"] = job_id
 		frappe.cache().set(cls.keys(session_id)[0], json.dumps(record), ex=ttl)
 
 	@classmethod
@@ -315,7 +323,13 @@ class TurnState:
 			cls.free(session_id, json.loads(found[1]))
 			return "idle"
 		record = cls.read(session_id) or {}
-		return "queued" if record.get("state") == "queued" and not record.get("cancelled") else "idle"
+		if record.get("state") != "queued" or record.get("cancelled"):
+			return "idle"
+		if job_gone(record):
+			cls.drop_queued(session_id, record.get("ticket"))
+			logger.info(f"turn on session {session_id} queued no more: its job is gone")
+			return "idle"
+		return "queued"
 
 	@staticmethod
 	def free(session_id: str, record: dict) -> None:
@@ -326,6 +340,19 @@ class TurnState:
 		logger.info(
 			f"turn on session {session_id} reaped: its job stopped beating ({since}s after it started)"
 		)
+
+
+def job_gone(record: dict) -> bool:
+	"""Whether a queued turn's job is neither waiting nor started: it failed before it ran the turn
+	(in the job wrapper, or never enqueued after the commit), or a restart lost it. A young record's
+	job may not be enqueued yet."""
+	if not record.get("job") or time.time() - record.get("since", 0) < QUEUED_GRACE:
+		return False
+	try:
+		from frappe.utils.background_jobs import is_job_enqueued
+	except ImportError:  # a frappe without job ids
+		return False
+	return not is_job_enqueued(record["job"])
 
 
 def capped(steps: list[dict]) -> list[dict]:

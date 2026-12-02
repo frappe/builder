@@ -399,6 +399,42 @@ class TestQueuedTurns(TurnStateTestCase):
 		self.assertEqual(TurnState.read(self.session_id)["ticket"], "next")
 
 
+class TestAQueuedTurnsJob(TurnStateTestCase):
+	def queue(self, waited: int):
+		TurnState.write_queued(self.session_id, 600, "ticket", "builder-ai-turn-1")
+		record = TurnState.read(self.session_id)
+		record["since"] -= waited
+		frappe.cache().set(TurnState.keys(self.session_id)[0], json.dumps(record), ex=600)
+
+	def job(self, enqueued: bool):
+		return patch("frappe.utils.background_jobs.is_job_enqueued", return_value=enqueued)
+
+	def test_a_turn_whose_job_is_gone_is_queued_no_more(self):
+		self.queue(waited=turn_state.QUEUED_GRACE + 1)
+		with self.job(enqueued=False) as asked:
+			self.assertEqual(TurnState.status(self.session_id), "idle")
+
+		asked.assert_called_once_with("builder-ai-turn-1")
+		self.assertIsNone(TurnState.read(self.session_id))
+
+	def test_a_turn_whose_job_waits_or_runs_stays_queued(self):
+		self.queue(waited=turn_state.QUEUED_GRACE + 1)
+		with self.job(enqueued=True):
+			self.assertEqual(TurnState.status(self.session_id), "queued")
+
+	def test_a_turn_queued_a_moment_ago_is_queued_before_its_job_is(self):
+		self.queue(waited=0)
+		with self.job(enqueued=False):
+			self.assertEqual(TurnState.status(self.session_id), "queued")
+
+	def test_the_record_names_the_job_queued(self):
+		with patch("frappe.enqueue") as enqueue, patch.object(TurnQueue, "goes_first", return_value=True):
+			TurnQueue.enqueue("ticket", 600, prompt="hi", session_id=self.session_id)
+		frappe.db.after_commit.run()
+
+		self.assertEqual(TurnState.read(self.session_id)["job"], enqueue.call_args.kwargs["job_id"])
+
+
 class TestWhereTheTurnIs(TurnStateTestCase):
 	def test_a_running_turn_mirrors_its_steps(self):
 		runner = self.runner()
