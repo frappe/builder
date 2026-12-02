@@ -154,3 +154,15 @@ class TestGenerationHistory(FrappeTestCase):
 		self.session.append_message("user", "three tiers please")  # a note read_notes saved
 
 		self.assertEqual(self.history("make a pricing page"), [("user", "three tiers please")])
+
+	def test_a_long_chat_replays_only_its_newest_ten_rows(self):
+		# this history is not cached, so it keeps the old window, not the chat budget
+		for n in range(8):
+			self.session.append_message("user", f"ask {n}")
+			self.session.append_message("assistant", f"reply {n}")
+		self.session.append_message("user", "build it")
+
+		history = self.history("build it")
+		self.assertEqual(len(history), AISession.CONTEXT_WINDOW)
+		self.assertEqual(history[0], ("user", "ask 3"))
+		self.assertEqual(history[-1], ("assistant", "reply 7"))
