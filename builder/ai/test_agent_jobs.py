@@ -4,7 +4,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import api
-from builder.ai.agent.loop import run_agent_job
+from builder.ai.agent.loop import AgentRunner, run_agent_job
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
@@ -84,6 +84,32 @@ class TestAgentJobs(FrappeTestCase):
 		self.assertNotIn("teal", prompt)
 		history = chat.build_context_messages(prompt=prompt)
 		self.assertEqual(history[-1], {"role": "assistant", "content": "Brand colour set to teal."})
+
+	def test_the_runner_replays_a_resumed_turns_outcome(self):
+		page, session = chat_session()
+		chat = AISession(frappe.get_doc(AISession.DOCTYPE, session))
+		chat.append_message("user", "set the brand colour")
+		chat.append_message("assistant", "Brand colour set to teal.", message_type="status")
+		runner = AgentRunner("The card above was answered.", "m", "k", page_id=page, session_id=session)
+
+		messages = runner.build_messages()
+		self.assertEqual(
+			messages[runner.history_end_index], {"role": "assistant", "content": "Brand colour set to teal."}
+		)
+
+	def test_the_runner_shows_a_sent_prompt_once(self):
+		page, session = chat_session()
+		chat = AISession(frappe.get_doc(AISession.DOCTYPE, session))
+		chat.append_message("user", "make it blue")
+		chat.append_message("assistant", "Made it blue.")
+		chat.append_message("user", "now red")
+		runner = AgentRunner("now red", "m", "k", page_id=page, session_id=session)
+
+		messages = runner.build_messages()
+		self.assertEqual(
+			messages[runner.history_end_index], {"role": "assistant", "content": "Made it blue."}
+		)
+		self.assertEqual(sum("now red" in str(m["content"]) for m in messages), 1)
 
 	def test_a_resume_without_a_key_queues_nothing(self):
 		_, session = chat_session()
