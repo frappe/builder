@@ -943,6 +943,8 @@ export class AIChatController {
 	 * the ops still to come apply to it all the same. */
 	private reloadCanvas(pageId = this.pageId.value) {
 		if (!pageId || pageId === "new" || pageId !== this.pageId.value) return;
+		// not while a component is open in its editor: setPage would close it, unsaved edits and all
+		if (!this.isEditingPage.value) return;
 		this.pageStore.setPage(pageId, false);
 	}
 
