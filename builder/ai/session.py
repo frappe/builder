@@ -291,6 +291,7 @@ class AISession:
 		replay_images = self.images_to_replay(history) if include_images else {}
 		replay_documents = self.documents_to_replay(history)
 		out: list[dict] = []
+		page_before = None  # the page of the latest replayed user row that has one
 		for i, r in enumerate(history):
 			content = (r.get("content") or "").strip()
 			role = r.get("role")
@@ -309,8 +310,8 @@ class AISession:
 			if role == "assistant":
 				content = self.sources_context_content(content, r.get("metadata_json"))
 				content = self.suggestions_context_content(content, r.get("metadata_json"))
-			if role == "user":
-				content = self.sent_from(content, r.get("metadata_json"))
+			if role == "user" and (page := self.sent_page(r.get("metadata_json"))):
+				content, page_before = self.sent_from(content, page, page_before), page
 			parts = replay_documents.get(i, []) + (replay_images[i].parts() if i in replay_images else [])
 			if parts:
 				out.append({"role": role, "content": [{"type": "text", "text": content}, *parts]})
@@ -359,12 +360,28 @@ class AISession:
 				budget -= min(budget, documents.chars())
 		return picked
 
-	def sent_from(self, content: str, metadata_json: str | None) -> str:
-		"""A message sent from another page says so: its "this page" meant that one."""
-		page = self.load_metadata(metadata_json).get("page") or {}
-		if not page.get("page_id") or page["page_id"] == self._doc.page:
+	@staticmethod
+	def sent_page(metadata_json: str | None) -> dict | None:
+		"""The page a user message was sent from, if it kept one (notes and older rows don't)."""
+		page = AISession.load_metadata(metadata_json).get("page")
+		return page if isinstance(page, dict) and page.get("page_id") else None
+
+	@staticmethod
+	def sent_from(content: str, page: dict, before: dict | None) -> str:
+		"""A message says which page it was sent from where the chat arrives on one, and where it
+		moved on to another: its "this page" meant that one. The note rests on this row and the
+		ones before it, never on where the chat is now, so an old message replays the same on
+		every turn."""
+		if before is None:
+			note = f"[Sent from the page '{page.get('title')}' ({page.get('route')}), id {page['page_id']}]"
+		elif before["page_id"] != page["page_id"]:
+			note = (
+				f"[The chat moved here from the page '{before.get('title')}' ({before.get('route')}) to the "
+				f"page '{page.get('title')}' ({page.get('route')}), id {page['page_id']}]"
+			)
+		else:
 			return content
-		return f"[Sent from the page '{page.get('title')}' ({page.get('route')}), id {page['page_id']}]\n{content}"
+		return f"{note}\n{content}"
 
 	@staticmethod
 	def plan_context_content(headline: str, metadata_json: str | None) -> str:

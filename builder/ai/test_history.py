@@ -103,3 +103,55 @@ class TestNextStepsReplayed(HistoryTestCase):
 			"Filled three cards.\n\n[read_url answered: https://e.com/]"
 			"\n\n[Next steps you offered: Add the rest]",
 		)
+
+
+class TestSentFromNotes(HistoryTestCase):
+	def setUp(self):
+		super().setUp()
+		self.other = builder_page("Pricing", route="pricing")
+
+	def send(self, content: str, page_id: str | None = None) -> None:
+		from builder.ai.agent.page_changes import page_row
+
+		self.say("user", content, metadata={"page": page_row(page_id)} if page_id else None)
+
+	def test_the_first_message_and_a_change_of_page_say_where_they_were_sent_from(self):
+		self.send("make it blue", self.page)
+		self.say("assistant", "Made it blue.")
+		self.send("bigger title", self.page)
+		self.say("assistant", "Bigger.")
+		self.send("do the same here", self.other)
+		self.say("assistant", "Done.")
+		self.send("thanks")
+
+		home = f"'History Page' (/{frappe.db.get_value('Builder Page', self.page, 'route')})"
+		users = [content for role, content in self.replayed(prompt="thanks") if role == "user"]
+		self.assertEqual(
+			users,
+			[
+				f"[Sent from the page {home}, id {self.page}]\nmake it blue",
+				"bigger title",
+				f"[The chat moved here from the page {home} to the page 'Pricing' (/pricing), "
+				f"id {self.other}]\ndo the same here",
+			],
+		)
+
+	def test_a_message_without_a_page_gets_no_note(self):
+		self.send("hello")
+		self.say("assistant", "Hi.")
+		self.send("again")
+
+		self.assertEqual(self.replayed(prompt="again"), [("user", "hello"), ("assistant", "Hi.")])
+
+	def test_old_messages_replay_the_same_after_the_chat_moves_page(self):
+		self.send("make it blue", self.page)
+		self.say("assistant", "Made it blue.")
+		self.send("now red", self.page)
+		before = AISession.get(self.session.name).build_context_messages(prompt="now red")
+		self.say("assistant", "Made it red.")
+
+		self.session.move_to(self.other)
+		self.send("do the same here", self.other)
+		after = AISession.get(self.session.name).build_context_messages(prompt="do the same here")
+
+		self.assertEqual(after[: len(before)], before)
