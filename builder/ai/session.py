@@ -309,7 +309,7 @@ class AISession:
 		replay_documents = self.documents_to_replay(history)
 		out: list[dict] = self.left_out(start) if trimmed else []
 		page_before = None  # the page of the latest replayed user row that has one
-		for i, (r, content) in enumerate(zip(history, texts)):
+		for i, (r, content) in enumerate(zip(history, texts, strict=True)):
 			role = r["role"]
 			if role == "user" and (page := self.sent_page(r.get("metadata_json"))):
 				content, page_before = self.sent_from(content, page, page_before), page

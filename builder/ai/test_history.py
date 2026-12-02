@@ -1,3 +1,4 @@
+from itertools import pairwise
 from unittest.mock import patch
 
 import frappe
@@ -306,7 +307,7 @@ class TestHistoryBudget(HistoryTestCase):
 		changes = [i for i in range(1, len(starts)) if starts[i] != starts[i - 1]]
 		self.assertGreater(len(changes), 1)
 		# a half budget is three exchanges: the start holds for three turns, not one row a turn
-		self.assertEqual({b - a for a, b in zip(changes, changes[1:])}, {3})
+		self.assertEqual({b - a for a, b in pairwise(changes)}, {3})
 
 	def test_a_chat_of_approved_cards_is_still_cut_to_the_budget(self):
 		# one prompt, then only server-started turns: no user row to cut at
