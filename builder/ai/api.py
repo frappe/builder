@@ -212,10 +212,17 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 
 	if on_pages:
 		return confirm_page_changes(msg, meta, skip)
-	# Answered before the handler runs: DDL commits on MariaDB and lets the lock go early. A handler
-	# that raises rolls the request back, and the card with it.
+	# Answered before the handler runs: creating a DocType commits part-way through, and lets the lock go.
 	frappe.db.set_value(AISession.MESSAGE_DOCTYPE, message_id, "status", "action_applied")
-	result = apply_pending_action(meta.get("kind"), meta.get("payload") or {})
+	try:
+		result = apply_pending_action(meta.get("kind"), meta.get("payload") or {})
+	except Exception:
+		# that commit kept the answer, so the rollback alone would leave the card answered with
+		# nothing to show for it: put it back, and Apply can be tried again
+		frappe.db.rollback()
+		frappe.db.set_value(AISession.MESSAGE_DOCTYPE, message_id, "status", "pending_action")
+		frappe.db.commit()  # nosemgrep
+		raise
 	# The OUTCOME becomes part of the conversation — visible in the chat after a
 	# reload, and context for the agent's next turn (it knows what was applied).
 	AISession.try_append_message(msg.session, "assistant", result, message_type="status")

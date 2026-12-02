@@ -279,6 +279,8 @@ class TestConfirmingACard(FrappeTestCase):
 	def delete(self, ctx, args: dict) -> str:
 		self.statuses.append(frappe.db.get_value("Builder AI Message", self.card, "status"))
 		if args.get("fail"):
+			# as creating a DocType does, part-way through
+			frappe.db.commit()
 			raise frappe.ValidationError("could not delete")
 		return f"deleted {args['what']}"
 
@@ -301,21 +303,27 @@ class TestConfirmingACard(FrappeTestCase):
 		locked = [c for c in get_value.call_args_list if c.kwargs.get("for_update")]
 		self.assertEqual([c.args[:3] for c in locked], [("Builder AI Message", self.card, "status")])
 
-	def test_a_handler_that_raises_leaves_the_card_pending_once_rolled_back(self):
+	def test_a_handler_that_raises_after_a_commit_puts_the_card_back(self):
 		frappe.db.set_value(
 			"Builder AI Message",
 			self.card,
 			"metadata_json",
 			json.dumps({"kind": "app_delete", "payload": {"what": "it", "fail": True}}),
 		)
-		frappe.db.savepoint("before_apply")
 
-		with self.assertRaises(frappe.ValidationError):
+		# the handler's commit kept the answer: the rollback undoes nothing (and the test's
+		# transaction stays open)
+		with (
+			patch.object(frappe.db, "commit") as commit,
+			patch.object(frappe.db, "rollback") as rollback,
+			self.assertRaises(frappe.ValidationError),
+		):
 			api.confirm_pending_settings(self.card, "apply")
-		# what Frappe does to a request that raised
-		frappe.db.rollback(save_point="before_apply")
 
+		self.assertEqual(self.statuses, ["action_applied"])
 		self.assertEqual(frappe.db.get_value("Builder AI Message", self.card, "status"), "pending_action")
+		rollback.assert_called_once_with()
+		self.assertEqual(commit.call_count, 2)
 
 
 class TestCardsInATurn(FrappeTestCase):
