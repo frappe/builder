@@ -490,17 +490,21 @@ def cancel(session_id: str):
 	"""Request that the currently-running turn for this session abort at its
 	next stream chunk. The loop closes the LLM stream — Anthropic / OpenRouter
 	stop billing for further tokens once the connection drops."""
-	from builder.ai import locks
 	from builder.ai.agent.loop import EVENT_PREFIX
+	from builder.ai.turn_state import TurnState
 
 	if not session_id:
 		return {"status": "ok"}
 	ensure_session_owner(session_id)
+	# A turn still waiting for a worker: its job ends as it starts, before any model call. First,
+	# so a job starting meanwhile either sees the mark or is running for the flag below.
+	if TurnState.cancel_queued(session_id):
+		return {"status": "queued"}
 	frappe.cache.set_value(f"builder_ai_cancel:{session_id}", "1", expires_in_sec=300)
-	# Only a live loop acknowledges the flag. If no turn holds the session lock
-	# (the run crashed, timed out, or never started), tell the panel directly —
-	# otherwise "Cancelling…" spins forever.
-	if not locks.held(locks.session_key(session_id)):
+	# Only a live loop acknowledges the flag. If no live job runs a turn (it crashed, was
+	# killed, timed out, or never started), tell the panel directly — otherwise
+	# "Cancelling…" spins forever.
+	if not AISession.is_session_running(session_id):
 		channel = frappe.db.get_value("Builder AI Session", session_id, "page") or session_id
 		frappe.publish_realtime(
 			f"{EVENT_PREFIX}_error_{channel}",

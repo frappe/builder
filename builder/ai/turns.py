@@ -86,7 +86,11 @@ class TurnQueue:
 	def enqueue(cls, ticket: str, job_timeout: int, **job) -> None:
 		"""Queue a turn's job holding `ticket`, after the request commits."""
 		from builder.ai.agent.loop import run_agent_job
+		from builder.ai.turn_state import TurnState
 
+		# the chat can tell a turn waiting for a worker from one that is over
+		if session_id := job.get("session_id"):
+			TurnState.queued(session_id, job_timeout + QUEUE_WAIT)
 		frappe.enqueue(
 			run_agent_job,
 			queue=cls.queue(),

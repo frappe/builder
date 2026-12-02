@@ -1594,15 +1594,24 @@ class AgentRunner:
 			self.run_token = AISession.start_run(self.session_id, self.effort.lock_ttl)
 			if self.run_token is None:
 				logger.warning(f"AgentRunner.run: session {self.session_id} already running, rejecting")
+				# a queued record may be this job's, which will never run now
+				TurnState.drop_queued(self.session_id)
 				self.emit(
 					"error", message="Another AI request is still processing. Please wait for it to finish."
 				)
 				return
 			self.turn_record = TurnState.running(self.session_id, self.run_token, self.effort.lock_ttl)
-		heartbeat = Heartbeat.start(self.session_id) if self.session_id else None
+		stopped = bool(self.turn_record) and self.turn_record["state"] == "cancelled"
+		if stopped:
+			self.turn_record = None
+		heartbeat = Heartbeat.start(self.session_id) if self.session_id and not stopped else None
 
 		try:
-			self.run_turn(started)
+			if stopped:
+				# Stop came while the turn waited for a worker: end it before any model call.
+				self.emit_cancelled()
+			else:
+				self.run_turn(started)
 			if not self.ended:
 				logger.error(f"AgentRunner.run: turn on session {self.session_id} ended without telling the chat")
 				self.fail_turn(llm.GENERIC_FAILURE)
@@ -2124,4 +2133,7 @@ def run_agent_job(prompt: str, model: str, turn_ticket: str | None = None, **kwa
 		runner = AgentRunner(prompt, model, llm.resolve_api_key(model), turn_ticket=turn_ticket, **kwargs)
 		runner.run()
 	finally:
+		if runner is None and kwargs.get("session_id"):
+			# the turn never started, so the chat must not go on waiting for it
+			TurnState.drop_queued(kwargs["session_id"])
 		TurnQueue.release(runner.turn_ticket if runner else turn_ticket)

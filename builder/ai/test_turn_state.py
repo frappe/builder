@@ -5,11 +5,12 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai import locks, turn_state
-from builder.ai.agent.loop import AgentRunner
+from builder.ai import api, llm, locks, turn_state
+from builder.ai.agent.loop import AgentRunner, run_agent_job
 from builder.ai.session import AISession
 from builder.ai.test_agent_jobs import chat_session
 from builder.ai.turn_state import Heartbeat, TurnState
+from builder.ai.turns import TurnQueue
 
 
 class TurnStateTestCase(FrappeTestCase):
@@ -189,3 +190,97 @@ class TestHeartbeat(TurnStateTestCase):
 				runner.run()
 				self.assertEqual(self.beats(), [])
 				self.assertFalse(AISession.is_session_running(self.session_id))
+
+
+class TestQueuedTurns(TurnStateTestCase):
+	def setUp(self):
+		super().setUp()
+		self.enterContext(patch("frappe.enqueue"))
+		self.enterContext(patch.object(TurnQueue, "goes_first", return_value=True))
+
+	def queue_turn(self):
+		TurnQueue.enqueue("ticket", 600, prompt="hi", session_id=self.session_id)
+
+	def test_a_turn_is_queued_once_the_request_commits(self):
+		self.queue_turn()
+		self.assertEqual(TurnState.status(self.session_id), "idle")
+
+		frappe.db.after_commit.run()  # what a commit does once it lands
+
+		self.assertEqual(TurnState.status(self.session_id), "queued")
+		self.assertFalse(AISession.is_session_running(self.session_id))  # run's 429 stays as it was
+
+	def test_a_rolled_back_request_queues_nothing(self):
+		self.queue_turn()
+		frappe.db.rollback()
+		frappe.db.after_commit.run()
+
+		self.assertIsNone(TurnState.read(self.session_id))
+
+	def test_a_failing_cache_never_fails_the_commit(self):
+		self.queue_turn()
+		with patch.object(TurnState, "keys", side_effect=ConnectionError):
+			frappe.db.after_commit.run()
+
+		self.assertIsNone(TurnState.read(self.session_id))
+
+	def test_stop_while_queued_ends_the_turn_before_any_model_call(self):
+		self.queue_turn()
+		frappe.db.after_commit.run()
+
+		self.assertEqual(api.cancel(self.session_id), {"status": "queued"})
+		self.assertEqual(TurnState.status(self.session_id), "idle")
+
+		runner = self.runner()
+		with (
+			patch.object(llm, "complete_with_tools", side_effect=AssertionError("the model was called")),
+			patch.object(frappe.db, "commit"),
+		):
+			runner.run()
+
+		self.assertEqual(self.events, ["complete"])
+		statuses = [m["metadata"].get("status") for m in AISession.get(self.session_id).get_messages()]
+		self.assertEqual(statuses, ["cancelled"])
+		self.assertIsNone(TurnState.read(self.session_id))
+		self.assertIsNone(self.lock())
+
+	def test_stop_once_the_job_runs_goes_to_the_running_turn(self):
+		self.queue_turn()
+		frappe.db.after_commit.run()
+		self.start_turn()
+
+		self.assertEqual(api.cancel(self.session_id), {"status": "ok"})
+		self.assertTrue(self.runner().is_cancelled())
+		self.addCleanup(self.runner().clear_cancel_flag)
+
+	def test_stop_on_a_turn_whose_job_died_answers_at_once(self):
+		self.start_turn()
+		self.stop_beating()
+
+		self.assertEqual(api.cancel(self.session_id), {"status": "not_running"})
+		self.assertEqual(self.events, ["error"])
+		self.addCleanup(self.runner().clear_cancel_flag)
+
+	def test_a_job_that_cannot_start_its_turn_leaves_it_queued_no_more(self):
+		self.queue_turn()
+		frappe.db.after_commit.run()
+
+		with (
+			patch.object(llm, "resolve_api_key", return_value="k"),
+			patch("builder.ai.agent.loop.AgentRunner", side_effect=frappe.DoesNotExistError),
+			self.assertRaises(frappe.DoesNotExistError),
+		):
+			run_agent_job("hi", "m", session_id=self.session_id)
+
+		self.assertEqual(TurnState.status(self.session_id), "idle")
+
+	def test_a_job_turned_away_by_a_running_turn_leaves_it_queued_no_more(self):
+		token = AISession.start_run(self.session_id)  # a turn from code without a record
+		self.queue_turn()
+		frappe.db.after_commit.run()
+
+		self.runner().run()
+
+		self.assertEqual(self.events, ["error"])
+		self.assertIsNone(TurnState.read(self.session_id))
+		self.assertEqual(self.lock(), token)
