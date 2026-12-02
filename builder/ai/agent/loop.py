@@ -498,6 +498,9 @@ class AgentRunner:
 		self.server_mutations = 0
 		# Every client op the tree accepted this turn (block edits, scripts, generation).
 		self.applied_operations: list[dict] = []
+		# The round's calls as they run ({op, kind, result}; no result yet = not run), so a card
+		# one of them raises can say what the others came to.
+		self.round_calls: list[dict] = []
 		# Revert bookkeeping: pending_state is the page's pre-turn state, not yet
 		# snapshotted; revert_snapshot is its snapshot doc once the turn mutates.
 		self.pending_state: dict | None = None
@@ -1613,11 +1616,16 @@ class AgentRunner:
 					{"role": "assistant", "content": summary_text or None, "tool_calls": raw_tool_calls}
 				)
 				turn_over = False
-				for tc, op in zip(raw_tool_calls, tool_operations, strict=True):
+				self.round_calls = [
+					{"op": op, "kind": self.op_kind(op), "result": client_results.get(id(op))}
+					for op in tool_operations
+				]
+				for tc, op, call in zip(raw_tool_calls, tool_operations, self.round_calls, strict=True):
 					content = self.run_op(op, client_results)
 					if content is None:
 						turn_over = True  # terminal card emitted + persisted
 						break
+					call["result"] = content
 					messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
 				if turn_over:
 					return

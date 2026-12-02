@@ -375,6 +375,27 @@ class TestCardsInATurn(FrappeTestCase):
 		self.assertTrue(runner.revert_snapshot)
 		self.assertNotIn("revertSnapshot", self.card()["metadata"])
 
+	def test_the_card_says_what_the_other_calls_of_its_step_came_to(self):
+		script = "result = 'api_key=\"sk-live-123456\" ' + 'x' * 400"
+		with patch("frappe.utils.safe_exec.is_safe_exec_enabled", return_value=True):
+			self.turn(
+				[
+					("run_python", {"script": script}),
+					("edit_page", {"ops": '@cardhead "New"'}),
+					("set_home_page", {"route": f"cards-{self.tag}"}),
+					("preview_page", {}),
+				]
+			)
+
+		same = self.card()["metadata"]["sameStep"]
+		self.assertEqual(
+			[(s["tool"], s["status"]) for s in same],
+			[("run_python", "ran"), ("edit_page", "applied"), ("preview_page", "not_run")],
+		)
+		self.assertNotIn("sk-live-123456", same[0]["result"])
+		self.assertLessEqual(len(same[0]["result"]), 200)
+		self.assertNotIn("result", same[2])
+
 	def test_a_question_after_an_edit_keeps_the_turns_revert(self):
 		choices = {"kind": "choices", "options": [{"label": "Bold"}, {"label": "Calm"}]}
 		runner = self.turn(
@@ -384,3 +405,58 @@ class TestCardsInATurn(FrappeTestCase):
 		meta = self.card()["metadata"]
 		self.assertEqual(meta["status"], "ui")
 		self.assertEqual((meta["revertSnapshot"], meta["pageId"]), (runner.revert_snapshot, self.page))
+
+
+class TestResumedTurn(FrappeTestCase):
+	"""The turn after Apply hears what the card's turn did, from what the card kept."""
+
+	def resume(self, card: dict) -> str:
+		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Resume"}).insert().name
+		session = AISession.create({"page": page}).name
+		with patch.object(api, "continue_session", return_value=True) as resume:
+			api.resume_after_action(session, "Home page set to /home", card)
+		return resume.call_args.args[1]
+
+	def test_the_prompt_recaps_the_cards_turn_and_may_stop(self):
+		steps = [
+			{"kind": "text", "text": "Reading the site first."},
+			*({"kind": "tool", "tool": "read_page", "summary": f"Read page {i}"} for i in range(14)),
+			{"kind": "thinking", "text": "hmm"},
+			{"kind": "text", "text": "The pages are done; now the home page."},
+		]
+		same = [
+			{"tool": "run_python", "status": "ran", "result": "3 pages"},
+			{"tool": "preview_page", "status": "not_run"},
+		]
+
+		prompt = self.resume({"kind": "set_home_page", "steps": steps, "sameStep": same})
+
+		# the outcome is the status row history replays, not part of the prompt
+		self.assertTrue(prompt.startswith("The card above was answered.\n\nBefore asking you said: "))
+		self.assertNotIn("Home page set to /home", prompt)
+		self.assertIn("Before asking you said: The pages are done; now the home page.", prompt)
+		self.assertIn(
+			"In the step that asked: run_python ran (3 pages); preview_page did not run, call it again "
+			"if you still need it.",
+			prompt,
+		)
+		self.assertIn("Read page 2; Read page 3", prompt)
+		self.assertNotIn("Read page 1;", prompt)
+		self.assertTrue(prompt.endswith("If it was your last step, say so in one sentence and stop."))
+
+	def test_the_recap_is_capped(self):
+		steps = [{"kind": "tool", "summary": "x" * 300} for _ in range(12)]
+
+		recap = api.card_recap({"steps": steps, "sameStep": []})
+
+		self.assertEqual(len(recap), api.RECAP_LIMIT)
+
+	def test_a_card_from_before_the_recap_resumes_as_it_always_did(self):
+		steps = [{"kind": "text", "text": "Now the home page."}]
+
+		prompt = self.resume({"kind": "set_home_page", "steps": steps})
+
+		self.assertEqual(
+			prompt,
+			"The card above was answered. Continue with what you were doing. Do not repeat this step.",
+		)

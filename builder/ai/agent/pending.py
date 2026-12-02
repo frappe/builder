@@ -54,6 +54,8 @@ def request_confirmation(ctx, kind: str, summary: str, payload: dict) -> None:
 		metadata["steps"] = timeline
 	if ctx.trace:
 		metadata["debug"] = {"loopModel": ctx.loop_model, "trace": ctx.trace}
+	# Kept even when empty: a card without it predates the recap, and carries on as it did then.
+	metadata["sameStep"] = same_step(ctx)
 	# The turn after the answer works on this page, and builds the approved pages still waiting.
 	if page_id := getattr(ctx, "page_id", None):
 		metadata["pageId"] = page_id
@@ -80,6 +82,35 @@ def request_confirmation(ctx, kind: str, summary: str, payload: dict) -> None:
 		message_id=message_id,
 		after_commit=True,
 	)
+
+
+def same_step(ctx) -> list[dict]:
+	"""What the other calls of the step that raised the card came to, for the turn after the answer:
+	page edits were applied before any call ran, a call before the card ran, and one after it never
+	did. History replays only the card's text, so that turn would not know otherwise."""
+	from builder.ai.agent.loop import redact_secrets
+
+	calls = getattr(ctx, "round_calls", None) or []
+	# the call asking now is the first with no result: page edits have theirs before any call runs
+	asking = next((call for call in calls if call["result"] is None), None)
+	steps = []
+	for call in calls:
+		if call is asking:
+			continue
+		result = call["result"]
+		step = {"tool": call["op"]["tool_name"], "status": call_status(call["kind"], result)}
+		if result:
+			step["result"] = redact_secrets(str(result))[:200]
+		steps.append(step)
+	return steps
+
+
+def call_status(kind: str, result: str | None) -> str:
+	if result is None:
+		return "not_run"
+	if str(result).startswith("FAILED"):
+		return "failed"
+	return "applied" if kind == "client" else "ran"
 
 
 def card_revert_mark(page_id: str) -> str:

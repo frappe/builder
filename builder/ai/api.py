@@ -282,12 +282,51 @@ def resume_after_action(session_id: str, outcome: str, card: dict | None = None)
 		}
 	# run_agent_job does not persist its prompt, so no phantom "continue" in the chat. The outcome
 	# is already a status row, which history replays now, so the prompt doesn't repeat it.
-	return continue_session(
-		session_id,
-		"The card above was answered. Continue with what you were doing. Do not repeat this step.",
-		page_id=card_page(card),
-		**job,
-	)
+	return continue_session(session_id, resume_prompt(outcome, card), page_id=card_page(card), **job)
+
+
+# The longest recap of the card's turn a resumed turn reads (card_recap).
+RECAP_LIMIT = 1500
+SAME_STEP_LINES = {
+	"ran": "{tool} ran",
+	"applied": "{tool} was applied",
+	"failed": "{tool} failed",
+	"not_run": "{tool} did not run, call it again if you still need it",
+}
+
+
+def resume_prompt(outcome: str, card: dict) -> str:
+	"""The resumed turn's prompt: that the card was answered, what the card's turn had done, and to
+	carry on. How the card came out is its status row, which history replays, so `outcome` is left
+	out. A card saved before the recap existed keeps the prompt it always had."""
+	answered = "The card above was answered."
+	carry_on = "Continue with what you were doing. Do not repeat this step."
+	if "sameStep" not in card:
+		return f"{answered} {carry_on}"
+	# The one turn seen live re-checked every page after its last step had been approved.
+	carry_on += " If it was your last step, say so in one sentence and stop."
+	return "\n\n".join(part for part in (answered, card_recap(card), carry_on) if part)
+
+
+def card_recap(card: dict) -> str:
+	"""What the card's turn did before asking, from what the card kept: history replays only the
+	card's text, so the resumed turn would not know. Its last narration, how the other calls of the
+	step that asked came out, then the steps it took, cut at RECAP_LIMIT."""
+	steps = card.get("steps") or []
+	lines = []
+	if said := [s["text"] for s in steps if s.get("kind") == "text" and s.get("text")]:
+		lines.append(f"Before asking you said: {said[-1].strip()[:400]}")
+	if same := [same_step_line(step) for step in card.get("sameStep") or []]:
+		lines.append(f"In the step that asked: {'; '.join(same)}.")
+	if done := [s["summary"] for s in steps if s.get("kind") == "tool" and s.get("summary")][-12:]:
+		lines.append(f"Steps you took this turn: {'; '.join(done)}.")
+	recap = "\n".join(lines)
+	return recap if len(recap) <= RECAP_LIMIT else recap[: RECAP_LIMIT - 1] + "…"
+
+
+def same_step_line(step: dict) -> str:
+	line = SAME_STEP_LINES.get(step.get("status"), "{tool}").format(tool=step.get("tool"))
+	return f"{line} ({step['result']})" if step.get("result") else line
 
 
 def card_page(card: dict) -> str | None:
