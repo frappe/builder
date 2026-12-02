@@ -124,6 +124,45 @@ class TestTheJobsRecord(TurnStateTestCase):
 		self.assertIsNone(TurnState.read(self.session_id))
 		self.assertFalse(frappe.cache().exists(TurnState.alive_key(self.session_id)))
 
+	def test_a_turn_that_has_sent_its_end_no_longer_counts_as_running(self):
+		def end(started):
+			runner.emit("complete", after_commit=True)
+
+		def fail(started):
+			raise RuntimeError("boom")
+
+		for run_turn in (end, fail):
+			seen = []
+
+			def sent(event, *args, **kwargs):
+				if event.startswith("ai_chat_"):
+					seen.append((AISession.is_session_running(self.session_id), self.lock() is not None))
+
+			runner = self.runner()
+			with (
+				self.subTest(run_turn=run_turn.__name__),
+				patch.object(runner, "run_turn", run_turn),
+				patch("frappe.publish_realtime", sent),
+				# the end event goes out with the commit
+				patch.object(frappe.db, "commit", lambda *a, **k: sent("ai_chat_complete")),
+				patch.object(frappe.db, "rollback"),
+			):
+				runner.run()
+
+				# the chat reloads on the end event, while the job still holds the lock
+				self.assertEqual(seen[-1], (False, True))
+
+	def test_a_job_that_dies_after_sending_its_end_frees_its_lock(self):
+		token = self.start_turn()
+		TurnState.ending(self.session_id, {**TurnState.read(self.session_id)}, 600)
+		self.assertFalse(AISession.is_session_running(self.session_id))
+		self.assertEqual(self.lock(), token)
+
+		self.stop_beating()
+
+		self.assertFalse(AISession.is_session_running(self.session_id))
+		self.assertIsNone(self.lock())
+
 	def test_a_duplicate_job_leaves_the_running_turns_record_alone(self):
 		token = self.start_turn()
 		before = TurnState.read(self.session_id)

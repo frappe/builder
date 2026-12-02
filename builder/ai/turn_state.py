@@ -46,20 +46,21 @@ CHECK_REASONS = frozenset({"reconnect", "visible", "silence"})
 logger = frappe.logger("builder.ai.turns")
 logger.setLevel(logging.INFO)
 
-# 0: no lock. 1: running. 2: the job is dead, and its lock and record are gone (the record is returned,
-# for the page locks it held). Dead means the record says a heartbeat runs, under this very lock, and
-# the heartbeat has lapsed.
+# 0: no lock, or one whose turn has sent its end and only has the lock left to let go of. 1: running.
+# 2: the job is dead, and its lock and record are gone (the record is returned, for the page locks it
+# held). Dead means the record says a heartbeat runs, under this very lock, and the heartbeat has lapsed.
 STATUS = """
 local token = redis.call('get', KEYS[1])
 if not token then return {0} end
 local raw = redis.call('get', KEYS[2])
-if raw and redis.call('exists', KEYS[3]) == 0 then
-	local ok, record = pcall(cjson.decode, raw)
-	if ok and type(record) == 'table' and record.heartbeat == 1 and record.token == token then
-		redis.call('del', KEYS[1], KEYS[2])
-		return {2, raw}
-	end
+if not raw then return {1} end
+local ok, record = pcall(cjson.decode, raw)
+if not (ok and type(record) == 'table' and record.token == token) then return {1} end
+if record.heartbeat == 1 and redis.call('exists', KEYS[3]) == 0 then
+	redis.call('del', KEYS[1], KEYS[2])
+	return {2, raw}
 end
+if record.state == 'ended' then return {0} end
 return {1}
 """
 # A turn stopped while it was queued is not started: its record goes, and the job ends.
@@ -184,6 +185,15 @@ class TurnState:
 		an ended or reaped turn stays gone."""
 		if steps is not None:
 			record["steps"] = capped(steps)
+		frappe.cache().set(cls.keys(session_id)[0], json.dumps(record, default=str), ex=ttl, xx=True)
+
+	@classmethod
+	@best_effort()
+	def ending(cls, session_id: str, record: dict, ttl: int) -> None:
+		"""The turn is about to send its end: from here it no longer counts as running, though its job
+		still holds the lock for a moment. The chat reloads the session on that end, and must not
+		find the turn still running."""
+		record["state"] = "ended"
 		frappe.cache().set(cls.keys(session_id)[0], json.dumps(record, default=str), ex=ttl, xx=True)
 
 	@classmethod

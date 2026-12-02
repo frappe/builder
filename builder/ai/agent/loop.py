@@ -1580,6 +1580,8 @@ class AgentRunner:
 				frappe.db.rollback()
 			except Exception:
 				pass
+		if self.turn_record:
+			TurnState.ending(self.session_id, self.turn_record, self.effort.lock_ttl)
 		try:
 			self.emit("error", message=message)
 		except Exception:
@@ -1624,6 +1626,9 @@ class AgentRunner:
 					f"AgentRunner.run: turn on session {self.session_id} ended without telling the chat"
 				)
 				self.fail_turn(llm.GENERIC_FAILURE)
+			# The chat reloads the session on the end event, before the lock below is let go.
+			if self.turn_record:
+				TurnState.ending(self.session_id, self.turn_record, self.effort.lock_ttl)
 			# Sends the end event queued for after the commit. Here rather than in the job
 			# wrapper: a failing commit lands below, and the lock goes once the chat has heard.
 			self.checkpoint()
