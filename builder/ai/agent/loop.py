@@ -25,7 +25,10 @@ id when page-less (dashboard chat + sub-agents), e.g. `ai_chat_stream_<channel>`
     ai_chat_tool_batch     {operations: [{tool_name, args}]}
                            (generate_page args carry the expanded {blocks, data_script};
                            add_block args carry block_json; the canvas applies those
-                           verbatim so both sides share block ids)
+                           verbatim so both sides share block ids). Sent after the
+                           commit that saves them, so an editor that reloads the draft
+                           and then gets the ops converges (they are idempotent). Only
+                           load_plugin goes at once: write_plugin waits on its report.
     ai_chat_step           {id, kind: "thinking"|"tool"|"text", status: "running"|"done",
                             summary?, text?, ms?, tool?}
                            One entry of the turn's timeline; the same id is emitted
@@ -1149,7 +1152,8 @@ class AgentRunner:
 		if self.page_id and self.tree and self.tree.root:
 			page_writer.save_draft_blocks(self.page_id, self.tree.root)
 		self.applied_operations.extend(ops)
-		self.emit_to_page("tool_batch", operations=ops)
+		# after_commit, like every canvas op: an editor that reloads the draft must find these in it
+		self.emit_to_page("tool_batch", operations=ops, after_commit=True)
 		return ops
 
 	def page_root(self) -> dict | None:
@@ -1455,8 +1459,8 @@ class AgentRunner:
 			self.applied_operations.extend(ops)
 			if ops:
 				# The authoritative op replaces the throwaway streamed preview with
-				# the server's block tree (shared ids).
-				self.emit_to_page("tool_batch", operations=ops)
+				# the server's block tree (shared ids), once the page it carries is committed.
+				self.emit_to_page("tool_batch", operations=ops, after_commit=True)
 			return content
 		entry = self.begin_activity(op["tool_name"], op["args"])
 		if op["tool_name"] in SNAPSHOT_TOOLS:
@@ -1473,7 +1477,7 @@ class AgentRunner:
 				# script list / undo tracking — flagged so the canvas does NO DB work.
 				op["args"]["server_applied"] = True
 				self.applied_operations.append(op)
-				self.emit_to_page("tool_batch", operations=[op])
+				self.emit_to_page("tool_batch", operations=[op], after_commit=True)
 		return content
 
 	def commit_round_text(self, text: str, applied: list[dict]) -> None:

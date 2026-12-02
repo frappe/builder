@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -5,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import api, llm
 from builder.ai.agent.loop import AgentRunner, run_agent_job
+from builder.ai.agent.tree import WorkingTree
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
@@ -299,3 +301,60 @@ class TestTurnEnds(FrappeTestCase):
 
 		sent = [o for o in order if o == "free" or o.startswith("ai_chat_")]
 		self.assertEqual(sent, [f"ai_chat_complete_{self.session_id}", "free"])
+
+
+class TestCanvasEvents(FrappeTestCase):
+	"""An editor that reloads the draft must find in it every op it was sent: canvas ops wait for
+	the commit that saves them."""
+
+	def setUp(self):
+		self.batches = []
+		self.enterContext(patch("frappe.publish_realtime", self.record))
+		self.runner = AgentRunner("hi", "m", "k", session_id="s")
+		self.runner.tree = WorkingTree(None)
+
+	def record(self, event, message=None, after_commit=False, **kwargs):
+		if event.startswith("ai_chat_tool_batch"):
+			self.batches.append(([op["tool_name"] for op in message["operations"]], after_commit))
+
+	def test_ops_a_server_tool_queued_wait_for_the_commit(self):
+		root = {"blockId": "root", "element": "div", "children": []}
+		self.runner.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
+
+		self.runner.drain_queued_ops()
+
+		self.assertEqual(self.batches, [(["set_page_blocks"], True)])
+
+	def test_a_generated_page_waits_for_the_commit(self):
+		op = {"tool_name": "generate_page", "args": {"blocks": [{"blockId": "root", "element": "div"}]}}
+		with (
+			patch.object(self.runner, "op_kind", return_value="artifact"),
+			patch.object(self.runner, "run_generation_step", return_value=("Built.", [op])),
+		):
+			self.runner.run_op(op, {})
+
+		self.assertEqual(self.batches, [(["generate_page"], True)])
+
+	def test_a_script_the_server_applied_waits_for_the_commit(self):
+		op = {"tool_name": "set_page_script", "args": {"script_name": "reveal", "script": "1"}}
+		with (
+			patch.object(self.runner, "op_kind", return_value="server"),
+			patch.object(self.runner, "run_handler", return_value="Saved the script."),
+		):
+			self.runner.run_op(op, {})
+
+		self.assertEqual(self.batches, [(["set_page_script"], True)])
+
+	def test_a_plugin_load_goes_at_once(self):
+		from builder.ai.agent.tools import plugins
+
+		doc = SimpleNamespace(plugin="p", label="P", version="1", name="p")
+		with (
+			patch.object(plugins, "load_op", return_value={"tool_name": "load_plugin", "args": {}}),
+			patch.object(plugins, "wait_for_report", return_value={}),
+			patch.object(plugins, "describe_report", return_value="Loaded."),
+			patch.object(frappe.db, "commit"),
+		):
+			plugins.load_in_editor(self.runner, doc)
+
+		self.assertEqual(self.batches, [(["load_plugin"], False)])

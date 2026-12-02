@@ -278,6 +278,9 @@ export class ToolDispatcher {
 				// block_json is the server-expanded block, refs (whole subtree) included:
 				// the canvas must use the same ids the agent chains follow-up edits onto.
 				if (!args.block_json) return;
+				// the op arrives after its commit, so a draft reloaded meanwhile may hold the block already
+				const blockId = (args.block_json as BlockOptions).blockId;
+				if (blockId && this.findBlock(blockId)) return;
 				const newBlock = getBlockInstance(args.block_json as BlockOptions);
 				if (args.after_block_id) {
 					const sibling = this.findBlock(args.after_block_id, parent);
