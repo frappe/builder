@@ -14,12 +14,16 @@ offered (options, plan sections, buttons) without any per-card special-casing.
 
 import json
 import re
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
 from builder.ai.session import AISession
 from builder.ai.stock_look import unseen_creams
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 ELEMENT_KINDS = frozenset(
 	{
@@ -51,7 +55,7 @@ STOCK_TILES = (
 )
 
 
-def run_present_ui(ctx, args: dict) -> str | None:
+def run_present_ui(ctx: "AgentRunner", args: dict) -> str | None:
 	text = (args.get("text") or "").strip()
 	ui = sanitize_ui(args.get("ui"))
 	# A choices group with zero usable options renders nothing tappable — the
