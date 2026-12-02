@@ -162,6 +162,17 @@ class TestSentFromNotes(HistoryTestCase):
 
 		self.assertEqual(self.replayed(prompt="again"), [("user", "hello"), ("assistant", "Hi.")])
 
+	def test_a_message_without_a_page_between_two_on_one_page_adds_no_note(self):
+		self.send("make it blue", self.page)
+		self.say("assistant", "Made it blue.")
+		self.send("and the footer too")  # a note read_notes saved mid-turn keeps no page
+		self.send("bigger title", self.page)
+		self.say("assistant", "Bigger.")
+		self.send("thanks")
+
+		users = [content for role, content in self.replayed(prompt="thanks") if role == "user"]
+		self.assertEqual(users[1:], ["and the footer too", "bigger title"])
+
 	def test_old_messages_replay_the_same_after_the_chat_moves_page(self):
 		self.send("make it blue", self.page)
 		self.say("assistant", "Made it blue.")
