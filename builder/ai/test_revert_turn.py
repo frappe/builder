@@ -231,6 +231,33 @@ class TestRevertAfterACard(FrappeTestCase):
 		self.assertNotEqual(runner.revert_snapshot, card["metadata"]["revertSnapshot"])
 		self.assertEqual(len(self.ai_snapshots()), 2)
 
+	def assert_takes_its_own_snapshot(self, since_the_card) -> None:
+		card, job = self.ask_then_apply()
+		since_the_card(job)
+
+		runner = self.carry_on(job)
+
+		self.assertTrue(runner.revert_snapshot)
+		self.assertNotEqual(runner.revert_snapshot, card["metadata"]["revertSnapshot"])
+
+	def test_a_users_edit_since_the_card_keeps_the_turns_apart(self):
+		self.assert_takes_its_own_snapshot(
+			lambda job: frappe.db.set_value("Builder Page", self.page.name, "draft_blocks", tree("Mine"))
+		)
+
+	def test_a_data_script_changed_since_the_card_keeps_the_turns_apart(self):
+		self.assert_takes_its_own_snapshot(
+			lambda job: frappe.db.set_value("Builder Page", self.page.name, "page_data_script", "data.x = 1")
+		)
+
+	def test_a_pruned_card_snapshot_is_not_shared(self):
+		self.assert_takes_its_own_snapshot(
+			lambda job: frappe.delete_doc("Builder Snapshot", job["inherit_revert"]["snapshot"], force=True)
+		)
+
+	def test_a_card_from_another_page_is_not_shared(self):
+		self.assert_takes_its_own_snapshot(lambda job: job["inherit_revert"].update(page_id="another-page"))
+
 	def test_a_turn_queued_without_the_card_takes_its_own_snapshot(self):
 		card, _ = self.ask_then_apply()
 
