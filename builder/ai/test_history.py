@@ -67,3 +67,39 @@ class TestCurrentPromptLeftOut(HistoryTestCase):
 		self.say("assistant", "Made it blue.")
 
 		self.assertEqual(self.replayed(), [("user", "make it blue")])
+
+
+class TestNextStepsReplayed(HistoryTestCase):
+	def test_a_reply_replays_the_next_steps_it_offered(self):
+		self.say("user", "review my page")
+		steps = ["Tighten the hero", "Add testimonials", "Fix the footer"]
+		self.say("assistant", "Here is what I found.", metadata={"suggestions": steps})
+		self.say("user", "Please do all 3")
+
+		self.assertEqual(
+			self.replayed(prompt="Please do all 3")[-1],
+			(
+				"assistant",
+				"Here is what I found.\n\n"
+				"[Next steps you offered: Tighten the hero; Add testimonials; Fix the footer]",
+			),
+		)
+
+	def test_a_reply_without_next_steps_replays_as_written(self):
+		self.say("user", "make it blue")
+		self.say("assistant", "Made it blue.", metadata={"suggestions": []})
+		self.say("user", "thanks")
+
+		self.assertEqual(self.replayed(prompt="thanks")[-1], ("assistant", "Made it blue."))
+
+	def test_next_steps_follow_the_addresses_a_reply_read(self):
+		self.say("user", "fill the cards")
+		meta = {"sources": [{"url": "https://e.com/"}], "suggestions": ["Add the rest"]}
+		self.say("assistant", "Filled three cards.", metadata=meta)
+		self.say("user", "go on")
+
+		self.assertEqual(
+			self.replayed(prompt="go on")[-1][1],
+			"Filled three cards.\n\n[read_url answered: https://e.com/]"
+			"\n\n[Next steps you offered: Add the rest]",
+		)

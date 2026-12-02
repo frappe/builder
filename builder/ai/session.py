@@ -308,6 +308,7 @@ class AISession:
 				content = self.plan_context_content(content, r.get("metadata_json"))
 			if role == "assistant":
 				content = self.sources_context_content(content, r.get("metadata_json"))
+				content = self.suggestions_context_content(content, r.get("metadata_json"))
 			if role == "user":
 				content = self.sent_from(content, r.get("metadata_json"))
 			parts = replay_documents.get(i, []) + (replay_images[i].parts() if i in replay_images else [])
@@ -391,6 +392,13 @@ class AISession:
 			if s.get("url")
 		]
 		return f"{reply}\n\n[read_url answered: {'; '.join(reads)}]" if reads else reply
+
+	@staticmethod
+	def suggestions_context_content(reply: str, metadata_json: str | None) -> str:
+		"""The reply plus the next steps it offered. They are cut out of the stored reply and
+		shown as buttons, so without them "do all 3" points at nothing."""
+		steps = AISession.load_metadata(metadata_json).get("suggestions") or []
+		return f"{reply}\n\n[Next steps you offered: {'; '.join(steps)}]" if steps else reply
 
 	# --- message write ----------------------------------------------------
 
