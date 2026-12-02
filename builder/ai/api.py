@@ -801,14 +801,19 @@ def get_ai_session(page_id: str, model: str | None = None, session_id: str | Non
 		session_id = AISession.last_used(AISession.on_page(page_id))
 	if not session_id:
 		return blank_session(page_id, model)
+	from builder.ai.turn_state import TurnState
+
 	session = AISession.get(session_id, page_id=page_id)
+	turn = TurnState.turn(session.name)
 	return {
 		"session_id": session.name,
 		"page_id": session.page,
 		"selected_model": session.selected_model,
 		"last_task_type": session.last_task_type,
 		"messages": session.get_messages(),
-		"is_running": AISession.is_session_running(session.name),
+		"is_running": turn["state"] == "running",
+		# a queued or running turn, with its steps so far: a chat opened mid-turn shows them
+		"turn": turn if turn["state"] != "idle" else None,
 	}
 
 
@@ -820,7 +825,21 @@ def blank_session(page_id: str, model: str | None) -> dict:
 		"last_task_type": None,
 		"messages": [],
 		"is_running": False,
+		"turn": None,
 	}
+
+
+@frappe.whitelist()
+@has_page_write()
+def turn_status(session_id: str, reason: str | None = None):
+	"""Where a chat's turn is, for a chat that may have missed its events (its socket reconnected,
+	its tab came back, a turn went quiet): {state: queued | running | idle, steps}. Reads the cache
+	only. The chat's own user only, a System Manager included: the steps hold the model's reasoning."""
+	from builder.ai.turn_state import TurnState
+
+	if frappe.db.get_value(AISession.DOCTYPE, session_id, "session_user") != frappe.session.user:
+		frappe.throw(_("You do not have access to this AI session"), frappe.PermissionError)
+	return TurnState.checked(session_id, reason)
 
 
 @frappe.whitelist()

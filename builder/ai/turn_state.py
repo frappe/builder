@@ -11,9 +11,10 @@ queued turn marks it cancelled, and its job ends as it starts, before any model 
 
 Two keys per session, both scoped to the site:
 - `builder_ai_turn:<session>`, the record: {state: "queued", since, cancelled} while the job waits,
-  then {state: "running", since, token, heartbeat, locks}. `token` is the session lock's,
-  `heartbeat: 1` says a heartbeat runs beside it, and `locks` are the page locks the turn holds, so a
-  reap frees those too.
+  then {state: "running", since, token, heartbeat, locks, steps}. `token` is the session lock's,
+  `heartbeat: 1` says a heartbeat runs beside it, `locks` are the page locks the turn holds, so a reap
+  frees those too, and `steps` is the turn's timeline so far (capped), for a chat that opens or comes
+  back mid-turn. It holds only what the user's own socket was sent, and is gone when the turn ends.
 - `builder_ai_turn_alive:<session>`, set for HEARTBEAT_TTL and refreshed every HEARTBEAT_EVERY.
 
 A lock held with no record, or a record without the heartbeat flag, is a turn started by code from
@@ -25,6 +26,7 @@ Nothing here may fail a turn: every call is best effort, and a Redis error reads
 
 import functools
 import json
+import logging
 import threading
 import time
 
@@ -34,8 +36,15 @@ from builder.ai import locks
 
 HEARTBEAT_TTL = 45
 HEARTBEAT_EVERY = 15
+# A finished thinking step carries its whole reasoning: older steps keep this much of it, and the
+# record stays under RECORD_CHARS.
+STEP_TEXT_CHARS = 2000
+RECORD_CHARS = 64_000
+# why a chat asks turn_status, as it says it; anything else is logged as "other"
+CHECK_REASONS = frozenset({"reconnect", "visible", "silence"})
 
 logger = frappe.logger("builder.ai.turns")
+logger.setLevel(logging.INFO)
 
 # 0: no lock. 1: running. 2: the job is dead, and its lock and record are gone (the record is returned,
 # for the page locks it held). Dead means the record says a heartbeat runs, under this very lock, and
@@ -170,10 +179,12 @@ class TurnState:
 
 	@classmethod
 	@best_effort()
-	def save(cls, session_id: str, record: dict, ttl: int) -> None:
-		"""Write a running turn's record again. Only over one that is there: an ended or reaped turn
-		stays gone."""
-		frappe.cache().set(cls.keys(session_id)[0], json.dumps(record), ex=ttl, xx=True)
+	def save(cls, session_id: str, record: dict, ttl: int, steps: list[dict] | None = None) -> None:
+		"""Write a running turn's record again, with its `steps` so far. Only over one that is there:
+		an ended or reaped turn stays gone."""
+		if steps is not None:
+			record["steps"] = capped(steps)
+		frappe.cache().set(cls.keys(session_id)[0], json.dumps(record, default=str), ex=ttl, xx=True)
 
 	@classmethod
 	@best_effort()
@@ -187,9 +198,31 @@ class TurnState:
 		return json.loads(raw) if raw else None
 
 	@classmethod
+	def turn(cls, session_id: str) -> dict:
+		"""{state, steps}: where the session's turn is, and the steps of a running one so far."""
+		state = cls.status(session_id)
+		steps = []
+		if state == "running":
+			try:
+				steps = (cls.read(session_id) or {}).get("steps") or []
+			except Exception:
+				logger.warning("TurnState.turn could not read the steps", exc_info=True)
+		return {"state": state, "steps": steps}
+
+	@classmethod
+	def checked(cls, session_id: str, reason: str | None) -> dict:
+		"""The turn, for a chat that asked because it may have missed events. Each ask is logged with
+		its reason: how often a reconnect finds the turn over, or still running, tells whether events
+		go missing during turns often enough to be worth replaying."""
+		turn = cls.turn(session_id)
+		reason = reason if reason in CHECK_REASONS else "other"
+		logger.info(f"turn_status reason={reason} state={turn['state']} session={session_id}")
+		return turn
+
+	@classmethod
 	def status(cls, session_id: str) -> str:
-		""""queued", "running" or "idle". A turn whose job died is idle, and what it held is freed;
-		one stopped while queued is idle too."""
+		"""Where the turn is: "queued", "running" or "idle". A turn whose job died is idle, and what it
+		held is freed; one stopped while queued is idle too."""
 		try:
 			return cls.check(session_id)
 		except Exception:
@@ -215,7 +248,25 @@ class TurnState:
 		for key, token in record.get("locks") or []:
 			locks.release(key, token)
 		since = round(time.time() - record.get("since", time.time()))
-		logger.info(f"turn on session {session_id} reaped: its job stopped beating ({since}s after it started)")
+		logger.info(
+			f"turn on session {session_id} reaped: its job stopped beating ({since}s after it started)"
+		)
+
+
+def capped(steps: list[dict]) -> list[dict]:
+	"""The steps to keep in the record: all but the newest with their text cut to STEP_TEXT_CHARS,
+	and the oldest texts dropped while the lot is over RECORD_CHARS."""
+	kept = [dict(step) for step in steps]
+	for step in kept[:-1]:
+		if len(step.get("text") or "") > STEP_TEXT_CHARS:
+			step["text"] = step["text"][:STEP_TEXT_CHARS] + "…"
+	for step in kept[:-1]:
+		if len(json.dumps(kept, default=str)) <= RECORD_CHARS:
+			break
+		step.pop("text", None)
+	if kept and len(json.dumps(kept, default=str)) > RECORD_CHARS:
+		kept[-1]["text"] = (kept[-1].get("text") or "")[: RECORD_CHARS // 2]
+	return kept
 
 
 class Heartbeat:

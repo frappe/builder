@@ -1178,12 +1178,13 @@ class AgentRunner:
 		return ""
 
 	def save_turn_record(self) -> None:
-		"""Keep the turn's record current: the page locks it holds, so the reap of a job that
-		died frees them with the session."""
+		"""Keep the turn's record current: its steps, for a chat opened or back mid-turn, and the
+		page locks it holds, so the reap of a job that died frees them with the session. Once per
+		step change, never per streamed chunk."""
 		if self.turn_record is None:
 			return
 		self.turn_record["locks"] = self.held_locks
-		TurnState.save(self.session_id, self.turn_record, self.effort.lock_ttl)
+		TurnState.save(self.session_id, self.turn_record, self.effort.lock_ttl, steps=self.steps)
 
 	# --- turn timeline ------------------------------------------------------
 
@@ -1193,6 +1194,7 @@ class AgentRunner:
 		step = {"id": len(self.steps), "kind": kind, **fields}
 		self.steps.append(step)
 		self.emit("step", **step)
+		self.save_turn_record()
 		return step
 
 	def finish_step(self, step: dict | None, started: float | None = None, **fields) -> None:
@@ -1203,6 +1205,7 @@ class AgentRunner:
 			step["ms"] = round((time.monotonic() - started) * 1000)
 		step.update(fields)
 		self.emit("step", **step)
+		self.save_turn_record()
 
 	def tool_steps(self) -> list[dict]:
 		return [s for s in self.steps if s.get("kind") == "tool"]
@@ -1613,7 +1616,9 @@ class AgentRunner:
 			else:
 				self.run_turn(started)
 			if not self.ended:
-				logger.error(f"AgentRunner.run: turn on session {self.session_id} ended without telling the chat")
+				logger.error(
+					f"AgentRunner.run: turn on session {self.session_id} ended without telling the chat"
+				)
 				self.fail_turn(llm.GENERIC_FAILURE)
 			# Sends the end event queued for after the commit. Here rather than in the job
 			# wrapper: a failing commit lands below, and the lock goes once the chat has heard.

@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 from unittest.mock import patch
@@ -284,3 +285,65 @@ class TestQueuedTurns(TurnStateTestCase):
 		self.assertEqual(self.events, ["error"])
 		self.assertIsNone(TurnState.read(self.session_id))
 		self.assertEqual(self.lock(), token)
+
+
+class TestWhereTheTurnIs(TurnStateTestCase):
+	def test_a_running_turn_mirrors_its_steps(self):
+		runner = self.runner()
+		runner.run_token = self.start_turn()
+		runner.turn_record = TurnState.read(self.session_id)
+		step = runner.add_step("tool", status="running", summary="Reading the page")
+		runner.finish_step(step, summary="Read the page")
+
+		turn = api.turn_status(self.session_id, reason="reconnect")
+
+		self.assertEqual(turn["state"], "running")
+		self.assertEqual(
+			turn["steps"], [{"id": 0, "kind": "tool", "status": "done", "summary": "Read the page"}]
+		)
+
+	def test_the_mirrored_steps_are_capped(self):
+		thought = "x" * 5000
+		steps = [{"id": n, "kind": "thinking", "status": "done", "text": thought} for n in range(3)]
+		kept = turn_state.capped(steps)
+		self.assertEqual([len(s["text"]) for s in kept], [turn_state.STEP_TEXT_CHARS + 1] * 2 + [5000])
+		self.assertEqual(len(steps[0]["text"]), 5000)  # the turn's own steps are left whole
+
+		many = [{"id": n, "kind": "thinking", "status": "done", "text": thought} for n in range(100)]
+		kept = turn_state.capped(many)
+		self.assertLessEqual(len(json.dumps(kept)), turn_state.RECORD_CHARS)
+		self.assertEqual([s["id"] for s in kept], list(range(100)))
+		self.assertEqual(kept[-1]["text"], thought)
+
+	def test_turn_status_is_for_the_chats_own_user_only(self):
+		other = frappe.get_doc(
+			{"doctype": "Builder AI Session", "session_user": "Guest", "page": self.page}
+		).insert(ignore_permissions=True)
+		self.assertIn("System Manager", frappe.get_roles())
+
+		self.assertRaises(frappe.PermissionError, api.turn_status, other.name)
+
+	def test_turn_status_of_a_turn_that_is_over_logs_why_the_chat_asked(self):
+		with self.assertLogs(turn_state.logger, "INFO") as logs:
+			self.assertEqual(
+				api.turn_status(self.session_id, reason="silence"), {"state": "idle", "steps": []}
+			)
+			api.turn_status(self.session_id, reason="<script>")
+
+		self.assertIn("reason=silence state=idle", logs.output[0])
+		self.assertIn("reason=other state=idle", logs.output[1])
+
+	def test_the_chat_loads_with_its_queued_or_running_turn(self):
+		def loaded():
+			return api.get_ai_session(self.page, session_id=self.session_id)
+
+		self.assertIsNone(loaded()["turn"])
+		self.assertIsNone(api.blank_session(self.page, None)["turn"])
+
+		TurnState.write_queued(self.session_id, 600)
+		self.assertEqual(loaded()["turn"], {"state": "queued", "steps": []})
+		self.assertFalse(loaded()["is_running"])
+
+		self.start_turn()
+		self.assertEqual(loaded()["turn"], {"state": "running", "steps": []})
+		self.assertTrue(loaded()["is_running"])
