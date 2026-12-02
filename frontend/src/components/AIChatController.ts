@@ -9,8 +9,7 @@ import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
 import type { AIProvider, AITurnRequest, AITurnStep, ChatMessage, TurnStatus } from "@/components/ai/types";
 import {
-	decide,
-	LOST_TURN_GRACE_MS,
+	runTurnCheck,
 	stopsChecking,
 	TURN_SILENCE_MS,
 	type TurnCheckReason,
@@ -84,7 +83,8 @@ export class AIChatController {
 	// where the turn is (checkTurn) on a reconnect, when the tab comes back, and after
 	// TURN_SILENCE_MS without one.
 	private silenceTimer: ReturnType<typeof setTimeout> | undefined;
-	private lostTurnTimer: ReturnType<typeof setTimeout> | undefined;
+	// a check still under way acts only while this is what it was when it asked
+	private turnChecks = 0;
 	// end events this chat has taken, so a check can tell whether one landed while it waited
 	private turnEnds = 0;
 	// sessions turn_status can't answer for (a server from before it), never asked again
@@ -862,7 +862,7 @@ export class AIChatController {
 
 	private stopTurnChecks() {
 		clearTimeout(this.silenceTimer);
-		clearTimeout(this.lostTurnTimer);
+		this.turnChecks++;
 	}
 
 	private onSocketConnect = (reconnected: boolean) => {
@@ -874,41 +874,42 @@ export class AIChatController {
 	};
 
 	/** Ask where the turn this chat shows as running is, when it may have missed its events, and catch up:
-	 * see turnCheck.decide. The chat's own events stay the way a turn normally ends. */
+	 * see turnCheck.runTurnCheck. The chat's own events stay the way a turn normally ends. */
 	private checkTurn = async (reason: TurnCheckReason) => {
 		const sessionId = this.sessionId.value;
 		const pageId = this.pageId.value;
 		if (!this.isSubmitting.value || !sessionId || this.uncheckedSessions.has(sessionId)) return;
 		clearTimeout(this.silenceTimer);
+		// the run call that queues the turn is still out, so the server would call it over
+		if (this.liveSend) return this.armSilence();
 		const turnCount = this.turnCount;
-		const turnEnds = this.turnEnds;
-		const turn = (await createResource({ url: "builder.ai.api.turn_status" })
+		const checks = this.turnChecks;
+		const { action, turn } = await runTurnCheck(reason, {
+			ask: () => this.askTurn(sessionId, reason),
+			ends: () => this.turnEnds,
+			submitting: () => this.isSubmitting.value,
+			current: () =>
+				checks === this.turnChecks &&
+				sessionId === this.sessionId.value &&
+				pageId === this.pageId.value &&
+				turnCount === this.turnCount,
+		});
+		if (action === "finish-lost") this.finishLostTurn();
+		else if (action === "seed-steps" || action === "reload-canvas") {
+			this.seedSteps(turn?.steps);
+			if (action === "reload-canvas") this.reloadCanvas();
+		}
+		this.armSilence();
+	};
+
+	private askTurn(sessionId: string, reason: TurnCheckReason): Promise<TurnStatus | null> {
+		return createResource({ url: "builder.ai.api.turn_status" })
 			.submit({ session_id: sessionId, reason })
 			.catch((error: unknown) => {
 				if (stopsChecking(error)) this.uncheckedSessions.add(sessionId);
 				return null;
-			})) as TurnStatus | null;
-		const current = () =>
-			sessionId === this.sessionId.value && pageId === this.pageId.value && turnCount === this.turnCount;
-		if (!current()) return;
-		const act = (waitedMs: number) => {
-			if (!turn || !current()) return;
-			const submitting = this.isSubmitting.value;
-			const sawTerminalSince = this.turnEnds !== turnEnds;
-			const action = decide({ state: turn.state, reason, submitting, sawTerminalSince, waitedMs });
-			if (action === "wait") {
-				clearTimeout(this.lostTurnTimer);
-				this.lostTurnTimer = setTimeout(() => act(LOST_TURN_GRACE_MS), LOST_TURN_GRACE_MS);
-			} else if (action === "finish-lost") {
-				this.finishLostTurn();
-			} else if (action === "seed-steps" || action === "reload-canvas") {
-				this.seedSteps(turn.steps);
-				if (action === "reload-canvas") this.reloadCanvas();
-			}
-		};
-		act(0);
-		this.armSilence();
-	};
+			});
+	}
 
 	/** Fill in the timeline from the server's copy, upserted by id like onStep. A live step keeps the
 	 * longer text: the server's copy of older reasoning is cut short. */
