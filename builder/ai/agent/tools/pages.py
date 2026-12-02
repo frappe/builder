@@ -1,10 +1,15 @@
 """New pages. Bob only proposes one: the page is created when the user confirms
 the card at the end of the turn (agent/page_changes.py), and built the turn after."""
 
+from typing import TYPE_CHECKING
+
 from builder.ai.agent.registry import Tool
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
-def run_create_page(ctx, args: dict) -> str:
+
+def run_create_page(ctx: "AgentRunner", args: dict) -> str:
 	return ctx.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
 
 

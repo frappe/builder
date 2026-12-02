@@ -10,10 +10,14 @@ feeds the result back so the model can read existing code before editing it.
 
 import json
 import logging
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 logger = frappe.logger("builder.ai.agent.scripts")
 logger.setLevel(logging.INFO)
@@ -45,7 +49,7 @@ def page_scripts(page_id: str, script_type: str | None = None) -> list[dict]:
 	return [{"script_name": s.name, "script_type": s.script_type, "script": s.script} for s in scripts]
 
 
-def fetch_page_scripts(ctx, args: dict) -> str:
+def fetch_page_scripts(ctx: "AgentRunner", args: dict) -> str:
 	"""Return the scripts attached to ctx.page_id as a JSON string."""
 	if not ctx.page_id:
 		return json.dumps([])
@@ -56,7 +60,7 @@ def fetch_page_scripts(ctx, args: dict) -> str:
 		return json.dumps([])
 
 
-def apply_set_page_script(ctx, args: dict) -> str:
+def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's set_page_script apply (toolDispatch.ts): create
 	the Builder Client Script (model's descriptive name when free) and attach it."""
 	from builder.ai.agent.tree import validate_script
@@ -84,7 +88,7 @@ def apply_set_page_script(ctx, args: dict) -> str:
 	return f"Created {script_type} script '{doc.name}' and attached it to the page.{LIVE_NOTE}"
 
 
-def apply_attach_page_script(ctx, args: dict) -> str:
+def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's attach_page_script apply: link an EXISTING
 	Builder Client Script doc to this page. Shared on purpose — one doc drives
 	every page attached to it, so the site's behaviour stays editable in one place."""
@@ -112,7 +116,7 @@ def apply_attach_page_script(ctx, args: dict) -> str:
 	)
 
 
-def apply_update_script(ctx, args: dict) -> str:
+def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's update_script apply. Only a script attached to
 	the open page: the turn's revert snapshot covers no other."""
 	from builder.ai.agent.tree import validate_script
@@ -137,7 +141,7 @@ def apply_update_script(ctx, args: dict) -> str:
 	return f"Updated script '{name}'.{LIVE_NOTE}"
 
 
-def apply_detach_page_script(ctx, args: dict) -> str:
+def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Unlink a script from the open page, like the editor's Remove: the doc stays, so
 	other pages using it keep working and the turn's revert can link it back."""
 	name = (args.get("script_name") or "").strip()

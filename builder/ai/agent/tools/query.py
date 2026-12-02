@@ -5,6 +5,7 @@ real design instead of the model's priors.
 """
 
 import re
+from typing import TYPE_CHECKING
 
 import frappe
 
@@ -13,8 +14,11 @@ from builder.ai.agent.context import render_page_context
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.selectors import design_digest, find_block, walk_blocks
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
-def read_open_block(ctx, ref: str, show_image: bool) -> str:
+
+def read_open_block(ctx: "AgentRunner", ref: str, show_image: bool) -> str:
 	root = ctx.page_root()
 	block = find_block(root, ref) if root else None
 	if block is None:
@@ -69,7 +73,7 @@ def resolve_page_reference(ref: str) -> tuple[str | None, str]:
 	return None, f"no page on this site has id, route, or title '{ref}'"
 
 
-def run_read_page(ctx, args: dict) -> str:
+def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 	if ref := (args.get("ref") or "").strip():
 		return read_open_block(ctx, ref, bool(args.get("show_image")))
 	page_id, why = resolve_page_reference(args.get("page_id") or ctx.page_id or "")
