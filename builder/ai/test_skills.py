@@ -1,5 +1,6 @@
 from frappe.tests.utils import FrappeTestCase
 
+from builder.ai.agent.context import InitialPageContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tree import WorkingTree
@@ -39,7 +40,7 @@ class TestSkillBoundTools(FrappeTestCase):
 		}
 		runner = runner_on({"blockId": "root", "element": "div", "children": [instance]})
 
-		out = runner.build_initial_page_context()
+		out = InitialPageContext().text(runner)
 
 		self.assertIn("components skill in full", out)
 		self.assertIn("components", runner.attached_skills)
