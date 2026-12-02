@@ -168,6 +168,24 @@ class TestAgentJobs(FrappeTestCase):
 		# a card saved before cards kept sameStep
 		self.assertNotIn("skills", self.resume({"kind": "create_doctype"}))
 
+	def test_a_skipped_card_carries_no_skill_on(self):
+		_, session = chat_session()
+		card = AISession.get(session).append_message(
+			"assistant",
+			"Create the Event DocType?",
+			message_type="clarification",
+			metadata={"status": "pending_action", "kind": "create_doctype", "payload": {}, "sameStep": []},
+		)
+
+		with (
+			patch.object(api, "continue_session", return_value=True) as resume,
+			hosting_hooks(builder_allowed_agent_tools=[no_say]),
+		):
+			api.confirm_pending_settings(card, "skip")
+
+		self.assertTrue(resume.call_args.args[1].startswith("Skipped. Nothing was changed."))
+		self.assertNotIn("skills", resume.call_args.kwargs)
+
 	def test_a_carried_skill_offers_its_tools_from_the_first_round(self):
 		page, session = chat_session()
 		model = ScriptedModel("Done.")

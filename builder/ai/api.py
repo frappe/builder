@@ -205,7 +205,7 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 		if on_pages:
 			resumed = queue_page_build(msg.session, meta.get("next_builds") or [])
 		else:
-			resumed = resume_after_action(msg.session, outcome, meta)
+			resumed = resume_after_action(msg.session, outcome, meta, approved=False)
 		return {"status": "skipped", "resumed": resumed}
 
 	if on_pages:
@@ -273,13 +273,16 @@ def page_marks(page_ids: list[str]) -> dict[str, str]:
 	return {page_id: page_mark(load_page_root(page_id)) for page_id in page_ids}
 
 
-def resume_after_action(session_id: str, outcome: str, card: dict | None = None) -> bool:
+def resume_after_action(
+	session_id: str, outcome: str, card: dict | None = None, approved: bool = True
+) -> bool:
 	"""Carry on with the plan once a confirm-gated action has been decided.
 
 	A confirm card authorises a step, it does not change the plan, so ending the turn
 	there left the user typing "continue" to re-trigger the job. Best effort: the
 	action is already applied and must not be undone by a queue failure. `card` is the
 	card's metadata; a card from before it kept any of this carries on as it always did.
+	`approved` is False after a Skip.
 	"""
 	if AISession.is_session_running(session_id):
 		return False
@@ -289,8 +292,9 @@ def resume_after_action(session_id: str, outcome: str, card: dict | None = None)
 	if card.get("next_builds"):
 		job["next_builds"] = card["next_builds"]
 	# skills and inherit_revert are passed only when set, so a worker still on older code never gets them.
-	# A card saved before cards kept sameStep carries no skill on, as then.
-	if "sameStep" in card and (skill := approved_skill(card.get("kind"))):
+	# A card saved before cards kept sameStep carries no skill on, as then, and nor does a Skip: the
+	# skill's tools from round 1 would make the declined step one call away.
+	if approved and "sameStep" in card and (skill := approved_skill(card.get("kind"))):
 		job["skills"] = [skill]
 	# Reverting the next reply cuts the chat back to the card turn's prompt, so its Revert should undo
 	# that whole turn: the runner takes the card's snapshot while the page is as the card left it.
