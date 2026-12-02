@@ -17,6 +17,7 @@ from builder.ai.agent.loop import AgentRunner
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
+from builder.ai.test_agent_jobs import keep
 from builder.ai.test_page_changes import ScriptedModel
 from builder.builder.tests.hosting_hooks import hosting_hooks, no_say, without_save_hooks
 
@@ -137,9 +138,9 @@ class TestRevertAfterACard(FrappeTestCase):
 
 	def setUp(self):
 		super().setUp()
-		self.enterContext(without_save_hooks())
+		keep(self, without_save_hooks())
 		# every tool, whatever a hosting app on this site withholds
-		self.enterContext(hosting_hooks(builder_allowed_agent_tools=[no_say]))
+		keep(self, hosting_hooks(builder_allowed_agent_tools=[no_say]))
 		self.tag = frappe.generate_hash(length=6)
 		self.page = frappe.get_doc(
 			{

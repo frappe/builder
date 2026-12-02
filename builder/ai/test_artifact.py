@@ -13,6 +13,7 @@ from builder.ai.agent.artifact import (
 )
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession
+from builder.ai.test_agent_jobs import keep
 
 PUBLIC = "https://cdn.example.com/hero.png"
 PRIVATE = "https://internal.example.com/hero.png"
@@ -134,7 +135,7 @@ class TestGenerationHistory(FrappeTestCase):
 	def setUp(self):
 		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Generation History"}).insert()
 		self.session = AISession.create({"page": page.name})
-		self.enterContext(patch.object(ModelRegistry, "supports_vision", return_value=False))
+		keep(self, patch.object(ModelRegistry, "supports_vision", return_value=False))
 
 	def history(self, prompt: str) -> list[tuple[str, str]]:
 		ctx = SimpleNamespace(session_id=self.session.name, model="test/model", prompt=prompt)

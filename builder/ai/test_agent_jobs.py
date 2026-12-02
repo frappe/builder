@@ -18,11 +18,12 @@ from builder.builder.tests.hosting_hooks import hosting_hooks, no_say
 SECRET = "sk-or-secret"
 
 
-def keep(case, patcher):
-	"""Keep `patcher` on for the rest of the test: unittest's enterContext needs Python 3.11."""
-	mock = patcher.start()
-	case.addCleanup(patcher.stop)
-	return mock
+def keep(case, context):
+	"""Keep `context` (a patcher or any context manager) on for the rest of the test: unittest's
+	enterContext needs Python 3.11."""
+	entered = context.__enter__()
+	case.addCleanup(context.__exit__, None, None, None)
+	return entered
 
 
 def chat_session() -> tuple[str, str]:

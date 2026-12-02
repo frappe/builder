@@ -16,6 +16,7 @@ from builder.ai.agent.tools.python import run_python
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession
 from builder.ai.snapshots import revert_mark
+from builder.ai.test_agent_jobs import keep
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 from builder.builder.tests.hosting_hooks import hosting_hooks, no_say
 
@@ -282,8 +283,8 @@ class TestConfirmingACard(FrappeTestCase):
 				needs_approval=describe,
 			)
 		)
-		self.enterContext(patch.object(pending, "build_default_registry", return_value=registry))
-		self.enterContext(patch.object(api, "resume_after_action", return_value=False))
+		keep(self, patch.object(pending, "build_default_registry", return_value=registry))
+		keep(self, patch.object(api, "resume_after_action", return_value=False))
 		self.statuses = []
 		self.clicked_again = False
 		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Confirm"}).insert().name
@@ -388,7 +389,7 @@ class TestCardsInATurn(FrappeTestCase):
 		self.page = make_page("Cards", f"cards-{self.tag}", [heading("cardhead", "Old")])
 		self.session_id = AISession.create({"page": self.page}).name
 		# every tool, whatever a hosting app on this site withholds
-		self.enterContext(hosting_hooks(builder_allowed_agent_tools=[no_say]))
+		keep(self, hosting_hooks(builder_allowed_agent_tools=[no_say]))
 
 	def turn(self, *rounds, **runner_kwargs) -> AgentRunner:
 		runner = AgentRunner(
