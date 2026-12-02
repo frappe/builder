@@ -48,10 +48,12 @@ class AISession:
 		return next((name for name in recent if name in spoken), recent[0])
 
 	@classmethod
-	def on_page(cls, page_id: str, user: str | None = None) -> dict:
+	def on_page(cls, page_id: str | None, user: str | None = None) -> dict:
 		"""Filters for a user's chats on a page: one is on every page it was used on
-		or changed, not only the one it started on."""
+		or changed, not only the one it started on. With no page, their dashboard chats."""
 		user = user or frappe.session.user
+		if not page_id:
+			return {"page": ["is", "not set"], "session_user": user}
 		listed = frappe.get_all(
 			cls.PAGE_DOCTYPE, {"page": page_id, "parenttype": cls.DOCTYPE}, pluck="parent"
 		)
@@ -59,7 +61,7 @@ class AISession:
 		return {"name": ["in", list({*listed, *started}) or [""]], "session_user": user}
 
 	@classmethod
-	def can_open(cls, session_id: str, page_id: str) -> bool:
+	def can_open(cls, session_id: str, page_id: str | None) -> bool:
 		doc = frappe.db.exists(cls.DOCTYPE, session_id) and frappe.get_doc(cls.DOCTYPE, session_id)
 		return bool(doc) and doc.session_user == frappe.session.user and cls(doc).touches(page_id)
 
@@ -115,10 +117,10 @@ class AISession:
 	def page(self):
 		return self._doc.page
 
-	def touches(self, page_id: str) -> bool:
-		return self._doc.page == page_id or self.lists(page_id)
+	def touches(self, page_id: str | None) -> bool:
+		return (self._doc.page or None) == (page_id or None) or self.lists(page_id)
 
-	def lists(self, page_id: str) -> bool:
+	def lists(self, page_id: str | None) -> bool:
 		return any(row.page == page_id for row in self._doc.pages)
 
 	def add_pages(self, *page_ids: str) -> None:
@@ -127,7 +129,7 @@ class AISession:
 			if not self.lists(page_id):
 				self._doc.append("pages", {"page": page_id}).db_insert()
 
-	def move_to(self, page_id: str) -> None:
+	def move_to(self, page_id: str | None) -> None:
 		"""The chat goes on from another page: it lives there now, and both pages list it.
 		Its page is where the server's own turns (a build, a resume) report back."""
 		if not page_id or self._doc.page == page_id:
@@ -195,6 +197,19 @@ class AISession:
 			order_by="creation desc",
 		)
 		return cls.load_metadata(metadata_json)
+
+	@classmethod
+	def last_working_page(cls, session_id: str | None) -> dict | None:
+		"""The page the latest reply of a dashboard chat worked on, if any."""
+		if not session_id:
+			return None
+		metadata_json = frappe.db.get_value(
+			cls.MESSAGE_DOCTYPE,
+			{"session": session_id, "role": "assistant"},
+			"metadata_json",
+			order_by="creation desc",
+		)
+		return cls.load_metadata(metadata_json).get("workingPage")
 
 	@staticmethod
 	def row_to_message(row: dict) -> dict:

@@ -56,7 +56,7 @@ def run_write_plugin(ctx, args: dict) -> str:
 	)
 	if doc.plugin not in ctx.plugins_written:
 		ctx.plugins_written.append(doc.plugin)
-	if not ctx.page_id:
+	if not ctx.open_page_id:
 		return "Installed. It loads the next time each user opens the editor."
 	if not doc.enabled:
 		return "Saved, but the plugin is turned off on this site. Tell the user to turn it on in Settings, under Plugins."

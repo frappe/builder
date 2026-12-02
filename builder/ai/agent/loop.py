@@ -365,6 +365,18 @@ def activity_summary(
 	return tool_name.replace("_", " ").capitalize()
 
 
+# A chat with no page lives in the dashboard. Its events reach the user on this channel.
+DASHBOARD_CHANNEL = "dashboard"
+DASHBOARD_CONTEXT = (
+	"No page is open: the user chats from the Builder dashboard, so there is no canvas and no "
+	"selected block. read_page reads any page, and create_page proposes a new one. To change an "
+	"existing page, call work_on_page with it: it becomes this turn's working page, and every "
+	"page tool works on it as in the editor, generate_page for an empty page included. Its edits "
+	"apply at once, and the user can revert the turn. One page per turn. Do not ask the user to "
+	"open the page."
+)
+
+
 class AgentRunner:
 	def __init__(
 		self,
@@ -375,6 +387,7 @@ class AgentRunner:
 		user: str | None = None,
 		page_id: str | None = None,
 		open_page_id: str | None = None,
+		in_dashboard: bool = False,
 		next_builds: list[dict] | None = None,
 		session_id: str | None = None,
 		selected_block_ids: list[str] | None = None,
@@ -389,14 +402,19 @@ class AgentRunner:
 		self.api_key = api_key
 		self.user = user or frappe.session.user
 		# The page this turn works on, and the one open in the user's editor, where the
-		# chat lives. They differ only while Bob builds a page the user approved.
+		# chat lives. They differ while Bob builds a page the user approved, and in a
+		# dashboard chat, which has no open page.
 		self.page_id = page_id
-		self.open_page_id = open_page_id or page_id
+		self.open_page_id = None if in_dashboard else open_page_id or page_id
 		self.session_id = session_id
-		# The realtime channel: the page the chat is attached to.
-		self.channel = self.open_page_id or session_id
+		# The realtime channel: the page the chat is attached to, or the dashboard's chat.
+		self.channel = self.open_page_id or DASHBOARD_CHANNEL
 		# Edits to other pages and new pages, held for the user's OK at turn end.
-		folder = frappe.db.get_value("Builder Page", self.open_page_id, "project_folder") if page_id else ""
+		folder = (
+			frappe.db.get_value("Builder Page", self.open_page_id, "project_folder")
+			if self.open_page_id
+			else ""
+		)
 		self.page_changes = PageChanges(folder)
 		# New pages the user approved that are still to build, one turn each.
 		self.next_builds = next_builds or []
@@ -561,8 +579,8 @@ class AgentRunner:
 	# --- realtime ---------------------------------------------------------
 
 	def emit(self, suffix: str, *, after_commit: bool = False, page_id: str | None = None, **kwargs):
-		# The channel is the page (in-editor chat) or, page-less, the session (dashboard
-		# chat + sub-agent progress). Fixed at construction, see self.channel. A
+		# The channel is the page (in-editor chat) or, page-less, the dashboard. Fixed at
+		# construction, see self.channel. A
 		# canvas event names the page it changes instead (emit_to_page).
 		#
 		# after_commit=True for any event whose handler READS what this turn just wrote
@@ -570,9 +588,7 @@ class AgentRunner:
 		# transaction lands and drops it on rollback, so the client can never fetch
 		# state that doesn't exist yet. Live narration (stream/progress) emits at once.
 		page_id = page_id or self.open_page_id
-		event = f"{EVENT_PREFIX}_{suffix}"
-		if channel := page_id or self.channel:
-			event = f"{event}_{channel}"
+		event = f"{EVENT_PREFIX}_{suffix}_{page_id or self.channel}"
 		if self.build_page:
 			kwargs["build_page"] = self.build_page
 		frappe.publish_realtime(
@@ -681,7 +697,7 @@ class AgentRunner:
 		pulled on demand (run_python, read_page, query_records) — nothing is pre-baked
 		into the context."""
 		if not self.page_id:
-			return ""
+			return DASHBOARD_CONTEXT + self.last_working_page_note()
 		row = frappe.db.get_value(
 			"Builder Page", self.page_id, ["page_title", "route", "published", "staging"], as_dict=True
 		)
@@ -692,8 +708,8 @@ class AgentRunner:
 		if self.off_screen:
 			return (
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
-				f"{state}. A new page the user approved. They have '{page_row(self.open_page_id)['title']}' "
-				"open in the editor, where this chat is, so they follow your progress here, not on a "
+				f"{state}. {'A new page the user approved. ' if self.build_page else ''}"
+				f"{self.chat_place()} where this chat is, so they follow your progress here, not on a "
 				"canvas. Everything this turn applies to the working page unless edit_page names another."
 			)
 		context = (
@@ -705,6 +721,22 @@ class AgentRunner:
 				f"describe seeing is the {self.canvas_theme}-mode rendering."
 			)
 		return context
+
+	def chat_place(self) -> str:
+		"""Where the user is while the turn works on a page that is not on their canvas."""
+		if not self.open_page_id:
+			return "The user is in the dashboard,"
+		return f"They have '{page_row(self.open_page_id)['title']}' open in the editor,"
+
+	def last_working_page_note(self) -> str:
+		"""A dashboard turn starts with no page, and a follow-up most often means the last one."""
+		page = AISession.last_working_page(self.session_id)
+		if not page:
+			return ""
+		return (
+			f" Last turn you worked on '{page['title']}' ({page['route']}). To go on with it, "
+			f"call work_on_page('{page['page_id']}')."
+		)
 
 	def build_changed_since_context(self) -> str:
 		"""The replayed replies describe the page as this chat last left it; without this,
@@ -727,9 +759,8 @@ class AgentRunner:
 		return {"pageMarks": {self.page_id: markup.page_mark(page_writer.load_page_root(self.page_id))}}
 
 	def build_agent_context(self) -> str:
-		"""Instructions installed apps give for the open page, through the builder_agent_context hook."""
-		if not self.page_id:
-			return ""
+		"""Instructions installed apps give through the builder_agent_context hook: for the turn's
+		page, or with None for a dashboard chat."""
 		texts = (
 			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
 		)
@@ -1065,6 +1096,28 @@ class AgentRunner:
 		self.pending_state = capture_page_state(page_id)
 		return ""
 
+	def work_on_page(self, page_id: str) -> str:
+		"""Take a page as a dashboard turn's working page, and return the context the turn
+		started without. A turn keeps one revert snapshot, so it takes one page."""
+		if self.page_id == page_id:
+			return f"'{page_row(page_id)['title']}' is already this turn's working page."
+		if self.page_id:
+			return "FAILED: this turn has its working page. Finish there; the next turn can take another."
+		if failure := self.load_page(page_id):
+			return failure
+		self.page_id = page_id
+		# the page's own tools work from here on
+		self.unavailable_tools = self.registry.unavailable(self)
+		if self.session_id:
+			# opening the page in the editor carries on this chat
+			AISession.get(self.session_id, user=self.user).add_pages(page_id)
+		blocks = (
+			self.build_open_page_context(),
+			self.build_agent_context(),
+			self.build_initial_page_context(),
+		)
+		return "\n\n".join(block for block in blocks if block)
+
 	# --- turn timeline ------------------------------------------------------
 
 	def add_step(self, kind: str, **fields) -> dict:
@@ -1185,7 +1238,10 @@ class AgentRunner:
 		"terminal" (ends the turn), "server" (run the handler now), or "client"
 		(apply to the working tree + mirror to the canvas). A client tool with a
 		server twin (page scripts) always runs as a server op — see
-		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use."""
+		SCRIPT_TWIN_TOOLS. "no_page": a page tool in a dashboard chat with no working page.
+		"unavailable": a tool this user or model can't use."""
+		if not self.page_id and self.registry.side(op["tool_name"]) == "client" and not self.other_page(op):
+			return "no_page"
 		if op["tool_name"] in self.unavailable_tools:
 			return "unavailable"
 		if self.other_page(op):
@@ -1299,6 +1355,8 @@ class AgentRunner:
 		kind = self.op_kind(op)
 		if kind == "client":
 			return client_results[id(op)]
+		if kind == "no_page":
+			return f"FAILED: {op['tool_name']} needs a page. Call work_on_page with one first."
 		if kind == "unavailable":
 			return (
 				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
@@ -1677,6 +1735,9 @@ class AgentRunner:
 			final_metadata["revertSnapshot"] = self.revert_snapshot
 			# a chat goes on across pages, and a snapshot only restores onto its own
 			final_metadata["pageId"] = self.page_id
+		if self.page_id and not self.open_page_id and not self.build_page:
+			# the next dashboard turn starts with no page again, and is told of this one
+			final_metadata["workingPage"] = page_row(self.page_id)
 		if self.plugins_written:
 			final_metadata["plugins"] = self.plugins_written
 		if self.web_sources:

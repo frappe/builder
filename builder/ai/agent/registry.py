@@ -61,6 +61,9 @@ class Tool:
 	# available(ctx) -> bool: whether the tool can work for this turn's user and model.
 	# One that can't is left out of the schemas, so the model never plans around it.
 	available: Callable | None = None
+	# A client tool that also changes another page, named in its `page` argument, on the server.
+	# A dashboard chat, with no page of its own, gets it for that.
+	any_page: bool = False
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs
@@ -106,7 +109,10 @@ class ToolRegistry:
 
 	def unavailable(self, ctx) -> frozenset[str]:
 		return frozenset(
-			tool.name for tool in self._tools.values() if tool.available and not tool.available(ctx)
+			tool.name
+			for tool in self._tools.values()
+			if (tool.available and not tool.available(ctx))
+			or (tool.side == "client" and not tool.any_page and not ctx.page_id)
 		)
 
 	def names(self) -> list[str]:

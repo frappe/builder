@@ -9,7 +9,7 @@ export function chatsLevel(ctx: BobContext): MenuLevel {
 			...chat.sessions.value.map((session): MenuItem => ({
 				key: session.name,
 				label: session.title || "New chat",
-				group: "On this page",
+				group: chat.onPage ? "On this page" : "Your chats",
 				selected: session.name === chat.sessionId.value,
 				run: () => chat.switchSession(session.name),
 			})),

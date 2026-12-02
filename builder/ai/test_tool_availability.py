@@ -7,8 +7,10 @@ from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.registry import build_default_registry
 
 
-def turn(model="openrouter/test-model"):
-	return SimpleNamespace(loop_model=model, model=model, api_key="key")
+def turn(model="openrouter/test-model", page_id="page-x"):
+	return SimpleNamespace(
+		loop_model=model, model=model, api_key="key", page_id=page_id, open_page_id=page_id
+	)
 
 
 def offered(ctx, skills=("forms-and-data",)):
@@ -28,6 +30,26 @@ class TestToolAvailability(FrappeTestCase):
 		self.assertNotIn("create_doctype", tools)
 		self.assertNotIn("connect_form", tools)
 		self.assertIn("write_page_data_script", tools)
+
+	def test_a_chat_with_no_page_gets_no_canvas_tools(self):
+		tools = offered(turn(page_id=None))
+
+		self.assertIn("generate_page", offered(turn()))
+		self.assertNotIn("generate_page", tools)
+		self.assertIn("create_page", tools)
+		# it changes another page, named in `page`, on the server
+		self.assertIn("edit_page", tools)
+
+	def test_only_a_dashboard_chat_takes_a_working_page(self):
+		self.assertIn("work_on_page", offered(turn(page_id=None)))
+		self.assertNotIn("work_on_page", offered(turn()))
+
+	def test_a_page_tool_without_a_page_is_refused(self):
+		runner = AgentRunner("hi", model="m", api_key="k")
+
+		out = runner.run_op({"tool_name": "edit_page", "args": {"ops": '@x "y"'}}, {})
+
+		self.assertIn("work_on_page", out)
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
 		runner = AgentRunner("hi", model="m", api_key="k")

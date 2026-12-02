@@ -35,7 +35,7 @@ export function registerBobCommands(ctx: BobContext): () => void {
 			name: "chats",
 			submenu: true,
 			aliases: ["history", "resume"],
-			description: "Chats on this page",
+			description: ctx.chat.onPage ? "Chats on this page" : "Your chats",
 			icon: "lucide-history",
 			run: () => chatsLevel(ctx),
 		},

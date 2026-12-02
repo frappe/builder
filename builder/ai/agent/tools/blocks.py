@@ -19,6 +19,7 @@ EDIT_OPS_DOC = (
 edit_page = Tool(
 	name="edit_page",
 	side="client",
+	any_page=True,
 	description=(
 		"Change the open page's blocks with a markup script. Put every edit of the round in "
 		"ONE script: each round costs a model call, so a section, a restyle of twenty "
