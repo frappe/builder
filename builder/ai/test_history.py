@@ -94,6 +94,23 @@ class TestNextStepsReplayed(HistoryTestCase):
 
 		self.assertEqual(self.replayed(prompt="thanks")[-1], ("assistant", "Made it blue."))
 
+	def test_an_older_reply_keeps_its_next_steps_after_a_newer_one(self):
+		self.say("user", "review my page")
+		self.say("assistant", "Here is what I found.", metadata={"suggestions": ["Tighten the hero"]})
+		self.say("user", "what about the footer")
+		self.say("assistant", "It is fine.", metadata={"suggestions": ["Add a newsletter"]})
+		self.say("user", "do the first one")
+
+		replayed = self.replayed(prompt="do the first one")
+		replies = [content for role, content in replayed if role == "assistant"]
+		self.assertEqual(
+			replies,
+			[
+				"Here is what I found.\n\n[Next steps you offered: Tighten the hero]",
+				"It is fine.\n\n[Next steps you offered: Add a newsletter]",
+			],
+		)
+
 	def test_next_steps_follow_the_addresses_a_reply_read(self):
 		self.say("user", "fill the cards")
 		meta = {"sources": [{"url": "https://e.com/"}], "suggestions": ["Add the rest"]}
