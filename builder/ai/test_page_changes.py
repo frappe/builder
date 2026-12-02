@@ -5,13 +5,14 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai import llm
+from builder.ai import api, llm
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession
+from builder.builder.tests.hosting_hooks import hosting_hooks, no_say
 
 
 def make_page(title: str, route: str, children: list, folder: str = "") -> str:
@@ -187,9 +188,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 			"change the about page",
 			"m",
 			"k",
-			page_id=self.open_page,
-			session_id=self.session_id,
-			**runner_kwargs,
+			**{"page_id": self.open_page, "session_id": self.session_id, **runner_kwargs},
 		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
 		with (
@@ -351,3 +350,47 @@ class TestPageChangesInATurn(FrappeTestCase):
 
 		builds = queue.call_args.args[1]
 		self.assertEqual([b["route"] for b in builds], ["/about", f"/{route}"])
+
+	def test_applying_a_card_raised_in_a_page_build_carries_on_there(self):
+		built = make_page("Careers", f"mpt-card-{self.tag}", [heading("cardhead2", "Careers")])
+		held = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]
+		with (
+			hosting_hooks(builder_allowed_agent_tools=[no_say]),
+			patch.object(AgentRunner, "checkpoint"),
+			patch("builder.ai.api.queue_page_build") as queue,
+		):
+			self.run_turn(
+				[("set_home_page", {"route": f"mpt-card-{self.tag}"})],
+				page_id=built,
+				open_page_id=self.open_page,
+				next_builds=held,
+			)
+		queue.assert_not_called()
+		card = self.messages()[-1]
+
+		with (
+			patch("builder.ai.agent.pending.apply_pending_action", return_value="Home page set."),
+			patch.object(api, "continue_session", return_value=True) as resume,
+		):
+			confirm_pending_settings(card["id"], "apply")
+
+		self.assertEqual(
+			(resume.call_args.kwargs["page_id"], resume.call_args.kwargs["next_builds"]), (built, held)
+		)
+
+	def test_applying_a_card_from_before_it_kept_its_page_carries_on_on_the_open_page(self):
+		card = AISession.get(self.session_id).append_message(
+			"assistant",
+			"Set the home page?",
+			message_type="clarification",
+			metadata={"status": "pending_action", "kind": "set_home_page", "payload": {"route": "x"}},
+		)
+
+		with (
+			patch("builder.ai.agent.pending.apply_pending_action", return_value="Home page set."),
+			patch.object(api, "continue_session", return_value=True) as resume,
+		):
+			confirm_pending_settings(card, "apply")
+
+		self.assertIsNone(resume.call_args.kwargs["page_id"])
+		self.assertNotIn("next_builds", resume.call_args.kwargs)

@@ -207,7 +207,7 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 		if on_pages:
 			resumed = queue_page_build(msg.session, meta.get("next_builds") or [])
 		else:
-			resumed = resume_after_action(msg.session, outcome)
+			resumed = resume_after_action(msg.session, outcome, meta)
 		return {"status": "skipped", "resumed": resumed}
 
 	if on_pages:
@@ -219,7 +219,7 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 	# The OUTCOME becomes part of the conversation — visible in the chat after a
 	# reload, and context for the agent's next turn (it knows what was applied).
 	AISession.try_append_message(msg.session, "assistant", result, message_type="status")
-	resumed = resume_after_action(msg.session, result)
+	resumed = resume_after_action(msg.session, result, meta)
 	return {"status": "applied", "message": result, "resumed": resumed}
 
 
@@ -256,20 +256,36 @@ def page_marks(page_ids: list[str]) -> dict[str, str]:
 	return {page_id: page_mark(load_page_root(page_id)) for page_id in page_ids}
 
 
-def resume_after_action(session_id: str, outcome: str) -> bool:
+def resume_after_action(session_id: str, outcome: str, card: dict | None = None) -> bool:
 	"""Carry on with the plan once a confirm-gated action has been decided.
 
 	A confirm card authorises a step, it does not change the plan, so ending the turn
 	there left the user typing "continue" to re-trigger the job. Best effort: the
-	action is already applied and must not be undone by a queue failure.
+	action is already applied and must not be undone by a queue failure. `card` is the
+	card's metadata; a card from before it kept any of this carries on as it always did.
 	"""
 	if AISession.is_session_running(session_id):
 		return False
+	card = card or {}
+	job = {}
+	# a card raised in a page build hands on the approved pages still to build, as its turn would have
+	if card.get("next_builds"):
+		job["next_builds"] = card["next_builds"]
 	# run_agent_job does not persist its prompt, so no phantom "continue" in the chat. The outcome
 	# is already a status row, which history replays now, so the prompt doesn't repeat it.
 	return continue_session(
-		session_id, "The card above was answered. Continue with what you were doing. Do not repeat this step."
+		session_id,
+		"The card above was answered. Continue with what you were doing. Do not repeat this step.",
+		page_id=card_page(card),
+		**job,
 	)
+
+
+def card_page(card: dict) -> str | None:
+	"""The page the card's turn worked on, which is not the open one in a page build; None
+	when the card kept none or the page has gone since."""
+	page_id = card.get("pageId")
+	return page_id if page_id and frappe.db.exists("Builder Page", page_id) else None
 
 
 def queue_page_build(
