@@ -261,7 +261,10 @@ class TestHistoryBudget(HistoryTestCase):
 
 	def setUp(self):
 		super().setUp()
-		self.enterContext(patch.dict(frappe.conf, {"builder_ai_history_chars": self.BUDGET}))
+		# not enterContext, which needs Python 3.11
+		budget = patch.dict(frappe.conf, {"builder_ai_history_chars": self.BUDGET})
+		budget.start()
+		self.addCleanup(budget.stop)
 		self.asked = 0
 
 	def exchange(self) -> None:
