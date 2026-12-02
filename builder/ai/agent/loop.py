@@ -28,8 +28,9 @@ from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
-from builder.ai.attachments import TurnImages
+from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
+from builder.ai.documents import TurnDocuments
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession, page_home
@@ -154,6 +155,7 @@ class AgentRunner:
 		session_id: str | None = None,
 		selected_block_ids: list[str] | None = None,
 		images: list[dict] | None = None,
+		documents: list[dict] | None = None,
 		canvas_theme: str | None = None,
 		effort: str | None = None,
 		registry: ToolRegistry | None = None,
@@ -176,6 +178,7 @@ class AgentRunner:
 		)
 		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
+		self.documents = TurnDocuments.from_payload(documents)
 		self.canvas_theme = canvas_theme
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
@@ -416,8 +419,11 @@ class AgentRunner:
 			if (addon := provider.user_prompt_addon(self))
 		)
 		user_text += self.images.brief_note()
-		if image_parts := self.images.parts():
-			messages.append({"role": "user", "content": [{"type": "text", "text": user_text}, *image_parts]})
+		if self.images.file_urls() or self.documents.file_urls():
+			user_text += PLACING_NOTE
+		# a document's text reaches every model; images only reach a vision one (api.run refuses the rest)
+		if parts := self.documents.parts() + self.images.parts():
+			messages.append({"role": "user", "content": [{"type": "text", "text": user_text}, *parts]})
 		else:
 			messages.append({"role": "user", "content": user_text})
 		self.prompt_index = len(messages) - 1

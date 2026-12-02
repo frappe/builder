@@ -21,6 +21,7 @@ from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
+from builder.ai.public_files import publish_attachments
 from builder.ai.stock_look import unseen_creams
 
 if TYPE_CHECKING:
@@ -57,6 +58,8 @@ def set_page_settings(ctx: "AgentRunner", args: dict) -> str:
 		updates["route"] = route
 	if not updates:
 		return "No recognised settings to update."
+	# guests fetch the meta image, and a favicon or og:image in head_html
+	publish_attachments(updates)
 	note = ""
 	if "route" in updates:
 		# A route change must run the doc lifecycle (dynamic-route detection,

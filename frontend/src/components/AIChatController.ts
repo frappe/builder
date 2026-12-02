@@ -5,7 +5,7 @@ import { type AIChatHandlers, attachAIChatListeners, detachAIChatListeners } fro
 import { type AffectedItems, type PageCanvas, ToolDispatcher } from "@/components/ai/toolDispatch";
 import { type Credits, creditsFor } from "@/components/ai/commands/shared";
 import { contextUsageOf } from "@/components/ai/contextUsage";
-import { ChatAttachments, sentImages } from "@/components/ai/attachments";
+import { ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
 import type { AILiveTurn, AIProvider, AITurnStep, ChatMessage } from "@/components/ai/types";
@@ -456,14 +456,11 @@ export class AIChatController {
 		await this.loadSession(); // falls back to the next most recent (or a blank chat)
 	};
 
-	/** Files dropped, pasted or picked into the composer. */
+	/** Files dropped, pasted or picked into the composer. Every model reads documents; only a vision
+	 * model takes images and video. */
 	attachFiles = (files: File[]) => {
 		if (!files.length) return;
-		if (!this.isVisionModel.value) {
-			toast.error(`${this.modelLabel.value} can't read images or video. Pick another model to attach them.`);
-			return;
-		}
-		this.attachments.add(files);
+		this.attachments.add(files, { vision: this.isVisionModel.value, model: this.modelLabel.value });
 	};
 
 	// --- realtime handlers ------------------------------------------------
@@ -988,7 +985,7 @@ export class AIChatController {
 		const selectedBlockContext = this.attachedBlocks.value.map((b) => ({ id: b.id, label: b.label }));
 		const selectedIds = this.attachedBlocks.value.map((b) => b.id);
 		this.attachedBlocks.value = [];
-		const images = this.attachments.take();
+		const { images, documents } = this.attachments.take();
 
 		const displayText = this.pendingDisplayText;
 		this.pendingDisplayText = null;
@@ -996,6 +993,7 @@ export class AIChatController {
 		const contextMeta: Record<string, any> = {};
 		if (selectedBlockContext.length) contextMeta.selectedBlockContext = selectedBlockContext;
 		if (images.length) contextMeta.attachedImages = sentImages(images);
+		if (documents.length) contextMeta.attachedDocuments = sentDocuments(documents);
 		if (displayText) contextMeta.displayText = displayText;
 
 		const userMessage = buildLocalMessage("user", userText, contextMeta);
@@ -1028,6 +1026,7 @@ export class AIChatController {
 					...(selectedIds.length ? { selected_block_ids: selectedIds } : {}),
 					...(selectedBlockContext.length ? { selected_block_context: selectedBlockContext } : {}),
 					...(images.length ? { images } : {}),
+					...(documents.length ? { documents } : {}),
 					...(displayText ? { display_text: displayText } : {}),
 					...(this.onPage ? { canvas_theme: this.builderStore.canvasDarkMode ? "dark" : "light" } : {}),
 					...(this.selectedEffort.value ? { effort: this.selectedEffort.value } : {}),

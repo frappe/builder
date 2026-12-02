@@ -18,6 +18,7 @@ from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.workspace import get_workspace_class
 from builder.ai.attachments import TurnImages
 from builder.ai.discovery import Discovery
+from builder.ai.documents import TurnDocuments
 from builder.ai.llm import Effort, resolve_api_key, settings_api_key
 from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
 from builder.ai.presets import get_credits_url, get_site_ai_key
@@ -45,6 +46,7 @@ def run(
 	canvas_theme: str | None = None,
 	effort: str | None = None,
 	context: dict | None = None,
+	documents: list | None = None,
 ):
 	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
 	"page:<id>" in the editor, "dashboard" or a plugin's home. `context` is what the panel
@@ -73,7 +75,27 @@ def run(
 	if session_id and AISession.is_session_running(session_id):
 		frappe.throw(_("Another AI request is still processing. Please wait."), frappe.TooManyRequestsError)
 
+	resolved_model = ModelRegistry.get_default(model or "openrouter")
+	if not ModelRegistry.is_known_model(resolved_model):
+		frappe.throw(_("Unknown AI model: {0}").format(resolved_model))
+	vision = ModelRegistry.supports_vision(resolved_model)
+	if attached and not vision:
+		frappe.throw(
+			_("{0} can't view images. Pick a vision-capable model or remove the images and video.").format(
+				resolved_model
+			)
+		)
+	# Every model reads a document's text; a scanned PDF's pages join the images, which only a vision
+	# model is sent.
+	docs = TurnDocuments.from_request(documents, vision=vision)
+	attached.images.extend(docs.page_images())
+	# Fails fast on a missing key; the job resolves its own copy so the key never sits in the queue.
+	resolve_api_key(resolved_model)
+
+	# Attached files are one-turn data URIs: saved as site files they gain real URLs
+	# that later turns can replay and a generation brief can carry as REFERENCE IMAGE.
 	attached.save()
+	docs.save()
 
 	if not session_id:
 		session_id = AISession.create({"home": home}, model).name
@@ -93,23 +115,13 @@ def run(
 			msg_meta["effort"] = thinking.level
 		if attached:
 			msg_meta["attachedImages"] = attached.metadata()
+		if docs:
+			msg_meta["attachedDocuments"] = docs.metadata()
 		# A card-composed reply (option tap, form submit) shows as this compact line
 		# in the chat; the full labelled text stays the message content for the model.
 		if display_text:
 			msg_meta["displayText"] = display_text.strip()[:300]
 		session.append_message("user", prompt, message_type="chat", task_type="agent", metadata=msg_meta)
-
-	resolved_model = ModelRegistry.get_default(model or "openrouter")
-	if not ModelRegistry.is_known_model(resolved_model):
-		frappe.throw(_("Unknown AI model: {0}").format(resolved_model))
-	if attached and not ModelRegistry.supports_vision(resolved_model):
-		frappe.throw(
-			_("{0} can't view images. Pick a vision-capable model or remove the attachments.").format(
-				resolved_model
-			)
-		)
-	# Fails fast on a missing key; the job resolves its own copy so the key never sits in the queue.
-	resolve_api_key(resolved_model)
 
 	# Background queue (not now=True): a streaming generation can run 30-60s, and
 	# now=True would hold this web worker open for the entire stream — exhausting the
@@ -130,6 +142,8 @@ def run(
 		images=attached.payload(),
 		canvas_theme=canvas_theme,
 		effort=thinking.level,
+		# only when there are any: a worker still on the code before documents takes no such argument
+		**({"documents": docs.payload()} if docs else {}),
 	)
 	capture("builder_ai_used", "builder")
 	frappe.local.response.http_status_code = 202

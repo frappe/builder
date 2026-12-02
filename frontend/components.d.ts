@@ -12,11 +12,14 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AIAffectedItems: typeof import('./src/components/AIAffectedItems.vue')['default']
+    AIChoiceGroup: typeof import('./src/components/ai/AIChoiceGroup.vue')['default']
     AICommandMenu: typeof import('./src/components/ai/AICommandMenu.vue')['default']
     AIDebugPanel: typeof import('./src/components/AIDebugPanel.vue')['default']
+    AIMediaThumb: typeof import('./src/components/ai/AIMediaThumb.vue')['default']
     AIPluginCard: typeof import('./src/components/ai/AIPluginCard.vue')['default']
     AITurnTimeline: typeof import('./src/components/ai/AITurnTimeline.vue')['default']
     AIUISpec: typeof import('./src/components/ai/AIUISpec.vue')['default']
+    AIUploadDrop: typeof import('./src/components/ai/AIUploadDrop.vue')['default']
     AnalyticsEmptyState: typeof import('./src/components/Settings/AnalyticsEmptyState.vue')['default']
     AnalyticsFilters: typeof import('./src/components/Settings/AnalyticsFilters.vue')['default']
     AnalyticsOverview: typeof import('./src/components/Settings/AnalyticsOverview.vue')['default']

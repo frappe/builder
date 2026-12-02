@@ -14,6 +14,7 @@ import frappe
 
 from builder.ai.block_codec import BlockCodec
 from builder.ai.lucide import lucide_svg
+from builder.ai.public_files import publish_attachments
 from builder.utils import compact_json
 
 logger = frappe.logger("builder.ai.page_writer")
@@ -528,6 +529,9 @@ def persist_page(page_id: str, text: str, errors: list | None = None) -> tuple[d
 	repeater data shim). The page stays a DRAFT (published=0). Returns the expanded
 	root block and data script, (None, "") if the markup produced no blocks. Lines
 	that did not parse go to `errors` when given."""
+	# Before expanding, so the blocks, the repeater data and the op the canvas applies all carry
+	# the public copy. The streamed preview keeps the private address: it is thrown away.
+	text = publish_attachments(text)
 	blocks, data_script = expand_page_markup(text, errors=errors)
 	if not blocks:
 		return None, ""
