@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -155,3 +157,122 @@ class TestSentFromNotes(HistoryTestCase):
 		after = AISession.get(self.session.name).build_context_messages(prompt="do the same here")
 
 		self.assertEqual(after[: len(before)], before)
+
+
+class TestWholeChatReplayed(HistoryTestCase):
+	def chat(self, exchanges: int, size: int = 10) -> None:
+		for n in range(exchanges):
+			self.say("user", f"ask {n} " + "u" * size)
+			self.say("assistant", f"reply {n} " + "a" * size)
+
+	def test_a_long_chat_replays_every_prior_row_in_order(self):
+		self.chat(20)
+		self.say("user", "next")
+
+		replayed = self.replayed(prompt="next")
+		self.assertEqual(len(replayed), 40)
+		self.assertTrue(replayed[0][1].startswith("ask 0 "))
+		self.assertTrue(replayed[-1][1].startswith("reply 19 "))
+
+	def test_an_early_rows_sources_and_plan_still_reach_the_model(self):
+		self.say("user", "plan a cafe page")
+		plan = {"status": "plan_summary", "sections": ["Hero", "Menu"], "palette": "warm"}
+		self.say("assistant", "A cafe page.", metadata=plan)
+		self.say("user", "use their site")
+		self.say("assistant", "Read it.", metadata={"sources": [{"url": "https://cafe.example/"}]})
+		self.chat(18)
+		self.say("user", "next")
+
+		replies = [content for role, content in self.replayed(prompt="next") if role == "assistant"]
+		self.assertEqual(replies[0], "A cafe page.\nSections:\n- Hero\n- Menu\nPalette: warm")
+		self.assertEqual(replies[1], "Read it.\n\n[read_url answered: https://cafe.example/]")
+
+	def test_rows_of_a_turn_that_did_not_finish_are_skipped(self):
+		self.say("user", "make it blue")
+		for status in ("running", "error", "cancelled"):
+			self.say("assistant", f"turn {status}", metadata={"status": status})
+		self.say("assistant", "Made it blue.")
+		self.say("user", "next")
+
+		self.assertEqual(
+			self.replayed(prompt="next"), [("user", "make it blue"), ("assistant", "Made it blue.")]
+		)
+
+	def test_the_next_turn_replays_the_same_messages_before_its_new_ones(self):
+		self.chat(8)
+		self.say("user", "next")
+		before = AISession.get(self.session.name).build_context_messages(prompt="next")
+		self.say("assistant", "Done next.")
+		self.say("user", "and then")
+
+		after = AISession.get(self.session.name).build_context_messages(prompt="and then")
+		self.assertEqual(after[: len(before)], before)
+		self.assertEqual(len(after), len(before) + 2)
+
+	def test_page_generation_replays_the_newest_rows(self):
+		self.chat(20)
+		self.say("user", "next")
+
+		replayed = self.replayed(prompt="next", newest_rows=AISession.CONTEXT_WINDOW)
+		self.assertEqual(len(replayed), 10)
+		self.assertTrue(replayed[0][1].startswith("ask 15 "))
+		self.assertTrue(replayed[-1][1].startswith("reply 19 "))
+
+	def test_a_budget_of_nothing_restores_the_ten_row_window(self):
+		self.chat(20)
+		self.say("user", "next")
+
+		with patch.dict(frappe.conf, {"builder_ai_history_chars": 0}):
+			replayed = self.replayed(prompt="next")
+		self.assertEqual([content[:7] for _, content in replayed[:2]], ["ask 15 ", "reply 1"])
+		self.assertEqual(len(replayed), 10)
+
+
+class TestHistoryBudget(HistoryTestCase):
+	BUDGET = 1000  # an exchange is 220 characters, so a half budget holds about two
+
+	def setUp(self):
+		super().setUp()
+		self.enterContext(patch.dict(frappe.conf, {"builder_ai_history_chars": self.BUDGET}))
+		self.asked = 0
+
+	def exchange(self) -> None:
+		self.say("user", f"ask {self.asked} " + "u" * 100)
+		self.say("assistant", f"reply {self.asked} " + "a" * 100)
+		self.asked += 1
+
+	def history(self) -> list[dict]:
+		self.say("user", "next")
+		history = AISession.get(self.session.name).build_context_messages(prompt="next")
+		frappe.db.delete(AISession.MESSAGE_DOCTYPE, {"session": self.session.name, "content": "next"})
+		return history
+
+	def test_a_chat_within_the_budget_is_not_cut(self):
+		for _ in range(4):
+			self.exchange()
+
+		self.assertTrue(self.history()[0]["content"].startswith("ask 0 "))
+
+	def test_past_the_budget_history_says_what_it_left_out_and_opens_on_a_user_row(self):
+		for _ in range(10):
+			self.exchange()
+
+		history = self.history()
+		left_out = int(history[0]["content"].split()[0].strip("["))
+		self.assertEqual(history[0]["content"], f"[{left_out} earlier messages left out]")
+		self.assertEqual(history[1], {"role": "assistant", "content": "Understood."})
+		self.assertEqual(history[2]["role"], "user")
+		self.assertTrue(history[2]["content"].startswith(f"ask {left_out // 2} "))
+		self.assertLessEqual(sum(len(m["content"]) for m in history[2:]), self.BUDGET)
+		self.assertTrue(history[-1]["content"].startswith("reply 9 "))
+
+	def test_the_cut_moves_in_half_budget_jumps(self):
+		starts = []
+		for _ in range(16):
+			self.exchange()
+			starts.append(self.history()[0]["content"])
+
+		changes = [i for i in range(1, len(starts)) if starts[i] != starts[i - 1]]
+		self.assertGreater(len(changes), 1)
+		# a half budget is three exchanges: the start holds for three turns, not one row a turn
+		self.assertEqual({b - a for a, b in zip(changes, changes[1:])}, {3})

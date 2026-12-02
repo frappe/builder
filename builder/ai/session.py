@@ -2,6 +2,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from builder.ai import locks
 from builder.ai.attachments import TurnImages
@@ -16,7 +17,11 @@ class AISession:
 	DOCTYPE = "Builder AI Session"
 	MESSAGE_DOCTYPE = "Builder AI Message"
 	PAGE_DOCTYPE = "Builder AI Session Page"
-	CONTEXT_WINDOW = 10  # how many prior turns to feed back to the model
+	CONTEXT_WINDOW = 10  # rows the page-generation step replays; its history is not cached
+	# Characters of prior chat replayed to the agent: every session today fits (largest 73k,
+	# p90 24k), so nothing is lost and the replayed history only grows at its end, which keeps
+	# system + history one cached prefix from turn to turn.
+	HISTORY_CHARS = 60_000
 	# Newest attached images re-shown to a vision model: a message's twelve images, so "like the tenth
 	# one" still works on the next turn.
 	IMAGE_REPLAY_LIMIT = 12
@@ -105,11 +110,16 @@ class AISession:
 
 	@classmethod
 	def build_context_messages_from_id(
-		cls, session_id: str | None, include_images: bool = False, prompt: str | None = None
+		cls,
+		session_id: str | None,
+		include_images: bool = False,
+		prompt: str | None = None,
+		newest_rows: int | None = None,
 	) -> list[dict]:
 		if not session_id or not frappe.db.exists(cls.DOCTYPE, session_id):
 			return []
-		return cls(frappe.get_doc(cls.DOCTYPE, session_id)).build_context_messages(include_images, prompt)
+		session = cls(frappe.get_doc(cls.DOCTYPE, session_id))
+		return session.build_context_messages(include_images, prompt, newest_rows)
 
 	# --- properties -------------------------------------------------------
 
@@ -267,49 +277,39 @@ class AISession:
 		)
 		return [self.row_to_message(r) for r in rows]
 
-	def build_context_messages(self, include_images: bool = False, prompt: str | None = None) -> list[dict]:
-		"""Return the last N prior turns as proper role-tagged messages.
+	def build_context_messages(
+		self, include_images: bool = False, prompt: str | None = None, newest_rows: int | None = None
+	) -> list[dict]:
+		"""Return the prior chat as proper role-tagged messages: all of it within
+		history_chars(), else the newest `newest_rows` rows.
 
 		Excludes the current-turn user message `prompt` (the agent loop appends a
-		fresh one; see without_prompt) and transient chatter (running/error/cancelled turns). Durable
-		status notes — e.g. the outcome of a confirmed action — stay in, so the
-		model knows on later turns what was actually applied.
+		fresh one; see without_prompt) and transient chatter (running/error/cancelled
+		turns). Durable status notes — e.g. the outcome of a confirmed action — stay
+		in, so the model knows on later turns what was actually applied.
 
 		With include_images (vision consumers only), the newest attached images
 		ride their user turns again: a reference design pasted turns ago must
 		stay visible to the model — the message text alone loses it. Attached
 		documents ride theirs for every model, within a budget of their own."""
-		# Fetch one extra (the current user message) and drop it.
+		# one statement, so the rows are one snapshot; name orders rows migrated with equal times
 		rows = frappe.db.get_all(
 			self.MESSAGE_DOCTYPE,
 			filters={"session": self._doc.name},
 			fields=["role", "content", "message_type", "status", "metadata_json"],
-			order_by="creation desc",
-			limit_page_length=self.CONTEXT_WINDOW + 1,
+			order_by="creation asc, name asc",
+			limit_page_length=0,
 		)
-		history = self.without_prompt(list(reversed(rows)), prompt)[-self.CONTEXT_WINDOW :]
+		rows = [r for r in self.without_prompt(rows, prompt) if self.replays(r)]
+		texts = [self.row_text(r) for r in rows]
+		start, trimmed = self.history_start(rows, texts, newest_rows)
+		history, texts = rows[start:], texts[start:]
 		replay_images = self.images_to_replay(history) if include_images else {}
 		replay_documents = self.documents_to_replay(history)
-		out: list[dict] = []
+		out: list[dict] = self.left_out(start) if trimmed else []
 		page_before = None  # the page of the latest replayed user row that has one
-		for i, r in enumerate(history):
-			content = (r.get("content") or "").strip()
-			role = r.get("role")
-			if not content or role not in ("user", "assistant"):
-				continue
-			if r.get("status") in ("running", "error", "cancelled"):
-				continue
-			# A proposed plan is persisted as just its headline (its sections and
-			# palette live in metadata, which the chat UI renders separately). Without
-			# them here, the model sees only a one-line headline — it can't tell it
-			# already proposed a full plan, so on approval it re-proposes instead of
-			# building. Restore the full plan so both the model and the downstream
-			# generator see what was proposed and approved.
-			if role == "assistant" and r.get("status") == "plan_summary":
-				content = self.plan_context_content(content, r.get("metadata_json"))
-			if role == "assistant":
-				content = self.sources_context_content(content, r.get("metadata_json"))
-				content = self.suggestions_context_content(content, r.get("metadata_json"))
+		for i, (r, content) in enumerate(zip(history, texts)):
+			role = r["role"]
 			if role == "user" and (page := self.sent_page(r.get("metadata_json"))):
 				content, page_before = self.sent_from(content, page, page_before), page
 			parts = replay_documents.get(i, []) + (replay_images[i].parts() if i in replay_images else [])
@@ -318,6 +318,68 @@ class AISession:
 				continue
 			out.append({"role": role, "content": content})
 		return out
+
+	@staticmethod
+	def replays(row: dict) -> bool:
+		"""Chat text worth replaying: not a turn still running, failed or cancelled."""
+		return (
+			bool((row.get("content") or "").strip())
+			and row.get("role") in ("user", "assistant")
+			and row.get("status") not in ("running", "error", "cancelled")
+		)
+
+	def row_text(self, row: dict) -> str:
+		"""A row's text as the model reads it again: a reply with what its metadata adds."""
+		content = (row.get("content") or "").strip()
+		if row.get("role") != "assistant":
+			return content
+		# A proposed plan is persisted as just its headline (its sections and
+		# palette live in metadata, which the chat UI renders separately). Without
+		# them here, the model sees only a one-line headline — it can't tell it
+		# already proposed a full plan, so on approval it re-proposes instead of
+		# building. Restore the full plan so both the model and the downstream
+		# generator see what was proposed and approved.
+		if row.get("status") == "plan_summary":
+			content = self.plan_context_content(content, row.get("metadata_json"))
+		content = self.sources_context_content(content, row.get("metadata_json"))
+		return self.suggestions_context_content(content, row.get("metadata_json"))
+
+	def history_start(self, rows: list[dict], texts: list[str], newest_rows: int | None) -> tuple[int, bool]:
+		"""The first row to replay, and whether the budget cut rows (said so in the history)."""
+		if newest_rows:
+			return max(0, len(rows) - newest_rows), False
+		if not (budget := self.history_chars()):
+			return max(0, len(rows) - self.CONTEXT_WINDOW), False
+		start = self.budget_start(rows, [len(text) for text in texts], budget)
+		return start, start > 0
+
+	@classmethod
+	def history_chars(cls) -> int:
+		"""The replay budget; site config builder_ai_history_chars overrides it, and 0 turns it off
+		across a bench without a restart."""
+		chars = frappe.conf.get("builder_ai_history_chars")
+		return cls.HISTORY_CHARS if chars is None else cint(chars)
+
+	@staticmethod
+	def budget_start(rows: list[dict], sizes: list[int], budget: int) -> int:
+		"""Where replay starts: at the earliest cut point whose tail fits `budget`. Cut points are
+		fixed from the oldest row on, each the first user row once half a budget has passed since
+		the one before, so the start only moves in half-budget jumps and in between the replayed
+		history grows at its end alone, which keeps it a cached prefix."""
+		cuts, since = [0], 0
+		for i, size in enumerate(sizes):
+			if since >= budget // 2 and rows[i]["role"] == "user":
+				cuts.append(i)
+				since = 0
+			since += size
+		return next((cut for cut in cuts if sum(sizes[cut:]) <= budget), cuts[-1])
+
+	@staticmethod
+	def left_out(count: int) -> list[dict]:
+		return [
+			{"role": "user", "content": f"[{count} earlier messages left out]"},
+			{"role": "assistant", "content": "Understood."},
+		]
 
 	@staticmethod
 	def without_prompt(rows: list[dict], prompt: str | None) -> list[dict]:

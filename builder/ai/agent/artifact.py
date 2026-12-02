@@ -254,12 +254,14 @@ class PagePreview:
 
 
 def generation_history(ctx) -> list[dict]:
-	"""The chat so far, less this turn's prompt: a build the server chained on keeps the reply
-	before it, and a note read mid-turn stays in."""
+	"""The newest rows of the chat, less this turn's prompt: a build the server chained on keeps
+	the reply before it, and a note read mid-turn stays in. Only the system prompt here is
+	cached, so this history stays the size it always was."""
 	return AISession.build_context_messages_from_id(
 		ctx.session_id,
 		include_images=ModelRegistry.supports_vision(ctx.model),
 		prompt=getattr(ctx, "prompt", None),
+		newest_rows=AISession.CONTEXT_WINDOW,
 	)
 
 
