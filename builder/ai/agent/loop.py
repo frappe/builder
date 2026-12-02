@@ -1558,6 +1558,16 @@ class AgentRunner:
 		)
 		self.emit("error", message=message, after_commit=True)
 
+	@staticmethod
+	def log_failure(title: str, message: str) -> bool:
+		"""The turn's failure in the Error Log. False when the row could not be written, as
+		in a transaction an error aborted (frappe's log_error raises, or on newer versions
+		logs and returns nothing)."""
+		try:
+			return bool(frappe.log_error(title, message))
+		except Exception:
+			return False
+
 	def fail_unexpectedly(self) -> None:
 		"""The last resort when a turn, or the commit that ends it, raises. What the
 		transaction held is gone with its rollback, the end event queued for after
@@ -1776,12 +1786,13 @@ class AgentRunner:
 			self.fail_turn(llm.user_facing_error(e))
 			return
 		except Exception as e:
-			# First, or a Postgres error that aborted the transaction makes the Error Log
-			# insert raise too, and the turn ends with nothing in the chat. This round's
-			# unsaved work is lost either way; earlier rounds are committed (checkpoint).
-			frappe.db.rollback()
 			logger.error(f"Agent LLM call failed: {redacted_traceback()}")
-			frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+			if not self.log_failure(f"Agent LLM call failed: {e}", "AgentRunner.run"):
+				# A Postgres error aborted the transaction: no write lands until a rollback,
+				# the chat's error row included. This round's unsaved work goes with it;
+				# earlier rounds are committed (checkpoint).
+				frappe.db.rollback()
+				self.log_failure(f"Agent LLM call failed: {e}", "AgentRunner.run")
 			# Never the raw provider/exception string: it can leak internals (keys, model
 			# ids, stack detail). Full error is logged above.
 			self.fail_turn(llm.user_facing_error(e))

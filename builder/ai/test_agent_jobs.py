@@ -212,16 +212,20 @@ class TestAgentJobs(FrappeTestCase):
 
 
 class AbortedTransaction:
-	"""A Postgres transaction an error aborted: every write raises until a rollback."""
+	"""A Postgres transaction an error aborted: every write fails until a rollback. Frappe's
+	log_error raises then, or on newer versions logs and returns nothing (`raises`)."""
 
-	def __init__(self):
+	def __init__(self, raises: bool):
 		self.aborted = False
+		self.raises = raises
 
 	def rollback(self, *args, **kwargs):
 		self.aborted = False
 
 	def log_error(self, *args, **kwargs):
-		if self.aborted:
+		if not self.aborted:
+			return SimpleNamespace(name="error-log")
+		if self.raises:
 			raise Exception("InFailedSqlTransaction: current transaction is aborted")
 
 
@@ -245,22 +249,47 @@ class TestTurnEnds(FrappeTestCase):
 		return [m["metadata"].get("status") for m in AISession.get(self.session_id).get_messages()]
 
 	def test_a_turn_failing_in_an_aborted_transaction_still_reports_its_error(self):
-		db = AbortedTransaction()
+		for raises in (True, False):
+			db = AbortedTransaction(raises)
+			self.events = []
 
-		def fail(messages):
-			db.aborted = True
-			raise frappe.QueryDeadlockError
+			def fail(messages):
+				db.aborted = True
+				raise frappe.QueryDeadlockError
+
+			runner = self.runner()
+			with (
+				self.subTest(raises=raises),
+				patch.object(runner, "call_tool_llm", fail),
+				patch.object(frappe.db, "rollback", db.rollback),
+				patch("frappe.log_error", db.log_error),
+			):
+				runner.run_turn(0)
+
+				self.assertFalse(db.aborted)
+				self.assertEqual([e[0] for e in self.events if e[0] in ("complete", "error")], ["error"])
+				self.assertEqual(self.statuses()[-1], "error")
+
+	def test_a_failure_that_leaves_the_transaction_usable_keeps_the_rounds_work(self):
+		from builder.ai.agent.loop import NotesSentNow
+
+		AISession.queue_note(self.session_id, "make it blue")
+		self.addCleanup(AISession.clear_notes, self.session_id)
+		failures = iter([NotesSentNow(), Exception("529 overloaded")])
+
+		def call(messages):
+			raise next(failures)
 
 		runner = self.runner()
-		with (
-			patch.object(runner, "call_tool_llm", fail),
-			patch.object(frappe.db, "rollback", db.rollback),
-			patch("frappe.log_error", db.log_error),
-		):
+		rollback = MagicMock()
+		with patch.object(runner, "call_tool_llm", call), patch.object(frappe.db, "rollback", rollback):
 			runner.run_turn(0)
 
-		self.assertEqual([e[0] for e in self.events if e[0] in ("complete", "error")], ["error"])
-		self.assertEqual(self.statuses(), ["error"])
+		rollback.assert_not_called()
+		# the note the turn read before the provider failed stays in the chat
+		messages = AISession.get(self.session_id).get_messages()
+		self.assertEqual([m["content"] for m in messages][:1], ["make it blue"])
+		self.assertEqual(self.events[-1][0], "error")
 
 	def test_a_final_commit_that_raises_sends_the_error_at_once_and_is_not_retried(self):
 		runner = self.runner()
