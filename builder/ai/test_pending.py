@@ -303,6 +303,28 @@ class TestConfirmingACard(FrappeTestCase):
 		locked = [c for c in get_value.call_args_list if c.kwargs.get("for_update")]
 		self.assertEqual([c.args[:3] for c in locked], [("Builder AI Message", self.card, "status")])
 
+	def test_a_second_apply_refused_by_postgres_finds_the_card_answered(self):
+		get_value = frappe.db.get_value
+		refused = []
+
+		def lose_the_race(*args, **kwargs):
+			if kwargs.get("for_update") and not refused:
+				# the first Apply commits its answer while this one waits for the lock
+				frappe.db.set_value("Builder AI Message", self.card, "status", "action_applied")
+				refused.append(True)
+				raise frappe.QueryDeadlockError("could not serialize access due to concurrent update")
+			return get_value(*args, **kwargs)
+
+		with (
+			patch.object(frappe.db, "get_value", side_effect=lose_the_race),
+			patch.object(frappe.db, "rollback") as rollback,
+			self.assertRaisesRegex(frappe.ValidationError, "No pending action on this message"),
+		):
+			api.confirm_pending_settings(self.card, "apply")
+
+		rollback.assert_called_once_with()
+		self.assertEqual(self.statuses, [])
+
 	def test_a_handler_that_raises_after_a_commit_puts_the_card_back(self):
 		frappe.db.set_value(
 			"Builder AI Message",

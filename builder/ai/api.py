@@ -180,9 +180,7 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 	if not message_id or not frappe.db.exists(AISession.MESSAGE_DOCTYPE, message_id):
 		frappe.throw(_("Pending action not found"))
 
-	# Locked until this request commits: a second Apply (another tab, a double click) waits here,
-	# then finds the card answered.
-	status = frappe.db.get_value(AISession.MESSAGE_DOCTYPE, message_id, "status", for_update=True)
+	status = lock_card_status(message_id)
 	msg = frappe.get_doc(AISession.MESSAGE_DOCTYPE, message_id)
 	owner = frappe.db.get_value(AISession.DOCTYPE, msg.session, "session_user")
 	if owner != frappe.session.user:
@@ -228,6 +226,18 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 	AISession.try_append_message(msg.session, "assistant", result, message_type="status")
 	resumed = resume_after_action(msg.session, result, meta)
 	return {"status": "applied", "message": result, "resumed": resumed}
+
+
+def lock_card_status(message_id: str) -> str | None:
+	"""The card's status, locked until this request commits: a second Apply (another tab, a double
+	click) waits for the first, then finds the card answered."""
+	try:
+		return frappe.db.get_value(AISession.MESSAGE_DOCTYPE, message_id, "status", for_update=True)
+	except frappe.QueryDeadlockError:
+		# Postgres, at REPEATABLE READ, refuses the waiting request a row changed since it began
+		# instead of handing it over: start afresh, and read the card as the first Apply left it.
+		frappe.db.rollback()
+		return frappe.db.get_value(AISession.MESSAGE_DOCTYPE, message_id, "status", for_update=True)
 
 
 def confirm_page_changes(msg, meta: dict, skip: list | None = None) -> dict:
