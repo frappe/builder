@@ -7,6 +7,7 @@ from frappe.utils import cint
 from builder.ai import locks
 from builder.ai.attachments import TurnImages
 from builder.ai.documents import TurnDocuments
+from builder.ai.turn_state import TurnState
 
 # How far back to look for a session worth reopening. Deep enough to see past a
 # run of empty "New chat" sessions, shallow enough to stay one small query.
@@ -572,7 +573,8 @@ class AISession:
 
 	@classmethod
 	def is_session_running(cls, session_id: str) -> bool:
-		return bool(session_id) and locks.held(locks.session_key(session_id))
+		"""A turn holds the session's lock and its job is alive: a dead job's lock is freed here."""
+		return bool(session_id) and TurnState.status(session_id) == "running"
 
 	# --- notes (what the user sends while a turn runs) ---------------------
 

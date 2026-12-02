@@ -1,0 +1,187 @@
+"""Where a chat session's turn is: running, or nothing.
+
+Kept in the cache beside the session lock (builder/ai/locks.py). The lock says a turn may run; the
+heartbeat says its job is still alive. A job a restart or an OOM kill took down never runs its
+finally, so its lock would hold the session "running" until the TTL ran out (11 to 31 minutes). With
+the heartbeat gone the turn stops counting within HEARTBEAT_TTL instead, and the next look at the
+session frees what the dead job held.
+
+Two keys per session, both scoped to the site:
+- `builder_ai_turn:<session>`, the record: {state, since, token, heartbeat, locks}. `token` is the
+  session lock's, `heartbeat: 1` says a heartbeat runs beside it, and `locks` are the page locks the
+  turn holds, so a reap frees those too.
+- `builder_ai_turn_alive:<session>`, set for HEARTBEAT_TTL and refreshed every HEARTBEAT_EVERY.
+
+A lock held with no record, or a record without the heartbeat flag, is a turn started by code from
+before the heartbeat (or one between taking the lock and writing its record): it counts as running,
+and its lock lapses by TTL as it always did.
+
+Nothing here may fail a turn: every call is best effort, and a Redis error reads as the lock alone says.
+"""
+
+import functools
+import json
+import threading
+import time
+
+import frappe
+
+from builder.ai import locks
+
+HEARTBEAT_TTL = 45
+HEARTBEAT_EVERY = 15
+
+logger = frappe.logger("builder.ai.turns")
+
+# 0: no lock. 1: running. 2: the job is dead, and its lock and record are gone (the record is returned,
+# for the page locks it held). Dead means the record says a heartbeat runs, under this very lock, and
+# the heartbeat has lapsed.
+STATUS = """
+local token = redis.call('get', KEYS[1])
+if not token then return {0} end
+local raw = redis.call('get', KEYS[2])
+if raw and redis.call('exists', KEYS[3]) == 0 then
+	local ok, record = pcall(cjson.decode, raw)
+	if ok and type(record) == 'table' and record.heartbeat == 1 and record.token == token then
+		redis.call('del', KEYS[1], KEYS[2])
+		return {2, raw}
+	end
+end
+return {1}
+"""
+# The record goes only while it is this turn's: a turn queued meanwhile keeps its own.
+END = """
+local raw = redis.call('get', KEYS[1])
+if raw then
+	local ok, record = pcall(cjson.decode, raw)
+	if ok and type(record) == 'table' and record.token == ARGV[1] then redis.call('del', KEYS[1]) end
+end
+redis.call('del', KEYS[2])
+return 1
+"""
+
+
+def best_effort(default=None):
+	"""A Redis error here must never fail a turn or a request: log it and answer `default`."""
+
+	def wrap(fn):
+		@functools.wraps(fn)
+		def call(*args, **kwargs):
+			try:
+				return fn(*args, **kwargs)
+			except Exception:
+				logger.warning(f"TurnState.{fn.__name__} failed", exc_info=True)
+				return default
+
+		return call
+
+	return wrap
+
+
+class TurnState:
+	@staticmethod
+	def record_key(session_id: str) -> str:
+		return f"builder_ai_turn:{session_id}"
+
+	@staticmethod
+	def alive_key(session_id: str) -> str:
+		return f"builder_ai_turn_alive:{session_id}"
+
+	@classmethod
+	def keys(cls, session_id: str) -> tuple[str, str]:
+		cache = frappe.cache()
+		return cache.make_key(cls.record_key(session_id)), cache.make_key(cls.alive_key(session_id))
+
+	@classmethod
+	@best_effort()
+	def running(cls, session_id: str, token: str, ttl: int) -> dict | None:
+		"""Record the turn whose job just took the session lock with `token`, and beat once. Returns
+		the record, which the job keeps up to date (save)."""
+		record = {"state": "running", "since": time.time(), "token": token, "heartbeat": 1, "locks": []}
+		record_key, alive_key = cls.keys(session_id)
+		pipe = frappe.cache().pipeline()
+		pipe.set(record_key, json.dumps(record), ex=ttl)
+		pipe.set(alive_key, 1, ex=HEARTBEAT_TTL)
+		pipe.execute()
+		return record
+
+	@classmethod
+	@best_effort()
+	def save(cls, session_id: str, record: dict, ttl: int) -> None:
+		"""Write a running turn's record again. Only over one that is there: an ended or reaped turn
+		stays gone."""
+		frappe.cache().set(cls.keys(session_id)[0], json.dumps(record), ex=ttl, xx=True)
+
+	@classmethod
+	@best_effort()
+	def end(cls, session_id: str, token: str | None) -> None:
+		"""The turn holding the session lock with `token` is over."""
+		frappe.cache().eval(END, 2, *cls.keys(session_id), token or "")
+
+	@classmethod
+	def read(cls, session_id: str) -> dict | None:
+		raw = frappe.cache().get(cls.keys(session_id)[0])
+		return json.loads(raw) if raw else None
+
+	@classmethod
+	def status(cls, session_id: str) -> str:
+		""""running" or "idle". A turn whose job died is idle, and what it held is freed."""
+		try:
+			return cls.check(session_id)
+		except Exception:
+			logger.warning("TurnState.status failed", exc_info=True)
+			return "running" if locks.held(locks.session_key(session_id)) else "idle"
+
+	@classmethod
+	def check(cls, session_id: str) -> str:
+		cache = frappe.cache()
+		lock_key = cache.make_key(locks.session_key(session_id))
+		found = cache.eval(STATUS, 3, lock_key, *cls.keys(session_id))
+		if found[0] == 1:
+			return "running"
+		if found[0] == 2:
+			cls.free(session_id, json.loads(found[1]))
+		return "idle"
+
+	@staticmethod
+	def free(session_id: str, record: dict) -> None:
+		"""Release the page locks a dead turn held, each only while it is still that turn's."""
+		for key, token in record.get("locks") or []:
+			locks.release(key, token)
+		since = round(time.time() - record.get("since", time.time()))
+		logger.info(f"turn on session {session_id} reaped: its job stopped beating ({since}s after it started)")
+
+
+class Heartbeat:
+	"""Keeps a running turn's alive key fresh from a daemon thread, so a job that is only slow (an LLM
+	call may stall for minutes) is never taken for dead, and one that died stops beating with it.
+
+	Neither the loop nor RQ can do this: the loop is blocked inside that call, and RQ's own job heartbeat
+	isn't refreshed during a job by an in-process worker. The thread gets a Redis client and a key, both
+	taken here in the job's thread, and touches nothing of frappe.local (not even the logger, whose
+	filter reads it). redis-py's connection pool is thread-safe."""
+
+	def __init__(self, session_id: str):
+		self.client = frappe.cache()
+		self.key = self.client.make_key(TurnState.alive_key(session_id))
+		self.stopped = threading.Event()
+		self.thread = threading.Thread(target=self.beat, name=f"bob-heartbeat-{session_id}", daemon=True)
+
+	@classmethod
+	@best_effort()
+	def start(cls, session_id: str) -> "Heartbeat":
+		heartbeat = cls(session_id)
+		heartbeat.thread.start()
+		return heartbeat
+
+	def beat(self) -> None:
+		while not self.stopped.wait(HEARTBEAT_EVERY):
+			try:
+				self.client.set(self.key, 1, ex=HEARTBEAT_TTL)
+			except Exception:
+				pass  # a missed beat or two is what HEARTBEAT_TTL allows for
+
+	def stop(self) -> None:
+		self.stopped.set()
+		if self.thread.is_alive():
+			self.thread.join(timeout=5)

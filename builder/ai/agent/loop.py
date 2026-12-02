@@ -70,6 +70,7 @@ from builder.ai.site_key import cache_write_tokens, redacted_traceback
 from builder.ai.skills import Skills
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 from builder.ai.stock_look import LOCAL_FACES
+from builder.ai.turn_state import Heartbeat, TurnState
 from builder.ai.turns import TurnQueue
 
 logger = frappe.logger("builder.ai.agent.loop")
@@ -548,6 +549,8 @@ class AgentRunner:
 		self.run_token: str | None = None
 		# Whether this turn has sent the chat one of TERMINAL_EVENTS.
 		self.ended = False
+		# This turn's record in the cache (builder/ai/turn_state.py), once it holds the session.
+		self.turn_record: dict | None = None
 		# Per-turn token tally, summed across every LLM call this turn (the loop's
 		# tool-calling rounds + the generation stream). Surfaced in debug metadata and
 		# logged so the selector/tiered-context changes can be measured against baseline.
@@ -1169,9 +1172,18 @@ class AgentRunner:
 				f"FAILED: page {page_id} is being edited by another AI task right now. Try again in a moment."
 			)
 		self.held_locks.append((key, token))
+		self.save_turn_record()
 		self.tree = WorkingTree(page_writer.load_page_root(page_id))
 		self.pending_state = capture_page_state(page_id)
 		return ""
+
+	def save_turn_record(self) -> None:
+		"""Keep the turn's record current: the page locks it holds, so the reap of a job that
+		died frees them with the session."""
+		if self.turn_record is None:
+			return
+		self.turn_record["locks"] = self.held_locks
+		TurnState.save(self.session_id, self.turn_record, self.effort.lock_ttl)
 
 	# --- turn timeline ------------------------------------------------------
 
@@ -1586,6 +1598,8 @@ class AgentRunner:
 					"error", message="Another AI request is still processing. Please wait for it to finish."
 				)
 				return
+			self.turn_record = TurnState.running(self.session_id, self.run_token, self.effort.lock_ttl)
+		heartbeat = Heartbeat.start(self.session_id) if self.session_id else None
 
 		try:
 			self.run_turn(started)
@@ -1600,6 +1614,8 @@ class AgentRunner:
 			# would make execute_job re-run the whole turn on a deadlock (and bill it again).
 			self.fail_unexpectedly()
 		finally:
+			if heartbeat:
+				heartbeat.stop()
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
 			AISession.clear_notes(self.session_id)
@@ -1607,6 +1623,7 @@ class AgentRunner:
 				locks.release(key, token)
 			self.held_locks = []
 			if self.session_id:
+				TurnState.end(self.session_id, self.run_token)
 				AISession.end_run(self.session_id, self.run_token)
 
 	def run_turn(self, started: float):
