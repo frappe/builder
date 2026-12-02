@@ -6,8 +6,12 @@ streaming touches the canvas); the snapshot doc is created ONLY when a turn actu
 mutates the page — so no-op, clarify, and plan turns leave nothing behind.
 """
 
+import hashlib
+import json
+
 import frappe
 
+from builder.ai.markup import page_mark
 from builder.builder.component_versions import pin_components_in_page_data
 from builder.builder.doctype.builder_snapshot.builder_snapshot import create_snapshot, prune_snapshots
 
@@ -45,6 +49,22 @@ def capture_page_state(page_id: str | None) -> dict | None:
 			contents[row.builder_script] = {"script": script.script, "script_type": script.script_type}
 	state["_ai_scripts"] = contents
 	return state
+
+
+def revert_mark(page_id: str, root: dict | None) -> str:
+	"""A digest of what a revert restores (capture_page_state): `root`, the page's blocks, as the model
+	reads them, its data script, and its linked client scripts with their content. Equal marks mean
+	an earlier snapshot of the page still undoes exactly what came after it."""
+	doc = frappe.get_doc("Builder Page", page_id)
+	scripts = []
+	for row in doc.get("client_scripts") or []:
+		if row.builder_script:
+			script = frappe.db.get_value(
+				"Builder Client Script", row.builder_script, ["script", "script_type"], as_dict=True
+			)
+			scripts.append([row.builder_script, *((script.script, script.script_type) if script else ())])
+	state = [page_mark(root), doc.get("page_data_script") or "", sorted(scripts)]
+	return hashlib.sha1(json.dumps(state).encode()).hexdigest()[:12]
 
 
 def save_revert_snapshot(page_id: str | None, state: dict | None) -> str | None:

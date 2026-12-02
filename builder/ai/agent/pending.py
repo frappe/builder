@@ -63,6 +63,7 @@ def request_confirmation(ctx, kind: str, summary: str, payload: dict) -> None:
 	# off-screen build's page isn't on the canvas to restore onto.
 	if getattr(ctx, "revert_snapshot", None) and not getattr(ctx, "build_page", None):
 		metadata["revertSnapshot"] = ctx.revert_snapshot
+		metadata["revertMark"] = card_revert_mark(ctx.page_id)
 	message_id = AISession.try_append_message(
 		ctx.session_id,
 		"assistant",
@@ -79,6 +80,15 @@ def request_confirmation(ctx, kind: str, summary: str, payload: dict) -> None:
 		message_id=message_id,
 		after_commit=True,
 	)
+
+
+def card_revert_mark(page_id: str) -> str:
+	"""How the card leaves the page (snapshots.revert_mark), as the turn after it will load it: while
+	the page is still so, that turn shares the card's snapshot."""
+	from builder.ai.page_writer import load_page_root
+	from builder.ai.snapshots import revert_mark
+
+	return revert_mark(page_id, load_page_root(page_id))
 
 
 def apply_pending_action(kind: str, payload: dict) -> str:

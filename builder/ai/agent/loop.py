@@ -404,6 +404,7 @@ class AgentRunner:
 		registry: ToolRegistry | None = None,
 		system_prompt: str | None = None,
 		turn_ticket: str | None = None,
+		inherit_revert: dict | None = None,
 	):
 		self.prompt = prompt
 		# the site's slot for this turn (builder/ai/turns.py), until the job ends or hands it on
@@ -501,6 +502,9 @@ class AgentRunner:
 		# snapshotted; revert_snapshot is its snapshot doc once the turn mutates.
 		self.pending_state: dict | None = None
 		self.revert_snapshot: str | None = None
+		# The turn after a card: the card's snapshot, its revert_mark and page, to share while the
+		# page is as the card left it (inherit_card_revert).
+		self.inherit_revert = inherit_revert or {}
 		# Per-turn debug trace (one entry per round) + why the turn ended. Persisted on
 		# the assistant message so the agent debugger can explain what the model did and
 		# why it stopped (e.g. "model_finished after 1 round, 2 tool calls").
@@ -626,6 +630,27 @@ class AgentRunner:
 		state, self.pending_state = self.pending_state, None
 		if snapshot := save_revert_snapshot(self.page_id, state):
 			self.revert_snapshot = snapshot
+
+	def inherit_card_revert(self) -> None:
+		"""Share the card's snapshot when this turn carries on after one and the page is as the card
+		left it: reverting this turn's reply cuts the chat back to the card turn's prompt, so its
+		Revert has to undo that turn's edits too. Anything changed since (a form script Apply linked,
+		the user's own edit) and the turn takes its own snapshot as usual."""
+		from builder.ai.snapshots import revert_mark
+
+		card = self.inherit_revert
+		if not card.get("snapshot") or card.get("page_id") != self.page_id:
+			return
+		try:
+			if card.get("mark") != revert_mark(self.page_id, self.page_root()):
+				return
+		except Exception:
+			# best effort, before the turn's error handling: the turn snapshots for itself instead
+			logger.warning("Could not check the card's revert mark", exc_info=True)
+			return
+		# pruning keeps only the newest few per page
+		if frappe.db.exists("Builder Snapshot", card["snapshot"]):
+			self.revert_snapshot, self.pending_state = card["snapshot"], None
 
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
@@ -1535,6 +1560,7 @@ class AgentRunner:
 				# Shown verbatim in the chat — human words, no internal page id.
 				self.fail_turn("Another AI request is still working on this page. Try again in a moment.")
 				return
+			self.inherit_card_revert()
 		if self.tree is None:
 			self.tree = WorkingTree(None)
 

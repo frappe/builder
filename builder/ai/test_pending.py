@@ -13,7 +13,9 @@ from builder.ai.agent.registry import Tool, ToolRegistry
 from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
+from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession
+from builder.ai.snapshots import revert_mark
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 from builder.builder.tests.hosting_hooks import hosting_hooks, no_say
 
@@ -355,6 +357,7 @@ class TestCardsInATurn(FrappeTestCase):
 		self.assertEqual(meta["status"], "pending_action")
 		self.assertTrue(runner.revert_snapshot)
 		self.assertEqual((meta["revertSnapshot"], meta["pageId"]), (runner.revert_snapshot, self.page))
+		self.assertEqual(meta["revertMark"], revert_mark(self.page, load_page_root(self.page)))
 
 	def test_a_card_that_only_asks_has_nothing_to_revert(self):
 		self.turn([("set_home_page", {"route": f"cards-{self.tag}"})])

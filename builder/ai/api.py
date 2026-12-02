@@ -271,6 +271,15 @@ def resume_after_action(session_id: str, outcome: str, card: dict | None = None)
 	# a card raised in a page build hands on the approved pages still to build, as its turn would have
 	if card.get("next_builds"):
 		job["next_builds"] = card["next_builds"]
+	# Reverting the next reply cuts the chat back to the card turn's prompt, so its Revert should undo
+	# that whole turn: the runner takes the card's snapshot while the page is as the card left it.
+	# Passed only when set, so a worker still on older code never gets it.
+	if card.get("revertSnapshot") and card.get("revertMark"):
+		job["inherit_revert"] = {
+			"snapshot": card["revertSnapshot"],
+			"mark": card["revertMark"],
+			"page_id": card.get("pageId"),
+		}
 	# run_agent_job does not persist its prompt, so no phantom "continue" in the chat. The outcome
 	# is already a status row, which history replays now, so the prompt doesn't repeat it.
 	return continue_session(
