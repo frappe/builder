@@ -378,6 +378,19 @@ class TestPageChangesInATurn(FrappeTestCase):
 			(resume.call_args.kwargs["page_id"], resume.call_args.kwargs["next_builds"]), (built, held)
 		)
 
+	def test_a_build_turn_that_only_wraps_up_still_counts_the_page_as_built(self):
+		built = make_page("Careers", f"mpt-done-{self.tag}", [heading("donehead", "Careers")])
+		empty = make_page("Jobs", f"mpt-empty-{self.tag}", [])
+
+		with patch.object(AgentRunner, "checkpoint"):
+			self.run_turn("Done, Careers is the home page now.", page_id=built, open_page_id=self.open_page)
+			wrapped_up = self.messages()[-1]["metadata"]["buildPage"]
+			self.run_turn("I could not build it.", page_id=empty, open_page_id=self.open_page)
+			failed = self.messages()[-1]["metadata"]["buildPage"]
+
+		self.assertEqual((wrapped_up["page_id"], wrapped_up["built"]), (built, True))
+		self.assertEqual((failed["page_id"], failed["built"]), (empty, False))
+
 	def test_applying_a_card_from_before_it_kept_its_page_carries_on_on_the_open_page(self):
 		card = AISession.get(self.session_id).append_message(
 			"assistant",

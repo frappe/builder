@@ -1805,7 +1805,7 @@ class AgentRunner:
 		}
 		if self.build_page:
 			# Revert restores onto the open canvas, and this turn's page isn't on it.
-			final_metadata["buildPage"] = {**self.build_page, "built": bool(self.applied_operations)}
+			final_metadata["buildPage"] = {**self.build_page, "built": self.page_built()}
 		elif self.revert_snapshot:
 			final_metadata["revertSnapshot"] = self.revert_snapshot
 			# a chat goes on across pages, and a snapshot only restores onto its own
@@ -1832,6 +1832,11 @@ class AgentRunner:
 		self.maybe_name_session()
 		self.build_next_page()
 		self.emit("complete", message=summary_text or "Done", after_commit=True)
+
+	def page_built(self) -> bool:
+		"""Whether the page this build turn works on holds a page now. A page is approved empty, and
+		the turn after an Apply on a card its build raised may only wrap up what that build made."""
+		return bool(self.applied_operations or (self.page_root() or {}).get("children"))
 
 	def propose_page_changes(self) -> None:
 		"""The confirm card for the turn's other-page edits and new pages, after the
