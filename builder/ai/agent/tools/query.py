@@ -9,6 +9,7 @@ import re
 import frappe
 
 from builder.ai import markup
+from builder.ai.agent.context import render_page_context
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.selectors import design_digest, find_block, walk_blocks
 
@@ -78,7 +79,11 @@ def run_read_page(ctx, args: dict) -> str:
 			"'route', 'page_title'], filters={'page_title': ['like', '%<word>%']})."
 		)
 	if page_id == ctx.page_id:
-		parts = [ctx.build_page_context(), render_scripts(page_id), ctx.build_skill_context()]
+		parts = [
+			render_page_context(ctx.page_root(), ctx.selected_block_ids, ctx.style_sets),
+			render_scripts(page_id),
+			ctx.build_skill_context(),
+		]
 		return "\n\n".join(part for part in parts if part) or "The open page has no blocks yet."
 	edits = getattr(ctx, "page_changes", None)
 	held = edits.tree_of(page_id) if edits else None
