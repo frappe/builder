@@ -292,7 +292,7 @@
 							:title="chip.title"
 							class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-6">
 							<span v-if="chip.kind === 'document'" class="lucide-file-text size-2.5" />
-							<img v-else :src="chip.thumb" class="h-3 w-3 rounded-4 object-cover" alt="" />
+							<img v-else :src="siteFileURL(chip.thumb)" class="h-3 w-3 rounded-4 object-cover" alt="" />
 							<span class="max-w-[140px] truncate">{{ chip.label }}</span>
 						</span>
 						<!-- block chips -->
@@ -556,7 +556,7 @@ import { pageBuilds } from "@/components/ai/pageChanges";
 import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
 import { __ } from "@/translation";
-import { isIsolated } from "@/utils/frappePage";
+import { isIsolated, siteFileURL } from "@/utils/frappePage";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
