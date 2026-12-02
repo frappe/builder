@@ -8,6 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.tools.query import run_read_page
 from builder.ai.agent.tools.skills import run_read_skill
 from builder.ai.stock_look import LOCAL_FACES, FontDraw
@@ -51,6 +52,20 @@ class TestAgentToolsHook(FrappeTestCase):
 			self.assertEqual(runner.op_kind(op), "withheld")
 			self.assertTrue(runner.run_op(op, {}).startswith("FAILED"))
 		self.assertEqual(runner.op_kind({"tool_name": "read_page", "args": {}}), "server")
+
+	def test_a_call_to_a_tool_that_does_not_exist_is_refused(self):
+		"""A made-up name used to run as a client op and come back "Applied." """
+		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
+
+		op = {"tool_name": "search_the_web", "args": {"q": "fonts"}}
+		self.assertEqual(runner.op_kind(op), "unknown")
+		self.assertEqual(
+			runner.run_op(op, {}),
+			"FAILED: there is no tool named search_the_web. Use only the tools you were given.",
+		)
+		# the ops an edit_page script compiles to still reach the working tree
+		self.assertEqual(runner.op_kind({"tool_name": "update_block", "args": {}}), "client")
+		self.assertTrue(WorkingTree({}, publishes=False).apply("search_the_web", {}).startswith("FAILED"))
 
 	def test_the_model_hears_which_tools_the_host_withheld(self):
 		"""His instructions name search_images and set_page_script, and his next steps become buttons"""

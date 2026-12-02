@@ -119,6 +119,19 @@ SNAPSHOT_TOOLS = frozenset(
 SCRIPT_TWIN_TOOLS = frozenset(
 	{"set_page_script", "attach_page_script", "update_script", "detach_page_script"}
 )
+# What WorkingTree.apply knows: the block ops an edit_page script compiles to, and the page script ops
+# it checks. A name outside these and the registry is a tool the model made up.
+TREE_OPS = frozenset(
+	{
+		"update_block",
+		"update_blocks",
+		"remove_block",
+		"move_block",
+		"add_block",
+		"set_page_script",
+		"update_script",
+	}
+)
 
 
 # name, = or :, an opening quote (JSON-escaped in dumped args), then the value
@@ -1237,11 +1250,14 @@ class AgentRunner:
 		(apply to the working tree + mirror to the canvas). A client tool with a
 		server twin (page scripts) always runs as a server op — see
 		SCRIPT_TWIN_TOOLS. "withheld": a tool the hosting app took away, refused.
-		"unavailable": a tool this user or model can't use."""
+		"unavailable": a tool this user or model can't use. "unknown": a name no tool
+		has, refused, so a made-up tool never reads as done."""
 		if op["tool_name"] in self.registry.withheld:
 			return "withheld"
 		if op["tool_name"] in self.unavailable_tools:
 			return "unavailable"
+		if not self.registry.get(op["tool_name"]) and op["tool_name"] not in TREE_OPS:
+			return "unknown"
 		if self.other_page(op):
 			return "other_page"
 		tool = self.registry.get(op["tool_name"])
@@ -1361,6 +1377,8 @@ class AgentRunner:
 			return (
 				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
 			)
+		if kind == "unknown":
+			return f"FAILED: there is no tool named {op['tool_name']}. Use only the tools you were given."
 		if kind == "other_page":
 			return self.edit_other_page(op)
 		tool = self.registry.get(op["tool_name"])
