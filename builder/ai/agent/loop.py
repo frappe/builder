@@ -432,6 +432,8 @@ class AgentRunner:
 		self.page_changes = PageChanges(folder)
 		# New pages the user approved that are still to build, one turn each.
 		self.next_builds = next_builds or []
+		# Whether this turn hands them on (build_next_page), once it has let the session go.
+		self.hands_on = False
 		# The page an off-screen turn builds: every event names it, so the chat can
 		# show the whole turn as one line about that page.
 		self.build_page = page_row(page_id) if self.off_screen else None
@@ -1562,6 +1564,8 @@ class AgentRunner:
 		the commit included, so the error is sent at once. Never raises."""
 		error = sys.exc_info()[1]
 		message = llm.GENERIC_FAILURE
+		# a turn that failed hands nothing on, as its card would not have
+		self.hands_on = False
 		try:
 			logger.error(f"Agent turn failed: {redacted_traceback()}")
 			message = llm.user_facing_error(error) + self.page_changes.dropped_note()
@@ -1653,6 +1657,7 @@ class AgentRunner:
 			if self.session_id:
 				TurnState.end(self.session_id, self.run_token)
 				AISession.end_run(self.session_id, self.run_token)
+			self.queue_next_build()
 
 	def stopped_while_queued(self) -> bool:
 		"""Stop came while this turn waited for a worker: it ends here, before it touches the
@@ -1972,12 +1977,27 @@ class AgentRunner:
 	def build_next_page(self) -> None:
 		"""Approved new pages are built one turn each; this turn hands on the rest,
 		or its card does once the user answers it."""
-		if self.next_builds and not self.page_changes:
-			from builder.ai.api import queue_page_build
+		self.hands_on = bool(self.next_builds and not self.page_changes)
 
+	def queue_next_build(self) -> None:
+		"""Queue the build this turn hands on, now that it has let the session go: queued
+		while the turn still held it, a worker quick to start it would find the session
+		busy, and the chain would stop there."""
+		if not self.hands_on:
+			return
+		from builder.ai.api import queue_page_build
+
+		try:
 			# the next build takes over this turn's slot, so a busy site can't break the chain
 			if queue_page_build(self.session_id, self.next_builds, self.user, self.turn_ticket):
 				self.turn_ticket = None
+			self.checkpoint()
+		except Exception:
+			logger.error(f"AgentRunner: could not queue the next page build: {redacted_traceback()}")
+			try:
+				frappe.db.rollback()
+			except Exception:
+				pass
 
 	def maybe_name_session(self) -> None:
 		"""The first completed turn names the chat: a short generated title reads

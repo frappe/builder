@@ -1,11 +1,11 @@
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai import api, llm
+from builder.ai import api, llm, locks
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
@@ -316,6 +316,33 @@ class TestPageChangesInATurn(FrappeTestCase):
 			self.run_turn("Built it.", next_builds=builds)
 
 		queue.assert_called_once_with(self.session_id, builds, "Administrator", None)
+
+	def test_the_next_build_is_queued_once_the_session_is_free(self):
+		builds = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]
+		seen = []
+
+		def queue(session_id, *args):
+			# a worker may start the next build at once, and must find the session free
+			seen.append((locks.held(locks.session_key(session_id)), AISession.is_session_running(session_id)))
+			return True
+
+		with patch("builder.ai.api.queue_page_build", queue):
+			self.run_turn("Built it.", next_builds=builds)
+
+		self.assertEqual(seen, [(False, False)])
+
+	def test_a_build_turn_that_fails_hands_nothing_on(self):
+		builds = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]
+
+		with (
+			patch("builder.ai.api.queue_page_build") as queue,
+			# the commit that ends the turn fails, after the turn decided to hand on
+			patch.object(frappe.db, "commit", MagicMock(side_effect=[frappe.QueryDeadlockError, None])),
+			patch.object(frappe.db, "rollback"),
+		):
+			self.run_turn("Built it.", next_builds=builds)
+
+		queue.assert_not_called()
 
 	def test_a_build_turn_that_leaves_a_card_holds_the_next_build_until_it_is_answered(self):
 		builds = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]
