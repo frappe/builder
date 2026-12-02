@@ -6,6 +6,7 @@ endpoints are flow-agnostic session/model helpers.
 """
 
 import logging
+import math
 
 import frappe
 from frappe import _
@@ -14,6 +15,7 @@ from frappe.utils.telemetry import capture
 from builder.ai.agent.page_changes import page_row
 from builder.ai.attachments import TurnImages
 from builder.ai.discovery import Discovery
+from builder.ai.documents import TurnDocuments
 from builder.ai.llm import Effort, resolve_api_key, route, settings_api_key
 from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
 from builder.ai.presets import get_site_ai_key
@@ -38,6 +40,7 @@ def run(
 	display_text: str | None = None,
 	canvas_theme: str | None = None,
 	effort: str | None = None,
+	documents: list | None = None,
 ):
 	"""Single entry point: run the agent for one user turn of the in-editor chat.
 
@@ -58,18 +61,24 @@ def run(
 	resolved_model = ModelRegistry.get_default(model or "openrouter")
 	if not ModelRegistry.is_known_model(resolved_model):
 		frappe.throw(_("Unknown AI model: {0}").format(resolved_model))
-	if attached and not ModelRegistry.supports_vision(resolved_model):
+	vision = ModelRegistry.supports_vision(resolved_model)
+	if attached and not vision:
 		frappe.throw(
-			_("{0} can't view images. Pick a vision-capable model or remove the attachments.").format(
+			_("{0} can't view images. Pick a vision-capable model or remove the images and video.").format(
 				resolved_model
 			)
 		)
+	# Every model reads a document's text; a scanned PDF's pages join the images, which only a vision
+	# model is sent.
+	docs = TurnDocuments.from_request(documents, vision=vision)
+	attached.images.extend(docs.page_images())
 	thinking = turn_effort(effort, resolved_model)
-	ticket = queue_ticket(resolved_model, thinking, images=len(attached))
+	ticket = queue_ticket(resolved_model, thinking, images=len(attached), text=docs.chars())
 
 	# Attached images are one-turn data URIs: saved as site files they gain real URLs
 	# that later turns can replay and a generation brief can carry as REFERENCE IMAGE.
 	attached.save()
+	docs.save()
 
 	if not session_id:
 		session_id = AISession.create({"page": page_id}, model).name
@@ -84,6 +93,8 @@ def run(
 		msg_meta["effort"] = thinking.level
 	if attached:
 		msg_meta["attachedImages"] = attached.metadata()
+	if docs:
+		msg_meta["attachedDocuments"] = docs.metadata()
 	# A card-composed reply (option tap, form submit) shows as this compact line
 	# in the chat; the full labelled text stays the message content for the model.
 	if display_text:
@@ -106,6 +117,8 @@ def run(
 		images=attached.payload(),
 		canvas_theme=canvas_theme,
 		effort=thinking.level,
+		# only when there are any: a worker still on the code before documents takes no such argument
+		**({"documents": docs.payload()} if docs else {}),
 	)
 	capture("builder_ai_used", "builder")
 	frappe.local.response.http_status_code = 202
@@ -120,22 +133,32 @@ def turn_effort(level: str | None, model: str) -> Effort:
 	return Effort(level).at_most(max_effort(resolve_api_key(model)))
 
 
-def queue_ticket(model: str, thinking: Effort, images: int = 0) -> str:
+def queue_ticket(model: str, thinking: Effort, images: int = 0, text: int = 0) -> str:
 	"""The site's ticket for a turn on `model` (builder/ai/turns.py), taken before anything is saved.
 	Refused with a message the user reads when the model has no key, the site's allowance for the
-	site key is spent or has no room for the turn's `images` (a turn that can only fail would still
-	hold a worker), or the site already has as many turns queued as it may."""
+	site key is spent or has no room for the turn's `images` and the `text` characters of its documents
+	(a turn that can only fail would still hold a worker), or the site already has as many turns queued
+	as it may."""
 	from builder.ai.site_key import UsageLimitError, ensure_allowance_left
 
 	try:
 		# the job resolves its own copy of the key, so the key never sits in the queue
 		api_key = resolve_api_key(model)
-		ensure_allowance_left(api_key, images, model=route(model, api_key)[0])
+		held = images + text_as_images(text)
+		ensure_allowance_left(api_key, held, model=route(model, api_key)[0])
 	except UsageLimitError as e:
 		frappe.throw(str(e), UsageLimitError)
 	if not (ticket := TurnQueue.claim(thinking.job_timeout)):
 		frappe.throw(TurnQueue.busy_message(), frappe.TooManyRequestsError)
 	return ticket
+
+
+def text_as_images(chars: int) -> int:
+	"""Documents' text in the image-sized units ensure_allowance_left holds: as many images as its
+	tokens, counted as a call counts them (CHARS_PER_TOKEN), would fill, rounded up."""
+	from builder.ai.site_key import CHARS_PER_TOKEN, IMAGE_TOKENS
+
+	return math.ceil(chars / CHARS_PER_TOKEN / IMAGE_TOKENS)
 
 
 def ensure_session_owner(session_id: str) -> None:

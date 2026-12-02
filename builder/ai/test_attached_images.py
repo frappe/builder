@@ -176,3 +176,75 @@ class TestAttachedImages(FrappeTestCase):
 		finally:
 			frappe.set_user("Administrator")
 		self.assertIsNotNone(read_site_image(file_url))
+
+
+SVG_LOGO = (
+	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" onload="alert(1)">'
+	'<script>alert(1)</script><circle r="4" fill="#123456"/></svg>'
+)
+
+
+class TestAttachedImageLimits(FrappeTestCase):
+	def test_a_message_takes_twelve_images_and_a_video_s_frames(self):
+		self.assertEqual(TurnImages.MAX_IMAGES, 12 + 8)
+		frames = [{"data": DATA_URL, "video": "demo.mp4", "at": i} for i in range(8)]
+		self.assertEqual(len(TurnImages.from_request([{"data": DATA_URL}] * 12 + frames)), 20)
+		with self.assertRaises(frappe.ValidationError):
+			TurnImages.from_request([{"data": DATA_URL}] * 13 + frames)
+
+	def test_the_images_of_a_full_message_replay_whole(self):
+		history = [user_row(*[f"/files/{i}.png" for i in range(12)])]
+		self.assertEqual(
+			len(AISession(frappe.new_doc("Builder AI Session")).images_to_replay(history)[0]), 12
+		)
+
+
+class TestAttachedSVG(FrappeTestCase):
+	def sent(self) -> AttachedImage:
+		# markup of its own: a File with the same content as an earlier one gets that one's address
+		logo = SVG_LOGO.replace("#123456", f"#{frappe.generate_hash(length=6)}")
+		[image] = TurnImages.from_request([{"data": DATA_URL, "svg": logo}]).images
+		image.save()
+		return image
+
+	def test_the_original_is_cleaned_and_saved_beside_the_raster(self):
+		image = self.sent()
+		self.assertTrue(image.url.startswith("/private/files/"))
+		self.assertTrue(image.svg_url.startswith("/private/files/") and image.svg_url.endswith(".svg"))
+		file = frappe.get_doc("File", {"file_url": image.svg_url})
+		self.assertRegex(file.file_name, r"^ai-attachment-\w{10}\.svg$")
+		self.assertEqual(file.is_private, 1)
+		content = file.get_content()
+		content = content.decode() if isinstance(content, bytes) else content
+		self.assertIn("<circle", content)
+		self.assertNotIn("alert", content)
+
+	def test_the_label_names_both_addresses_and_the_model_sees_the_raster(self):
+		image = self.sent()
+		expected = f"Image 1 (saved at {image.url}; original SVG at {image.svg_url})"
+		# as the job reads it, and as a later turn replays it
+		for images in (
+			TurnImages.from_payload(TurnImages([image]).payload()),
+			self.session_replay(TurnImages([image]).metadata()),
+		):
+			label, picture = images.parts()
+			self.assertEqual(label["text"], expected)
+			self.assertEqual(picture["image_url"]["url"], DATA_URL)
+		self.assertIsNone(read_site_image(image.svg_url))
+
+	def session_replay(self, attached: list[dict]) -> TurnImages:
+		history = [
+			{"role": "user", "content": "hi", "metadata_json": json.dumps({"attachedImages": attached})}
+		]
+		return AISession(frappe.new_doc("Builder AI Session")).images_to_replay(history)[0]
+
+	def test_a_request_cannot_name_addresses_or_pages(self):
+		[image] = TurnImages.from_request(
+			[{"data": DATA_URL, "svg_url": "/private/files/x.svg", "document": "a.pdf", "page": 1}]
+		).images
+		self.assertEqual((image.svg_url, image.document, image.page), ("", "", None))
+		self.assertEqual(image.label(1), "Image 1")
+
+	def test_an_svg_that_is_not_one_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			TurnImages.from_request([{"data": DATA_URL, "svg": "<html><script>alert(1)</script></html>"}])

@@ -22,6 +22,7 @@ from builder.ai.agent import pending
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
+from builder.ai.public_files import publish_attachments
 from builder.utils import refuse_unsafe_write
 
 logger = frappe.logger("builder.ai.agent.data")
@@ -355,6 +356,8 @@ def write_page_data_script(ctx, args: dict) -> str:
 			f"{', '.join(missing)} don't exist, so the page would fail to render. Use "
 			f"{PORTABLE_HINT}."
 		)
+	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
+	script = publish_attachments(script)
 	# set_value skips validate, so the hosting app is asked first (builder_content_problems),
 	# before the test run executes the script at all
 	refuse_unsafe_write("Builder Page", ctx.page_id, {"page_data_script": script})
