@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from frappe.tests.utils import FrappeTestCase
 
+from builder.ai.agent.context import AgentContext, ContextProvider
 from builder.ai.agent.loop import AgentRunner
 
 
@@ -23,9 +24,28 @@ class TestAgentContext(FrappeTestCase):
 	def test_apps_add_instructions_for_the_open_page(self):
 		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 		with patch("frappe.get_hooks", side_effect=hooks):
-			self.assertEqual(runner.build_agent_context(), "Instructions for page-x")
+			self.assertEqual(AgentContext().text(runner), "Instructions for page-x")
 
 	def test_no_open_page_means_no_app_instructions(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		with patch("frappe.get_hooks", side_effect=hooks):
-			self.assertEqual(runner.build_agent_context(), "")
+			self.assertEqual(AgentContext().text(runner), "")
+
+
+class Fixed(ContextProvider):
+	def __init__(self, value: str):
+		self.value = value
+
+	def text(self, turn) -> str:
+		return self.value
+
+
+class TestContextProviders(FrappeTestCase):
+	def test_the_context_joins_each_providers_text_in_order(self):
+		runner = AgentRunner("hi", model="m", api_key="k")
+		runner.loop_model = "m"
+		runner.context_providers = (Fixed("first"), Fixed(""), Fixed("second"))
+
+		messages = runner.build_messages()
+
+		self.assertIn({"role": "user", "content": "first\n\nsecond"}, messages)

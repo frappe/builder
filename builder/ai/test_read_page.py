@@ -5,6 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from builder.ai.agent.context import FULL_CONTEXT_LIMIT, InitialPageContext, OpenPageContext
 from builder.ai.agent.tools.query import (
 	MAX_PAGE_READS_PER_TURN,
 	layout_scaffold,
@@ -203,7 +204,7 @@ class TestOpenPageContext(FrappeTestCase):
 		).insert(ignore_if_duplicate=True)
 		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name)
 
-		out = runner.build_open_page_context()
+		out = OpenPageContext().text(runner)
 
 		self.assertIn(f"id {page.name}", out)
 		self.assertIn("'Context Page'", out)
@@ -228,7 +229,7 @@ class TestOpenPageContext(FrappeTestCase):
 		}
 		runner = self.runner_on(root)
 
-		out = runner.build_initial_page_context()
+		out = InitialPageContext().text(runner)
 
 		self.assertIn('@k3x9 h1 "Hi"', out)
 		self.assertNotIn("read_page('page-x') returns", out)
@@ -236,20 +237,18 @@ class TestOpenPageContext(FrappeTestCase):
 	def test_an_empty_page_brings_the_new_page_skill(self):
 		runner = self.runner_on({"blockId": "root", "element": "div", "children": []})
 
-		out = runner.build_initial_page_context()
+		out = InitialPageContext().text(runner)
 
 		self.assertIn("new-page skill in full", out)
 		self.assertIn("new-page", runner.attached_skills)
 
 	def test_a_page_past_the_full_render_limit_is_only_a_pointer(self):
-		from builder.ai.agent import loop
-
 		children = [{"blockId": f"b{i:08d}", "element": "p", "innerHTML": "x" * 400} for i in range(150)]
 		runner = self.runner_on({"blockId": "root", "element": "div", "children": children})
 
-		out = runner.build_initial_page_context()
+		out = InitialPageContext().text(runner)
 
-		self.assertLess(len(out), loop.FULL_CONTEXT_LIMIT)
+		self.assertLess(len(out), FULL_CONTEXT_LIMIT)
 		self.assertIn("read_page('page-x') returns its outline", out)
 
 	def test_says_which_theme_the_editor_shows(self):
@@ -264,7 +263,7 @@ class TestOpenPageContext(FrappeTestCase):
 		).insert(ignore_if_duplicate=True)
 		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name, canvas_theme="dark")
 
-		self.assertIn("viewing it in dark mode in the editor", runner.build_open_page_context())
+		self.assertIn("viewing it in dark mode in the editor", OpenPageContext().text(runner))
 
 	def test_resume_recovers_the_latest_theme(self):
 		from builder.ai.session import AISession

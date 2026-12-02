@@ -2,7 +2,7 @@
 
 One Builder AI Memory doc = one self-contained fact (a brand detail, a standing
 preference, a correction). The whole registry is injected into the agent's
-context each turn (see AgentRunner.build_memory_context), so remembering is
+context each turn (see context.MemoryContext), so remembering is
 write-only here: the model never needs a read tool."""
 
 import frappe
