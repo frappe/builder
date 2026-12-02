@@ -16,6 +16,8 @@ from builder.ai.agent.registry import build_default_registry
 from builder.ai.public_files import publish_attachments
 from builder.ai.session import AISession
 
+logger = frappe.logger("builder.ai.agent.pending")
+
 
 @dataclass
 class PendingAction:
@@ -65,7 +67,8 @@ def request_confirmation(ctx, kind: str, summary: str, payload: dict) -> None:
 	# off-screen build's page isn't on the canvas to restore onto.
 	if getattr(ctx, "revert_snapshot", None) and not getattr(ctx, "build_page", None):
 		metadata["revertSnapshot"] = ctx.revert_snapshot
-		metadata["revertMark"] = card_revert_mark(ctx.page_id)
+		if mark := card_revert_mark(ctx.page_id):
+			metadata["revertMark"] = mark
 	message_id = AISession.try_append_message(
 		ctx.session_id,
 		"assistant",
@@ -113,13 +116,18 @@ def call_status(kind: str, result: str | None) -> str:
 	return "applied" if kind == "client" else "ran"
 
 
-def card_revert_mark(page_id: str) -> str:
+def card_revert_mark(page_id: str) -> str | None:
 	"""How the card leaves the page (snapshots.revert_mark), as the turn after it will load it: while
-	the page is still so, that turn shares the card's snapshot."""
+	the page is still so, that turn shares the card's snapshot. None when it can't be read (the page
+	deleted meanwhile): the card is still saved, and that turn takes its own snapshot."""
 	from builder.ai.page_writer import load_page_root
 	from builder.ai.snapshots import revert_mark
 
-	return revert_mark(page_id, load_page_root(page_id))
+	try:
+		return revert_mark(page_id, load_page_root(page_id))
+	except Exception:
+		logger.warning("Could not mark how the card leaves page %s", page_id, exc_info=True)
+		return None
 
 
 def apply_pending_action(kind: str, payload: dict) -> str:

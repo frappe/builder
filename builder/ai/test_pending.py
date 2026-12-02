@@ -65,6 +65,24 @@ class TestRequestConfirmation(FrappeTestCase):
 		self.assertEqual(meta["steps"][0]["tool"], "generate_page")
 		self.assertEqual(meta["debug"]["trace"][0]["tools"][0]["name"], "generate_page")
 
+	def test_a_card_is_saved_without_a_mark_when_its_page_is_gone(self):
+		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
+		ctx = SimpleNamespace(
+			session_id=session.name,
+			timeline=lambda: [],
+			trace=[],
+			page_id="a-deleted-page",
+			revert_snapshot="snap-1",
+			emit=lambda *args, **kwargs: None,
+		)
+
+		pending.request_confirmation(ctx, "set_home_page", "Make it the home page?", {"route": "x"})
+
+		card = frappe.get_all("Builder AI Message", {"session": session.name}, ["status", "metadata_json"])[0]
+		meta = json.loads(card.metadata_json)
+		self.assertEqual((card.status, meta["revertSnapshot"]), ("pending_action", "snap-1"))
+		self.assertNotIn("revertMark", meta)
+
 
 class TestApplyPendingAction(FrappeTestCase):
 	def test_a_website_manager_cannot_apply_what_desk_would_refuse(self):
