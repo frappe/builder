@@ -6,10 +6,13 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai.agent.artifact import (
 	brief_image_parts,
+	generation_history,
 	image_url_resolves,
 	may_reach_web,
 	reference_geometry,
 )
+from builder.ai.models import ModelRegistry
+from builder.ai.session import AISession
 
 PUBLIC = "https://cdn.example.com/hero.png"
 PRIVATE = "https://internal.example.com/hero.png"
@@ -125,3 +128,29 @@ class TestReferenceGeometry(FrappeTestCase):
 		self.assertLess(out.index("PRIMARY REFERENCE"), out.index("Page A: geometry"))
 		self.assertLess(out.index("SECONDARY REFERENCE"), out.index("Page B: geometry"))
 		self.assertEqual(out.count("PRIMARY REFERENCE"), 1)
+
+
+class TestGenerationHistory(FrappeTestCase):
+	def setUp(self):
+		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Generation History"}).insert()
+		self.session = AISession.create({"page": page.name})
+		self.enterContext(patch.object(ModelRegistry, "supports_vision", return_value=False))
+
+	def history(self, prompt: str) -> list[tuple[str, str]]:
+		ctx = SimpleNamespace(session_id=self.session.name, model="test/model", prompt=prompt)
+		return [(m["role"], m["content"]) for m in generation_history(ctx)]
+
+	def test_a_chained_build_keeps_the_previous_builds_reply(self):
+		self.session.append_message("user", "build the about and contact pages")
+		self.session.append_message("assistant", "Built About.")
+
+		self.assertEqual(
+			self.history("The user approved the new page “Contact”. Build it now."),
+			[("user", "build the about and contact pages"), ("assistant", "Built About.")],
+		)
+
+	def test_a_note_read_mid_turn_stays_and_the_prompt_is_left_out(self):
+		self.session.append_message("user", "make a pricing page")
+		self.session.append_message("user", "three tiers please")  # a note read_notes saved
+
+		self.assertEqual(self.history("make a pricing page"), [("user", "three tiers please")])

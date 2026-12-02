@@ -105,11 +105,11 @@ class AISession:
 
 	@classmethod
 	def build_context_messages_from_id(
-		cls, session_id: str | None, include_images: bool = False
+		cls, session_id: str | None, include_images: bool = False, prompt: str | None = None
 	) -> list[dict]:
 		if not session_id or not frappe.db.exists(cls.DOCTYPE, session_id):
 			return []
-		return cls(frappe.get_doc(cls.DOCTYPE, session_id)).build_context_messages(include_images)
+		return cls(frappe.get_doc(cls.DOCTYPE, session_id)).build_context_messages(include_images, prompt)
 
 	# --- properties -------------------------------------------------------
 
@@ -267,11 +267,11 @@ class AISession:
 		)
 		return [self.row_to_message(r) for r in rows]
 
-	def build_context_messages(self, include_images: bool = False) -> list[dict]:
+	def build_context_messages(self, include_images: bool = False, prompt: str | None = None) -> list[dict]:
 		"""Return the last N prior turns as proper role-tagged messages.
 
-		Excludes the current-turn user message (the agent loop appends a fresh
-		one) and transient chatter (running/error/cancelled turns). Durable
+		Excludes the current-turn user message `prompt` (the agent loop appends a
+		fresh one; see without_prompt) and transient chatter (running/error/cancelled turns). Durable
 		status notes — e.g. the outcome of a confirmed action — stay in, so the
 		model knows on later turns what was actually applied.
 
@@ -287,8 +287,7 @@ class AISession:
 			order_by="creation desc",
 			limit_page_length=self.CONTEXT_WINDOW + 1,
 		)
-		# Skip the most recent row (current user msg) and reverse to chrono order.
-		history = list(reversed(rows[1:])) if rows else []
+		history = self.without_prompt(list(reversed(rows)), prompt)[-self.CONTEXT_WINDOW :]
 		replay_images = self.images_to_replay(history) if include_images else {}
 		replay_documents = self.documents_to_replay(history)
 		out: list[dict] = []
@@ -317,6 +316,18 @@ class AISession:
 				continue
 			out.append({"role": role, "content": content})
 		return out
+
+	@staticmethod
+	def without_prompt(rows: list[dict], prompt: str | None) -> list[dict]:
+		"""Rows in order, less the turn's own prompt: the newest user row saying `prompt`. A turn
+		the server started (a build, a resume) saved no prompt, so the reply or outcome before it
+		stays in. Without a prompt, the newest row is taken to be it, as before."""
+		if prompt is None:
+			return rows[:-1]
+		for i in range(len(rows) - 1, -1, -1):
+			if rows[i].get("role") == "user" and (rows[i].get("content") or "").strip() == prompt.strip():
+				return rows[:i] + rows[i + 1 :]
+		return rows
 
 	def images_to_replay(self, history: list[dict]) -> dict[int, TurnImages]:
 		"""The newest user turns' attachments to re-show, by row index, bounded so a

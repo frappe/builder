@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 from builder.ai import api
 from builder.ai.agent.loop import run_agent_job
 from builder.ai.models import ModelRegistry
+from builder.ai.session import AISession
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
 from builder.ai.turns import TurnQueue
 
@@ -65,6 +66,24 @@ class TestAgentJobs(FrappeTestCase):
 			api.resume_after_action(session, "Applied.")
 
 		capture.assert_called_once_with("builder_ai_used", "builder")
+
+	def test_a_resumed_turn_reads_the_outcome_from_history_not_its_prompt(self):
+		_, session = chat_session()
+		chat = AISession(frappe.get_doc(AISession.DOCTYPE, session))
+		chat.append_message("user", "set the brand colour")
+		chat.append_message("assistant", "Change it?", metadata={"status": "action_applied"})
+		chat.append_message("assistant", "Brand colour set to teal.", message_type="status")
+		with (
+			patch.object(ModelRegistry, "find", return_value=MODEL),
+			patch("builder.ai.api.resolve_api_key", return_value=SECRET),
+			patch("frappe.enqueue") as enqueue,
+		):
+			api.resume_after_action(session, "Brand colour set to teal.")
+
+		prompt = enqueue.call_args.kwargs["prompt"]
+		self.assertNotIn("teal", prompt)
+		history = chat.build_context_messages(prompt=prompt)
+		self.assertEqual(history[-1], {"role": "assistant", "content": "Brand colour set to teal."})
 
 	def test_a_resume_without_a_key_queues_nothing(self):
 		_, session = chat_session()

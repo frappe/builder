@@ -253,6 +253,16 @@ class PagePreview:
 		save_stream_buffer(self.ctx, blocks)
 
 
+def generation_history(ctx) -> list[dict]:
+	"""The chat so far, less this turn's prompt: a build the server chained on keeps the reply
+	before it, and a note read mid-turn stays in."""
+	return AISession.build_context_messages_from_id(
+		ctx.session_id,
+		include_images=ModelRegistry.supports_vision(ctx.model),
+		prompt=getattr(ctx, "prompt", None),
+	)
+
+
 def generate_page_markup(ctx, args: dict) -> list[dict]:
 	"""Stream a complete page of markup on the heavy model, persist it to the page
 	(the server is authoritative), and return a `generate_page` client op carrying
@@ -278,11 +288,7 @@ def generate_page_markup(ctx, args: dict) -> list[dict]:
 	# Prior conversation (incl. the approved plan) as proper role-tagged turns, with
 	# the newest attached images re-shown — a reference design pasted on an earlier
 	# turn must reach the step that actually draws the page.
-	messages.extend(
-		AISession.build_context_messages_from_id(
-			ctx.session_id, include_images=ModelRegistry.supports_vision(ctx.model)
-		)
-	)
+	messages.extend(generation_history(ctx))
 	# The photos this turn actually found. Without them the generator can only use
 	# urls the model retyped into the brief, which is why pages came back with one
 	# photo or none: transcribing urls by hand is work, so it mostly didn't happen.

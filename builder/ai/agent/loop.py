@@ -842,7 +842,9 @@ class AgentRunner:
 		# every turn and would otherwise invalidate everything behind it.
 		messages.extend(
 			AISession.build_context_messages_from_id(
-				self.session_id, include_images=ModelRegistry.supports_vision(self.loop_model)
+				self.session_id,
+				include_images=ModelRegistry.supports_vision(self.loop_model),
+				prompt=self.prompt,
 			)
 		)
 		self.history_end_index = len(messages) - 1

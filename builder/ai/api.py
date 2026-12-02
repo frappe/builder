@@ -260,9 +260,10 @@ def resume_after_action(session_id: str, outcome: str) -> bool:
 	"""
 	if AISession.is_session_running(session_id):
 		return False
-	# run_agent_job does not persist its prompt, so no phantom "continue" in the chat
+	# run_agent_job does not persist its prompt, so no phantom "continue" in the chat. The outcome
+	# is already a status row, which history replays now, so the prompt doesn't repeat it.
 	return continue_session(
-		session_id, f"{outcome}\n\nContinue with what you were doing. Do not repeat this step."
+		session_id, "The card above was answered. Continue with what you were doing. Do not repeat this step."
 	)
 
 
