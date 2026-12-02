@@ -267,6 +267,7 @@ class TestConfirmingACard(FrappeTestCase):
 		self.enterContext(patch.object(pending, "build_default_registry", return_value=registry))
 		self.enterContext(patch.object(api, "resume_after_action", return_value=False))
 		self.statuses = []
+		self.clicked_again = False
 		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Confirm"}).insert().name
 		session = AISession.create({"page": page})
 		self.card = session.append_message(
@@ -278,13 +279,26 @@ class TestConfirmingACard(FrappeTestCase):
 
 	def delete(self, ctx, args: dict) -> str:
 		self.statuses.append(frappe.db.get_value("Builder AI Message", self.card, "status"))
+		if self.clicked_again:
+			# a second Apply landing while this one runs
+			self.clicked_again = False
+			with self.assertRaisesRegex(frappe.ValidationError, "No pending action on this message"):
+				api.confirm_pending_settings(self.card, "apply")
 		if args.get("fail"):
 			# as creating a DocType does, part-way through
 			frappe.db.commit()
 			raise frappe.ValidationError("could not delete")
 		return f"deleted {args['what']}"
 
-	def test_a_second_apply_finds_the_card_answered_and_runs_nothing(self):
+	def test_a_second_apply_while_the_first_runs_finds_the_card_answered(self):
+		self.clicked_again = True
+
+		api.confirm_pending_settings(self.card, "apply")
+
+		self.assertFalse(self.clicked_again)
+		self.assertEqual(len(self.statuses), 1)
+
+	def test_a_second_apply_after_the_first_finds_the_card_answered(self):
 		api.confirm_pending_settings(self.card, "apply")
 
 		with self.assertRaisesRegex(frappe.ValidationError, "No pending action on this message"):
