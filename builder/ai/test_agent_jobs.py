@@ -18,6 +18,13 @@ from builder.builder.tests.hosting_hooks import hosting_hooks, no_say
 SECRET = "sk-or-secret"
 
 
+def keep(case, patcher):
+	"""Keep `patcher` on for the rest of the test: unittest's enterContext needs Python 3.11."""
+	mock = patcher.start()
+	case.addCleanup(patcher.stop)
+	return mock
+
+
 def chat_session() -> tuple[str, str]:
 	page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Bob job"}).insert().name
 	session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator", "page": page})
@@ -27,7 +34,7 @@ def chat_session() -> tuple[str, str]:
 class TestAgentJobs(FrappeTestCase):
 	def setUp(self):
 		# these queue more turns than a site may have in flight, and no job ever ends them
-		self.enterContext(patch.object(TurnQueue, "limit", return_value=1000))
+		keep(self, patch.object(TurnQueue, "limit", return_value=1000))
 
 	def test_queued_jobs_never_carry_the_api_key(self):
 		page, session = chat_session()
@@ -236,7 +243,7 @@ class TestTurnEnds(FrappeTestCase):
 	def setUp(self):
 		_, self.session_id = chat_session()
 		self.events = []
-		self.enterContext(patch("frappe.publish_realtime", self.record))
+		keep(self, patch("frappe.publish_realtime", self.record))
 
 	def record(self, event, message=None, after_commit=False, **kwargs):
 		if event.startswith("ai_chat_"):
@@ -365,7 +372,7 @@ class TestCanvasEvents(FrappeTestCase):
 
 	def setUp(self):
 		self.batches = []
-		self.enterContext(patch("frappe.publish_realtime", self.record))
+		keep(self, patch("frappe.publish_realtime", self.record))
 		self.runner = AgentRunner("hi", "m", "k", session_id="s")
 		self.runner.tree = WorkingTree(None)
 

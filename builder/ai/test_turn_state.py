@@ -9,7 +9,7 @@ from frappe.tests.utils import FrappeTestCase
 from builder.ai import api, llm, locks, turn_state
 from builder.ai.agent.loop import AgentRunner, run_agent_job
 from builder.ai.session import AISession
-from builder.ai.test_agent_jobs import chat_session
+from builder.ai.test_agent_jobs import chat_session, keep
 from builder.ai.test_page_changes import chunk
 from builder.ai.turn_state import Heartbeat, TurnState
 from builder.ai.turns import TurnQueue
@@ -20,7 +20,7 @@ class TurnStateTestCase(FrappeTestCase):
 		self.page, self.session_id = chat_session()
 		self.addCleanup(self.forget, self.session_id)
 		self.events = []
-		self.enterContext(patch("frappe.publish_realtime", self.record_event))
+		keep(self, patch("frappe.publish_realtime", self.record_event))
 
 	def record_event(self, event, message=None, after_commit=False, **kwargs):
 		if event.startswith("ai_chat_"):
@@ -248,8 +248,8 @@ class TestHeartbeat(TurnStateTestCase):
 class TestQueuedTurns(TurnStateTestCase):
 	def setUp(self):
 		super().setUp()
-		self.enterContext(patch("frappe.enqueue"))
-		self.enterContext(patch.object(TurnQueue, "goes_first", return_value=True))
+		keep(self, patch("frappe.enqueue"))
+		keep(self, patch.object(TurnQueue, "goes_first", return_value=True))
 
 	def queue_turn(self, ticket: str = "ticket"):
 		TurnQueue.enqueue(ticket, 600, prompt="hi", session_id=self.session_id)
