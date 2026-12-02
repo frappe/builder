@@ -180,11 +180,14 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 	if not message_id or not frappe.db.exists(AISession.MESSAGE_DOCTYPE, message_id):
 		frappe.throw(_("Pending action not found"))
 
+	# Locked until this request commits: a second Apply (another tab, a double click) waits here,
+	# then finds the card answered.
+	status = frappe.db.get_value(AISession.MESSAGE_DOCTYPE, message_id, "status", for_update=True)
 	msg = frappe.get_doc(AISession.MESSAGE_DOCTYPE, message_id)
 	owner = frappe.db.get_value(AISession.DOCTYPE, msg.session, "session_user")
 	if owner != frappe.session.user:
 		frappe.throw(_("This action does not belong to you"), frappe.PermissionError)
-	if msg.status != "pending_action":
+	if status != "pending_action":
 		frappe.throw(_("No pending action on this message"))
 	meta = AISession.load_metadata(msg.metadata_json)
 	# Page changes check each page's own permission as they apply.
@@ -209,8 +212,10 @@ def confirm_pending_settings(message_id: str, decision: str = "apply", skip: lis
 
 	if on_pages:
 		return confirm_page_changes(msg, meta, skip)
-	result = apply_pending_action(meta.get("kind"), meta.get("payload") or {})
+	# Answered before the handler runs: DDL commits on MariaDB and lets the lock go early. A handler
+	# that raises rolls the request back, and the card with it.
 	frappe.db.set_value(AISession.MESSAGE_DOCTYPE, message_id, "status", "action_applied")
+	result = apply_pending_action(meta.get("kind"), meta.get("payload") or {})
 	# The OUTCOME becomes part of the conversation — visible in the chat after a
 	# reload, and context for the agent's next turn (it knows what was applied).
 	AISession.try_append_message(msg.session, "assistant", result, message_type="status")

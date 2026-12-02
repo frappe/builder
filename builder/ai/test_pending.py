@@ -5,6 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from builder.ai import api
 from builder.ai.agent import loop, pending
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.pending import PendingAction
@@ -242,3 +243,72 @@ class TestToolsThatNeedApproval(FrappeTestCase):
 	def test_an_unknown_kind_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):
 			pending.apply_pending_action("not_registered", {})
+
+
+class TestConfirmingACard(FrappeTestCase):
+	"""A card is answered once: Apply runs its handler at most once, however often it is clicked."""
+
+	def setUp(self):
+		registry = ToolRegistry()
+		registry.register(
+			Tool(
+				name="app_delete",
+				side="terminal",
+				description="d",
+				parameters={},
+				handler=self.delete,
+				needs_approval=describe,
+			)
+		)
+		self.enterContext(patch.object(pending, "build_default_registry", return_value=registry))
+		self.enterContext(patch.object(api, "resume_after_action", return_value=False))
+		self.statuses = []
+		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Confirm"}).insert().name
+		session = AISession.create({"page": page})
+		self.card = session.append_message(
+			"assistant",
+			"Delete it?",
+			message_type="clarification",
+			metadata={"status": "pending_action", "kind": "app_delete", "payload": {"what": "it"}},
+		)
+
+	def delete(self, ctx, args: dict) -> str:
+		self.statuses.append(frappe.db.get_value("Builder AI Message", self.card, "status"))
+		if args.get("fail"):
+			raise frappe.ValidationError("could not delete")
+		return f"deleted {args['what']}"
+
+	def test_a_second_apply_finds_the_card_answered_and_runs_nothing(self):
+		api.confirm_pending_settings(self.card, "apply")
+
+		with self.assertRaisesRegex(frappe.ValidationError, "No pending action on this message"):
+			api.confirm_pending_settings(self.card, "apply")
+		self.assertEqual(len(self.statuses), 1)
+
+	def test_the_card_is_answered_before_its_handler_runs(self):
+		api.confirm_pending_settings(self.card, "apply")
+
+		self.assertEqual(self.statuses, ["action_applied"])
+
+	def test_the_status_is_read_under_a_row_lock(self):
+		with patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as get_value:
+			api.confirm_pending_settings(self.card, "apply")
+
+		locked = [c for c in get_value.call_args_list if c.kwargs.get("for_update")]
+		self.assertEqual([c.args[:3] for c in locked], [("Builder AI Message", self.card, "status")])
+
+	def test_a_handler_that_raises_leaves_the_card_pending_once_rolled_back(self):
+		frappe.db.set_value(
+			"Builder AI Message",
+			self.card,
+			"metadata_json",
+			json.dumps({"kind": "app_delete", "payload": {"what": "it", "fail": True}}),
+		)
+		frappe.db.savepoint("before_apply")
+
+		with self.assertRaises(frappe.ValidationError):
+			api.confirm_pending_settings(self.card, "apply")
+		# what Frappe does to a request that raised
+		frappe.db.rollback(save_point="before_apply")
+
+		self.assertEqual(frappe.db.get_value("Builder AI Message", self.card, "status"), "pending_action")
