@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -298,12 +299,38 @@ class TestTurnEnds(FrappeTestCase):
 			patch.object(runner, "run_turn", lambda started: runner.emit("complete", after_commit=True)),
 			patch.object(frappe.db, "commit", commit),
 			patch.object(frappe.db, "rollback"),
+			patch("frappe.log_error") as log_error,
 		):
 			runner.run()  # raising would make execute_job run the turn again
 
 		self.assertEqual([(e[0], e[2]) for e in self.events], [("complete", True), ("error", False)])
 		self.assertEqual(self.statuses(), ["error"])
 		self.assertFalse(AISession.is_session_running(self.session_id))
+		# the failure is in the Error Log, as the job wrapper's would have been
+		self.assertEqual(log_error.call_args.args[0], "AgentRunner.run")
+		self.assertIn("QueryDeadlockError", log_error.call_args.args[1])
+
+	def test_a_last_resort_that_fails_itself_still_ends_the_turn(self):
+		from builder.ai import llm
+
+		cases = {
+			"its own commit fails": nullcontext(),
+			"its message fails": patch.object(llm, "user_facing_error", side_effect=RuntimeError),
+		}
+		for case, failing in cases.items():
+			self.events = []
+			runner = self.runner()
+			with (
+				self.subTest(case),
+				patch.object(runner, "run_turn", lambda started: runner.emit("complete", after_commit=True)),
+				patch.object(frappe.db, "commit", MagicMock(side_effect=frappe.QueryDeadlockError)),
+				patch.object(frappe.db, "rollback"),
+				failing,
+			):
+				runner.run()  # raising would make execute_job run the turn again
+
+				self.assertEqual(self.events[-1][0::2], ("error", False))
+				self.assertFalse(AISession.is_session_running(self.session_id))
 
 	def test_a_turn_that_ends_without_an_event_sends_an_error(self):
 		runner = self.runner()

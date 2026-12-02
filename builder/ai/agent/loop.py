@@ -1580,6 +1580,7 @@ class AgentRunner:
 			logger.error(f"Agent turn failed: {redacted_traceback()}")
 			message = llm.user_facing_error(error) + self.page_changes.dropped_note()
 			frappe.db.rollback()
+			self.log_failure("AgentRunner.run", redacted_traceback())
 			AISession.try_append_message(
 				self.session_id,
 				"assistant",
