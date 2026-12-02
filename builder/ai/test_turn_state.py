@@ -271,10 +271,14 @@ class TestQueuedTurns(TurnStateTestCase):
 		self.assertEqual(api.cancel(self.session_id), {"status": "queued"})
 		self.assertEqual(TurnState.status(self.session_id), "idle")
 
+		def commit(*args, **kwargs):
+			# the cancelled end goes out with this commit, and the chat reloads on it
+			self.assertFalse(AISession.is_session_running(self.session_id))
+
 		runner = self.runner()
 		with (
 			patch.object(llm, "complete_with_tools", side_effect=AssertionError("the model was called")),
-			patch.object(frappe.db, "commit"),
+			patch.object(frappe.db, "commit", commit),
 		):
 			runner.run()
 

@@ -15,6 +15,8 @@ Two keys per session, both scoped to the site:
   `heartbeat: 1` says a heartbeat runs beside it, `locks` are the page locks the turn holds, so a reap
   frees those too, and `steps` is the turn's timeline so far (capped), for a chat that opens or comes
   back mid-turn. It holds only what the user's own socket was sent, and is gone when the turn ends.
+  Just before the turn sends its end it says {state: "ended"}: the chat reloads on that end while the
+  job still holds the lock for a moment, and must find the turn over.
 - `builder_ai_turn_alive:<session>`, set for HEARTBEAT_TTL and refreshed every HEARTBEAT_EVERY.
 
 A lock held with no record, or a record without the heartbeat flag, is a turn started by code from
@@ -63,13 +65,13 @@ end
 if record.state == 'ended' then return {0} end
 return {1}
 """
-# A turn stopped while it was queued is not started: its record goes, and the job ends.
+# A turn stopped while it was queued is not started: its record says ended (ARGV[4]), and the job ends.
 START = """
 local raw = redis.call('get', KEYS[1])
 if raw then
 	local ok, record = pcall(cjson.decode, raw)
 	if ok and type(record) == 'table' and record.state == 'queued' and record.cancelled == 1 then
-		redis.call('del', KEYS[1])
+		redis.call('set', KEYS[1], ARGV[4], 'EX', ARGV[2])
 		return 0
 	end
 end
@@ -172,9 +174,11 @@ class TurnState:
 	def running(cls, session_id: str, token: str, ttl: int) -> dict | None:
 		"""Record the turn whose job just took the session lock with `token`, and beat once. Returns
 		the record, which the job keeps up to date (save); its state is "cancelled" when Stop came
-		while the turn was queued, and then nothing was written."""
+		while the turn was queued, and then the record says the turn has ended."""
 		record = {"state": "running", "since": time.time(), "token": token, "heartbeat": 1, "locks": []}
-		if not frappe.cache().eval(START, 2, *cls.keys(session_id), json.dumps(record), ttl, HEARTBEAT_TTL):
+		ended = json.dumps({"state": "ended", "since": record["since"], "token": token})
+		keys = cls.keys(session_id)
+		if not frappe.cache().eval(START, 2, *keys, json.dumps(record), ttl, HEARTBEAT_TTL, ended):
 			return {"state": "cancelled"}
 		return record
 

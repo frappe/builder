@@ -1561,9 +1561,10 @@ class AgentRunner:
 		transaction held is gone with its rollback, the end event queued for after
 		the commit included, so the error is sent at once. Never raises."""
 		error = sys.exc_info()[1]
-		logger.error(f"Agent turn failed: {redacted_traceback()}")
-		message = llm.user_facing_error(error) + self.page_changes.dropped_note()
+		message = llm.GENERIC_FAILURE
 		try:
+			logger.error(f"Agent turn failed: {redacted_traceback()}")
+			message = llm.user_facing_error(error) + self.page_changes.dropped_note()
 			frappe.db.rollback()
 			AISession.try_append_message(
 				self.session_id,
