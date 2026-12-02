@@ -304,3 +304,20 @@ class TestHistoryBudget(HistoryTestCase):
 		self.assertGreater(len(changes), 1)
 		# a half budget is three exchanges: the start holds for three turns, not one row a turn
 		self.assertEqual({b - a for a, b in zip(changes, changes[1:])}, {3})
+
+	def test_a_chat_of_approved_cards_is_still_cut_to_the_budget(self):
+		# one prompt, then only server-started turns: no user row to cut at
+		self.say("user", "build the site")
+		for n in range(12):
+			self.say("assistant", f"built page {n} " + "a" * 200)
+
+		history = self.history()
+		self.assertTrue(history[0]["content"].endswith("earlier messages left out]"))
+		self.assertLessEqual(sum(len(m["content"]) for m in history[2:]), self.BUDGET)
+		self.assertTrue(history[-1]["content"].startswith("built page 11 "))
+
+	def test_the_cut_of_a_chat_of_approved_cards_holds_while_it_grows(self):
+		rows = [{"role": "user"}] + [{"role": "assistant"}] * 24
+		starts = [AISession.budget_start(rows[:n], [100] * n, 1000) for n in range(1, 26)]
+		# cut every whole budget: the start holds for ten rows, then jumps ten
+		self.assertEqual(starts, [0] * 10 + [10] * 10 + [20] * 5)

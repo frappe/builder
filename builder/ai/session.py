@@ -365,10 +365,12 @@ class AISession:
 		"""Where replay starts: at the earliest cut point whose tail fits `budget`. Cut points are
 		fixed from the oldest row on, each the first user row once half a budget has passed since
 		the one before, so the start only moves in half-budget jumps and in between the replayed
-		history grows at its end alone, which keeps it a cached prefix."""
+		history grows at its end alone, which keeps it a cached prefix. A run of a whole budget
+		with no user row in it (cards approved one after another) is cut at any row, so the
+		budget still bounds it."""
 		cuts, since = [0], 0
 		for i, size in enumerate(sizes):
-			if since >= budget // 2 and rows[i]["role"] == "user":
+			if since >= budget or (since >= budget // 2 and rows[i]["role"] == "user"):
 				cuts.append(i)
 				since = 0
 			since += size
