@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 
 def run_create_page(ctx: "AgentRunner", args: dict) -> str:
-	return ctx.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
+	return ctx.workspace.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
 
 
 create_page = Tool(

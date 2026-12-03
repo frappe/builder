@@ -7,7 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import llm
 from builder.ai.agent.edits import EditScript
-from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
 from builder.ai.api import confirm_pending_settings
@@ -51,13 +51,16 @@ def tool_call(name: str, args: dict, index: int = 0):
 
 
 class ScriptedModel:
-	"""Answers each tool round with the next scripted step: tool calls, or a reply."""
+	"""Answers each tool round with the next scripted step: tool calls, a reply, or an
+	exception to raise."""
 
 	def __init__(self, *rounds):
 		self.rounds = list(rounds)
 
 	def __call__(self, *args, **kwargs):
 		step = self.rounds.pop(0)
+		if isinstance(step, BaseException):
+			raise step
 		if isinstance(step, str):
 			return iter([chunk(content=step, finish_reason="stop")])
 		calls = [tool_call(name, args, i) for i, (name, args) in enumerate(step)]
@@ -232,13 +235,22 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertEqual(reply["metadata"]["affectedBlocks"], [{"block_id": "x"}])
 		self.assertNotIn("affectedBlocks", card["metadata"])
 
+	def test_a_stopped_turn_says_its_held_edits_were_not_applied(self):
+		self.run_turn(
+			[("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], CancelledError()
+		)
+
+		last = self.messages()[-1]
+		self.assertEqual(last["metadata"]["status"], "cancelled")
+		self.assertEqual(last["content"], "Cancelled. The changes I prepared for “About” were not applied.")
+
 	def test_a_question_card_waits_until_the_held_edits_are_shown(self):
 		runner = AgentRunner("x", "m", "k", page_id=self.open_page, session_id=self.session_id)
-		runner.page_changes.edit(self.other, '@abouthead2 "Our story"', {})
+		runner.workspace.page_changes.edit(self.other, '@abouthead2 "Our story"', {})
 
 		declined = runner.handle_terminal({"tool_name": "present_ui", "args": {"text": "Which?"}})
 
-		self.assertIn("FAILED", declined)
+		self.assertIn("FAILED: this turn prepared changes to other pages", declined)
 
 	def test_confirming_the_card_applies_it_and_lists_each_page(self):
 		self.run_turn([("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")

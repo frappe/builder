@@ -177,7 +177,7 @@ def request_set_home_page(ctx: "AgentRunner", args: dict) -> PendingAction:
 
 
 def publish_pages(ctx: "AgentRunner", args: dict) -> str:
-	staged = getattr(ctx, "page_changes", None)
+	staged = getattr(ctx.workspace, "page_changes", None)
 	held = {edit.page["page_id"] for edit in staged.staged()} if staged else set()
 	results = [publish_one(ref, held) for ref in args.get("pages") or [ctx.page_id or ""]]
 	if any(page_id == ctx.page_id for page_id, _ in results):
