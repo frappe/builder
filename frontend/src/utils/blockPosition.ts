@@ -22,6 +22,11 @@ const PIN_PROPERTIES = [
 	"transform",
 	"position",
 ];
+const BREAKPOINTS = ["desktop", "tablet", "mobile"];
+// the properties centring writes
+const CENTRING = ["left", "top", "translate"];
+// what a breakpoint should read, null to unset it
+type Target = [breakpoint: string, property: string, value: StyleValue];
 
 // Position edits for one block, at the active breakpoint and state. The Position panel,
 // canvas drag, resize and duplicate all go through here, so the pins stay in step.
@@ -54,19 +59,49 @@ class BlockPosition {
 		return Object.keys(patch).length > 0;
 	}
 
-	// leaving Free or Fixed, the centring the pins wrote at any breakpoint would shift the block in flow
+	// leaving Free or Fixed, the centring the pins wrote would shift the block in flow. It goes at
+	// the breakpoints that leave, and the ones still Free or Fixed keep reading what they did
 	dropCentering() {
-		const breakpoints = {
-			desktop: this.block.baseStyles,
-			tablet: this.block.tabletStyles,
-			mobile: this.block.mobileStyles,
-		};
-		Object.entries(breakpoints).forEach(([breakpoint, styles]) => {
-			const pins = new BlockPins((property) => this.block.getStyle(property as styleProperty, breakpoint));
-			const sides = [pins.x.pin === "center" && "left", pins.y.pin === "center" && "top"].filter(Boolean);
-			if (pins.custom || !sides.length) return;
-			[...sides, "translate"].forEach((property) => delete styles[property as styleProperty]);
-		});
+		const leaving = this.leavingBreakpoints();
+		const targets = BREAKPOINTS.flatMap((breakpoint): Target[] =>
+			leaving.includes(breakpoint)
+				? this.centringAt(breakpoint).map((property) => [breakpoint, property, null])
+				: CENTRING.map((property) => [breakpoint, property, this.readAt(property, breakpoint)]),
+		);
+		// widest first, so each breakpoint sees what it inherits once the wider ones are set
+		targets.forEach(([breakpoint, property, value]) => this.setAt(breakpoint, property, value));
+	}
+
+	// the active breakpoint, and the narrower ones that take their position from it
+	private leavingBreakpoints() {
+		const active = useCanvasStore().activeCanvas?.activeBreakpoint || "desktop";
+		const narrower = BREAKPOINTS.slice(BREAKPOINTS.indexOf(active) + 1);
+		const own = narrower.findIndex((breakpoint) => this.block.getStyleMapForBreakpoint(breakpoint).position);
+		return [active, ...(own === -1 ? narrower : narrower.slice(0, own))];
+	}
+
+	private centringAt(breakpoint: string) {
+		const pins = new BlockPins((property) => this.readAt(property, breakpoint));
+		const sides = [pins.x.pin === "center" && "left", pins.y.pin === "center" && "top"].filter(
+			(side) => side !== false,
+		);
+		return pins.custom || !sides.length ? [] : [...sides, "translate"];
+	}
+
+	private readAt(property: string, breakpoint: string) {
+		return this.block.getStyle(property as styleProperty, breakpoint);
+	}
+
+	// null unsets it, overriding with the neutral value what a wider breakpoint sets
+	private setAt(breakpoint: string, property: string, value: StyleValue) {
+		if (this.readAt(property, breakpoint) === value) return;
+		const styles = this.block.getStyleMapForBreakpoint(breakpoint);
+		delete styles[property as styleProperty];
+		const neutral = property === "translate" ? "none" : "auto";
+		const inherited = this.readAt(property, breakpoint);
+		if (value === null ? isSet(inherited) && inherited !== neutral : inherited !== value) {
+			styles[property as styleProperty] = value ?? neutral;
+		}
 	}
 
 	// moves from where the block was when the move started, so a drag doesn't drift
