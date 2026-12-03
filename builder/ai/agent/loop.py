@@ -10,36 +10,7 @@ round, and the accepted ops are mirrored to the editor canvas (which is a live
 VIEW, not a second source of truth). Ops the tree rejects are never emitted, so
 canvas and server can't diverge.
 
-Realtime event contract (consumed by the frontend). Every event name is
-suffixed with the CHANNEL — the page id for the in-editor chat, or the session
-id when page-less (dashboard chat + sub-agents), e.g. `ai_chat_stream_<channel>`:
-
-    ai_chat_progress       {message}
-    ai_chat_stream         {chunk, kind?, replace?}  kind="page_blocks" {blocks} → live
-                                            canvas preview frame of a page still being
-                                            generated; kind="reasoning" → append to the
-                                            open thinking step; absent → append to the
-                                            live answer text. replace=True means this
-                                            chunk REPLACES the live answer (a guard
-                                            rewrote it, or a retry is re-sending).
-    ai_chat_tool_batch     {operations: [{tool_name, args}]}
-                           (generate_page args carry the expanded {blocks, data_script};
-                           add_block args carry block_json; the canvas applies those
-                           verbatim so both sides share block ids)
-    ai_chat_step           {id, kind: "thinking"|"tool"|"text", status: "running"|"done",
-                            summary?, text?, ms?, tool?}
-                           One entry of the turn's timeline; the same id is emitted
-                           twice (running then done), so upsert by id. A "text" step
-                           commits the narration the client has been streaming live
-                           and tells it to clear the live buffer for the next round.
-    ai_chat_clarify        {question, ui: [element]}   generic card the agent
-                           composed (present_ui); renderer skips unknown element
-                           kinds. Confirm-gated actions add {pending_action}.
-    ai_chat_complete       {message}
-    ai_chat_error          {message}
-
-All events also carry {page_id}. Clarify messages are persisted+committed
-before the event fires, so a session reload on receipt is race-free.
+What the chat sees of a turn (realtime events, the timeline) is in events.py.
 """
 
 import json
@@ -53,9 +24,9 @@ from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
+from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.workspace import TurnBlocked
@@ -80,7 +51,6 @@ UNFINISHED_NOTES = {
 	"time_limit": "I ran out of time for one turn before finishing",
 }
 CONTINUE_STEP = "Continue"
-EVENT_PREFIX = "ai_chat"
 
 # A step can spend its whole max_tokens thinking, drafting the edit it never gets to
 # call. Ending the turn there leaves an empty reply, so the model is told to act.
@@ -124,10 +94,6 @@ class NotesSentNow(Exception):
 	"""Raised inside a model step when the user sends their notes now: the step is
 	dropped and run again with the notes read in."""
 
-
-# Tools that already surface as their own card in the chat (clarify question, plan,
-# task group) — no activity line for them.
-ACTIVITY_SILENT = frozenset({"present_ui"})
 
 # Server tools that only READ. Everything else that runs server-side (settings, theme,
 # data scripts, page creation, generation…) mutates real state — the no-op-claim guards
@@ -178,123 +144,6 @@ def marker_position(messages: list[dict], pos: int) -> int:
 	return pos
 
 
-# The DocTypes the agent reads to understand the site it's working in. These are
-# Frappe's internal names — "Read Builder Token" means nothing to someone who just
-# asked for a ramen page, so say what was actually looked at. A DocType that isn't
-# here belongs to the user's own data, where the name IS the friendly word (Event,
-# Product), so it passes through.
-BUILDER_DOCTYPE_LABELS = {
-	"Builder Token": "the design tokens",
-	"Builder Component": "the components",
-	"Builder Page": "the pages",
-	"Builder Client Script": "the page scripts",
-	"Builder Settings": "the site settings",
-	"Builder Variable": "the variables",
-}
-
-# Plain-English name for each tool, for tools whose line needs no arguments. The
-# derived fallback (tool_name.replace("_", " ")) leaks the vocabulary of the tool
-# API — "Get doctype schema", "Seed sample data" — which is ours, not the user's.
-# (while running, once done) — finish_step re-emits the step with the done voice.
-TOOL_LABELS = {
-	"generate_page": ("Building the page", "Built the page"),
-	"preview_page": ("Checking how it looks", "Checked how it looks"),
-	"search_images": ("Searching for photos", "Searched for photos"),
-	"extract_component": ("Making a reusable component", "Made a reusable component"),
-	"edit_component": ("Updating a shared component", "Updated a shared component"),
-	"write_page_data_script": ("Connecting the page to data", "Connected the page to data"),
-	"list_doctypes": ("Looking for existing data", "Looked for existing data"),
-	"run_python": ("Looking up site data", "Looked up site data"),
-	"read_url": ("Reading a web page", "Read a web page"),
-	"research": ("Researching online", "Researched online"),
-	"get_page_scripts": ("Reading the page scripts", "Read the page scripts"),
-	"attach_page_script": ("Attaching a shared script", "Attached a shared script"),
-	"set_page_settings": ("Updating page settings", "Updated page settings"),
-	"remember": ("Saving a note for next time", "Saved a note for next time"),
-	"seed_sample_data": ("Adding sample records", "Added sample records"),
-	"create_doctype": ("Creating a place to store data", "Created a place to store data"),
-	"connect_form": ("Connecting the form", "Connected the form"),
-	"edit_global_settings": ("Updating site settings", "Updated site settings"),
-	"set_home_page": ("Setting the home page", "Set the home page"),
-	"read_plugin": ("Reading the editor plugins", "Read the editor plugins"),
-	"read_editor_source": ("Reading the editor's code", "Read the editor's code"),
-	"create_page": ("Proposing a new page", "Proposed a new page"),
-}
-
-
-def block_label(block: dict) -> str:
-	return block.get("blockName") or f"<{block.get('element') or 'div'}>"
-
-
-def readable_doctype(doctype: str | None) -> str:
-	if not doctype:
-		return "records"
-	return BUILDER_DOCTYPE_LABELS.get(doctype) or f"{doctype} records"
-
-
-def activity_summary(
-	tool_name: str, args: dict, tree=None, done: bool = True, label: tuple[str, str] | None = None
-) -> str:
-	"""A short human line for the chat's timeline ("Read block: Hero"). Written for
-	someone who asked for a web page, not someone who knows the tool API. The voice
-	follows the step's status: running or done."""
-	args = args or {}
-
-	def resolved_label(ref: str | None) -> str:
-		block = tree.resolve(ref) if (tree and ref) else None
-		return block_label(block) if block else (ref or "")
-
-	def voice(running: str, finished: str) -> str:
-		return finished if done else running
-
-	if pair := label or TOOL_LABELS.get(tool_name):
-		return voice(*pair)
-	if tool_name == "publish_page":
-		count = len(args.get("pages") or [])
-		return f"{voice('Publishing', 'Published')} {f'{count} pages' if count > 1 else 'the page'}"
-	if tool_name == "create_page" and args.get("title"):
-		return f"{voice('Proposing', 'Proposed')} a new page: {args['title']}"
-	if tool_name == "read_skill" and args.get("name"):
-		return f"{voice('Reading', 'Read')} skill: {args['name'].replace('-', ' ').capitalize()}"
-	if tool_name == "read_page" and args.get("ref"):
-		return f"{voice('Reading', 'Read')} block: {resolved_label(args.get('ref'))}"
-	if tool_name == "read_page":
-		title = args.get("page_id") and frappe.db.get_value("Builder Page", args["page_id"], "page_title")
-		if title:
-			return f"{voice('Reading', 'Read')} page: {title}"
-		return voice("Reading another page", "Read another page")
-	if tool_name == "set_design_token":
-		# The tool's argument is token_name; reading `name` meant every token in the
-		# chat read "Set theme variable" no matter which one it was.
-		label = args.get("token_name") or args.get("id")
-		if label:
-			return f"{voice('Setting', 'Set')} token: {label}"
-		return voice("Setting a theme variable", "Set theme variable")
-	if tool_name == "set_page_script":
-		return f"{voice('Adding', 'Added')} script: {args.get('name') or ''}".rstrip(": ")
-	if tool_name == "update_script":
-		return f"{voice('Updating', 'Updated')} script: {args.get('script_name') or ''}".rstrip(": ")
-	if tool_name == "detach_page_script":
-		return f"{voice('Removing', 'Removed')} script: {args.get('script_name') or ''}".rstrip(": ")
-	if tool_name == "write_plugin":
-		label = args.get("label") or args.get("name")
-		return (
-			f"{voice('Building', 'Built')} plugin: {label}"
-			if label
-			else voice("Building a plugin", "Built a plugin")
-		)
-	if tool_name == "get_doctype_schema":
-		checking = voice("Checking", "Checked")
-		return (
-			f"{checking} the {args['doctype']} fields"
-			if args.get("doctype")
-			else f"{checking} the data fields"
-		)
-	if tool_name in ("get_document", "query_records"):
-		return f"{voice('Reading', 'Read')} {readable_doctype(args.get('doctype'))}"
-	return tool_name.replace("_", " ").capitalize()
-
-
 class AgentRunner:
 	def __init__(
 		self,
@@ -318,19 +167,12 @@ class AgentRunner:
 		self.model = model
 		self.api_key = api_key
 		self.user = user or frappe.session.user
-		# The page this turn works on, and the one open in the user's editor, where the
-		# chat lives. They differ only while Bob builds a page the user approved.
 		self.workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
-		self.open_page_id = open_page_id or page_id
 		self.session_id = session_id
+		self.events = TurnEvents(self.user, session_id, page_id, open_page_id)
 		self.context_providers = (
 			(PageContext(self.workspace), *CONTEXT_PROVIDERS) if self.workspace else CONTEXT_PROVIDERS
 		)
-		# The realtime channel: the page the chat is attached to.
-		self.channel = self.open_page_id or session_id
-		# The page an off-screen turn builds: every event names it, so the chat can
-		# show the whole turn as one line about that page.
-		self.build_page = page_row(page_id) if self.off_screen else None
 		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
 		self.canvas_theme = canvas_theme
@@ -358,21 +200,6 @@ class AgentRunner:
 		# Page-level geometry of every reference page read this turn (read_page stashes
 		# it), handed to the generation step — a brief's prose loses the root layout.
 		self.reference_reads: list[str] = []
-		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
-		# on the final message: what the model thought about, the tools it ran, and the
-		# narration it wrote between rounds — in the order they happened.
-		self.steps: list[dict] = []
-		# step id -> monotonic start, so a step can be timed without the clock riding
-		# along into the emitted event and the persisted metadata.
-		self.step_starts: dict[int, float] = {}
-		# step id -> the past-tense label finish_step swaps in (see begin_activity).
-		self.step_done_summaries: dict[int, str] = {}
-		# What the chat is currently showing as the live answer: the text streamed
-		# since the last round was committed. finish_turn compares against it so a
-		# summary already on screen isn't said twice.
-		self.live_text = ""
-		# The part of live_text streamed so far: it stops short of next-step tags.
-		self.live_shown = ""
 		# preview_page calls this turn — hard-capped so a screenshot loop can't run up cost.
 		self.preview_count = 0
 		self.image_views = 0
@@ -416,9 +243,6 @@ class AgentRunner:
 		# Surfaced like args_repaired so a flaky provider shows up in the data, not as a
 		# silent turn failure.
 		self.stream_retries = 0
-		# Client ops a server tool queued mid-call (extract_component rewriting the
-		# The generate_page step while it runs, for off-screen progress (show_build_progress).
-		self.build_step: dict | None = None
 		# The plugins write_plugin saved this turn, for the chat's plugin cards.
 		self.plugins_written: list[str] = []
 		# Tiered model selection: resolved in run() once we know the scenario.
@@ -480,42 +304,9 @@ class AgentRunner:
 			time.sleep(step)
 			waited += step
 
-	# --- realtime ---------------------------------------------------------
-
-	def emit(self, suffix: str, *, after_commit: bool = False, page_id: str | None = None, **kwargs):
-		# The channel is the page (in-editor chat) or, page-less, the session (dashboard
-		# chat + sub-agent progress). Fixed at construction, see self.channel. A
-		# canvas event names the page it changes instead (emit_to_page).
-		#
-		# after_commit=True for any event whose handler READS what this turn just wrote
-		# (a reload, a refetch, the final transcript): frappe holds the emit until the
-		# transaction lands and drops it on rollback, so the client can never fetch
-		# state that doesn't exist yet. Live narration (stream/progress) emits at once.
-		page_id = page_id or self.open_page_id
-		event = f"{EVENT_PREFIX}_{suffix}"
-		if channel := page_id or self.channel:
-			event = f"{event}_{channel}"
-		if self.build_page:
-			kwargs["build_page"] = self.build_page
-		frappe.publish_realtime(
-			event,
-			{"page_id": page_id, "session_id": self.session_id, **kwargs},
-			user=self.user,
-			after_commit=after_commit,
-		)
-
-	def emit_to_page(self, suffix: str, **kwargs):
-		"""Canvas events reach the editor of the page they change, which is not the
-		chat's while Bob builds a page off-screen: the user's canvas never shows it."""
-		self.emit(suffix, page_id=self.page_id, **kwargs)
-
 	@property
 	def page_id(self) -> str | None:
 		return self.workspace.page_id if self.workspace else None
-
-	@property
-	def off_screen(self) -> bool:
-		return bool(self.page_id and self.page_id != self.open_page_id)
 
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
@@ -724,10 +515,8 @@ class AgentRunner:
 		# the latency, which is still the honest answer to "what is it doing?".
 		# A retry re-issues the identical completion, so whatever the failed attempt
 		# streamed has to come off the screen first or the answer arrives doubled.
-		if self.live_text:
-			self.live_text = self.live_shown = ""
-			self.emit("stream", chunk="", replace=True)
-		thinking = self.add_step("thinking", status="running")
+		self.events.clear_text()
+		thinking = self.events.add_step("thinking", status="running")
 		thinking_since: float | None = time.monotonic()
 
 		try:
@@ -749,17 +538,16 @@ class AgentRunner:
 				tool_calls = getattr(delta, "tool_calls", None)
 				if reasoning := getattr(delta, "reasoning_content", None):
 					thinking["text"] = (thinking.get("text") or "") + reasoning
-					self.emit("stream", chunk=reasoning, kind="reasoning")
+					self.events.emit("stream", chunk=reasoning, kind="reasoning")
 				if thinking_since is not None and (content or tool_calls):
-					self.finish_step(thinking, started=thinking_since)
+					self.events.finish_step(thinking, started=thinking_since)
 					thinking_since = None
 				if content:
 					content_parts.append(content)
 					# Stream the model's words as it writes them. A round that turns out
 					# to have called tools commits this as a narration step below; the
 					# last round's text is the turn's answer and stays as the content.
-					self.live_text += content
-					self.stream_visible()
+					self.events.stream_text(content)
 				for tc in tool_calls or []:
 					idx = tc.index if tc.index is not None else 0
 					entry = acc.setdefault(idx, {"id": None, "name": None, "args": ""})
@@ -773,7 +561,7 @@ class AgentRunner:
 		finally:
 			# A cancel or a dropped stream must not leave the spinner running forever.
 			if thinking_since is not None:
-				self.finish_step(thinking, started=thinking_since)
+				self.events.finish_step(thinking, started=thinking_since)
 
 		tool_operations: list[dict] = []
 		raw_tool_calls: list[dict] = []
@@ -830,65 +618,6 @@ class AgentRunner:
 			finish_reason,
 		)
 		return tool_operations, content, raw_tool_calls
-
-	# --- turn timeline ------------------------------------------------------
-
-	def add_step(self, kind: str, **fields) -> dict:
-		"""Append one timeline entry and stream it. Steps are upserted client-side by
-		id, so a running step is finished by re-emitting the same entry."""
-		step = {"id": len(self.steps), "kind": kind, **fields}
-		self.steps.append(step)
-		self.emit("step", **step)
-		return step
-
-	def finish_step(self, step: dict | None, started: float | None = None, **fields) -> None:
-		if step is None:
-			return
-		step["status"] = "done"
-		if started is not None:
-			step["ms"] = round((time.monotonic() - started) * 1000)
-		step.update(fields)
-		self.emit("step", **step)
-
-	def tool_steps(self) -> list[dict]:
-		return [s for s in self.steps if s.get("kind") == "tool"]
-
-	def timeline(self) -> list[dict]:
-		"""The steps worth keeping on the message. Empty narration steps exist only to
-		tell the client to drop what it streamed, and a thinking step with no reasoning
-		behind it is not worth replaying — on reload it would read as a stall."""
-		return [
-			s
-			for s in self.steps
-			if (s.get("kind") == "tool")
-			or (s.get("kind") == "text" and s.get("text"))
-			or (s.get("kind") == "thinking" and s.get("text"))
-		]
-
-	def begin_activity(self, tool_name: str, args: dict) -> dict | None:
-		if tool_name in ACTIVITY_SILENT:
-			return None
-		label = tool.label if (tool := self.registry.get(tool_name)) else None
-		tree = self.workspace.tree if self.workspace else None
-		entry = self.add_step(
-			"tool",
-			tool=tool_name,
-			summary=activity_summary(tool_name, args, tree, done=False, label=label),
-			status="running",
-		)
-		self.step_starts[entry["id"]] = time.monotonic()
-		# Resolved now, while args/tree still describe the call; finish_step swaps it in.
-		self.step_done_summaries[entry["id"]] = activity_summary(tool_name, args, tree, label=label)
-		return entry
-
-	def end_activity(self, entry: dict | None) -> None:
-		if entry is None:
-			return
-		self.finish_step(
-			entry,
-			started=self.step_starts.pop(entry["id"], None),
-			summary=self.step_done_summaries.pop(entry["id"], entry.get("summary")),
-		)
 
 	@staticmethod
 	def describe_operations(operations: list[dict]) -> str:
@@ -1020,14 +749,15 @@ class AgentRunner:
 			if ops:
 				# The authoritative op replaces the throwaway streamed preview with
 				# the server's block tree (shared ids).
-				self.emit_to_page("tool_batch", operations=ops)
+				self.events.emit_to_page("tool_batch", operations=ops)
 			return content
-		entry = self.begin_activity(op["tool_name"], op["args"])
+		tree = self.workspace.tree if self.workspace else None
+		entry = self.events.begin_activity(op["tool_name"], op["args"], tool.label, tree)
 		refusal = self.workspace and self.workspace.before_tool(self, tool)
 		content = refusal or self.run_handler(tool, op)
 		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):
 			self.unreviewed_build = False
-		self.end_activity(entry)
+		self.events.end_activity(entry)
 		if self.workspace:
 			self.applied_operations.extend(self.workspace.after_tool(self, op["tool_name"]))
 		if op["tool_name"] not in READ_ONLY_SERVER_TOOLS and not str(content).startswith("FAILED"):
@@ -1037,7 +767,7 @@ class AgentRunner:
 				# script list / undo tracking — flagged so the canvas does NO DB work.
 				op["args"]["server_applied"] = True
 				self.applied_operations.append(op)
-				self.emit_to_page("tool_batch", operations=[op])
+				self.events.emit_to_page("tool_batch", operations=[op])
 		return content
 
 	def commit_round_text(self, text: str, applied: list[dict]) -> None:
@@ -1048,16 +778,7 @@ class AgentRunner:
 		note = next_steps.split(text or "")[0].strip()
 		if not note and applied:
 			note = self.describe_operations(applied)
-		self.live_text = self.live_shown = ""
-		self.add_step("text", status="done", text=note)
-
-	def stream_visible(self) -> None:
-		"""Stream what the model wrote since the last chunk, short of any next-step
-		tags: those become buttons under the reply, never text."""
-		shown = next_steps.visible(self.live_text)
-		if len(shown) > len(self.live_shown):
-			self.emit("stream", chunk=shown[len(self.live_shown) :])
-			self.live_shown = shown
+		self.events.add_narration(note)
 
 	def flush_pending_images(self, messages: list[dict]) -> None:
 		"""Images a tool captured this round (preview_page screenshots) ride a
@@ -1088,7 +809,7 @@ class AgentRunner:
 				metadata={"canvasTheme": self.canvas_theme, "effort": self.effort.level},
 			)
 			messages.append({"role": "user", "content": f"(Sent while you were working.)\n{note}"})
-			self.emit("note", text=note)
+			self.events.emit("note", text=note)
 
 	# --- orchestration ----------------------------------------------------
 
@@ -1102,7 +823,7 @@ class AgentRunner:
 			message_type="status",
 			metadata={"status": "cancelled", **self.reply_metadata()},
 		)
-		self.emit("complete", message=msg, after_commit=True)
+		self.events.emit("complete", message=msg, after_commit=True)
 
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
@@ -1114,7 +835,7 @@ class AgentRunner:
 			message_type="status",
 			metadata={"status": "error", **self.reply_metadata()},
 		)
-		self.emit("error", message=message, after_commit=True)
+		self.events.emit("error", message=message, after_commit=True)
 
 	def run(self):
 		# Clear any stale cancel flag or notes from a previous turn before starting.
@@ -1132,7 +853,7 @@ class AgentRunner:
 			self.run_token = AISession.start_run(self.session_id, self.effort.lock_ttl)
 			if self.run_token is None:
 				logger.warning(f"AgentRunner.run: session {self.session_id} already running, rejecting")
-				self.emit(
+				self.events.emit(
 					"error", message="Another AI request is still processing. Please wait for it to finish."
 				)
 				return
@@ -1162,7 +883,7 @@ class AgentRunner:
 		self.loop_model = self.model
 		self.unavailable_tools = self.registry.unavailable(self)
 		label = ModelRegistry.get_label(self.loop_model)
-		self.emit("progress", message=f"Thinking with {label}" if label else "Thinking…")
+		self.events.emit("progress", message=f"Thinking with {label}" if label else "Thinking…")
 
 		messages = self.build_messages()
 		summary_text = ""
@@ -1290,22 +1011,22 @@ class AgentRunner:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
 			# and just failed to write its reply. Warn — and persist, so the turn doesn't
 			# vanish on reload.
-			logger.warning("Agent returned empty response (no text; tools=%d)", len(self.tool_steps()))
+			logger.warning("Agent returned empty response (no text; tools=%d)", len(self.events.tool_steps))
 			if self.server_mutations:
 				note = "Done. The steps above were applied (I skipped the write-up)."
-			elif self.tool_steps():
+			elif self.events.tool_steps:
 				note = (
 					"I gathered that information but didn't write up a reply. Ask me again and I'll answer."
 				)
 			else:
 				note = "I came back empty on that one. Try rephrasing your request."
 			metadata = {"status": "warning"}
-			if timeline := self.timeline():
+			if timeline := self.events.timeline:
 				metadata["steps"] = timeline
 			AISession.try_append_message(
 				self.session_id, "assistant", note, message_type="status", metadata=metadata
 			)
-			self.emit("error", message=note, warning=True, after_commit=True)
+			self.events.emit("error", message=note, warning=True, after_commit=True)
 			return
 
 		# Block/script edits and generation ops were already emitted incrementally inside
@@ -1324,8 +1045,8 @@ class AgentRunner:
 		# The final round's words already reached the chat as they were written. Only
 		# say it again when it is NOT what the user is looking at — a synthesised
 		# summary, or one of the guards above having replaced what the model wrote.
-		if summary_text != next_steps.split(self.live_text)[0]:
-			self.emit("stream", chunk=summary_text, replace=True)
+		if summary_text != next_steps.split(self.events.live_text)[0]:
+			self.events.emit("stream", chunk=summary_text, replace=True)
 
 		# Hit the round cap or the time budget → the work is INCOMPLETE. Say so, so a big
 		# edit doesn't look finished; the user can reply "continue" to resume from here.
@@ -1333,7 +1054,7 @@ class AgentRunner:
 			hint = f'⚠️ {unfinished} — reply "continue" and I\'ll pick up where I left off.'
 			hint = f"\n\n{hint}" if summary_text else hint
 			summary_text += hint
-			self.emit("stream", chunk=hint)
+			self.events.emit("stream", chunk=hint)
 			suggestions = [CONTINUE_STEP, *suggestions][: next_steps.MAX_STEPS]
 
 		elapsed_ms = round((time.monotonic() - started) * 1000)
@@ -1377,15 +1098,15 @@ class AgentRunner:
 				"trace": self.trace,
 			},
 		}
-		if self.build_page:
-			final_metadata["buildPage"] = {**self.build_page, "built": bool(self.applied_operations)}
+		if self.events.build_page:
+			final_metadata["buildPage"] = {**self.events.build_page, "built": bool(self.applied_operations)}
 		if self.plugins_written:
 			final_metadata["plugins"] = self.plugins_written
 		if self.web_sources:
 			final_metadata["sources"] = self.web_sources
 		if suggestions:
 			final_metadata["suggestions"] = suggestions
-		if timeline := self.timeline():
+		if timeline := self.events.timeline:
 			# The turn's timeline — rendered live from step events, rehydrated from
 			# here on a session reload.
 			final_metadata["steps"] = timeline
@@ -1400,7 +1121,7 @@ class AgentRunner:
 		if self.workspace:
 			self.workspace.after_reply(self)
 		self.maybe_name_session()
-		self.emit("complete", message=summary_text or "Done", after_commit=True)
+		self.events.emit("complete", message=summary_text or "Done", after_commit=True)
 
 	def maybe_name_session(self) -> None:
 		"""The first completed turn names the chat: a short generated title reads
@@ -1460,17 +1181,6 @@ class AgentRunner:
 			if asked is not None:
 				return asked
 		return tool.handler(self, op["args"])
-
-	def show_build_progress(self, blocks: list) -> None:
-		"""Off-screen there is no canvas to watch the page grow on, so the build step
-		names the section being written."""
-		if not (self.off_screen and self.build_step and blocks):
-			return
-		sections = [s for s in blocks[0].get("children") or [] if isinstance(s, dict)]
-		if not sections:
-			return
-		self.build_step["summary"] = f"Section {len(sections)}: {block_label(sections[-1])}"
-		self.emit("step", **self.build_step)
 
 
 def run_agent_job(prompt: str, model: str, **kwargs):
