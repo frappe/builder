@@ -211,7 +211,7 @@ class TestEffort(FrappeTestCase):
 
 		self.assertIsNone(effort.level)
 		self.assertIs(effort.params("agent"), TASK_PARAMS["agent"])
-		self.assertEqual((effort.stall_timeout, effort.job_timeout, effort.lock_ttl), (120, 600, 660))
+		self.assertEqual((effort.stall_timeout, effort.job_timeout, effort.lock_ttl), (120, 1800, 1860))
 
 	def test_xhigh_gets_room_to_answer_and_longer_limits(self):
 		effort = Effort("xhigh")
