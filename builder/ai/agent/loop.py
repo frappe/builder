@@ -51,6 +51,7 @@ import frappe
 
 from builder.ai import llm, locks, markup
 from builder.ai.agent import next_steps
+from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.edits import EditScript, composition_notes
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.pending import PendingAction, request_confirmation
@@ -73,6 +74,12 @@ logger.setLevel(logging.INFO)
 # fix (a "fix everything" can drip a few edits per round on weaker models), bounded so
 # a runaway loop can't spin. When the cap IS hit the turn ends with a "continue" hint.
 MAX_ROUNDS = 40
+# Why a turn ended before the model finished, said in the reply with an offer to continue.
+UNFINISHED_NOTES = {
+	"max_rounds": "I hit my edit-step limit for one turn before finishing",
+	"time_limit": "I ran out of time for one turn before finishing",
+}
+CONTINUE_STEP = "Continue"
 EVENT_PREFIX = "ai_chat"
 
 # A step can spend its whole max_tokens thinking, drafting the edit it never gets to
@@ -407,6 +414,8 @@ class AgentRunner:
 		self.images = TurnImages.from_payload(images)
 		self.canvas_theme = canvas_theme
 		self.effort = llm.Effort(effort)
+		# Started with the job, whose own timeout lies past this budget.
+		self.clock = TurnClock(self.effort.turn_budget)
 		self.registry = registry or build_default_registry()
 		# Skills in context, including read_skill results; reset on every turn.
 		self.attached_skills: set[str] = set()
@@ -540,11 +549,14 @@ class AgentRunner:
 			frappe.cache.delete_value(key)
 
 	def stop_requested(self) -> Exception | None:
-		"""A cancel ends the turn; notes sent now end only the step being streamed."""
+		"""A cancel ends the turn; notes sent now end only the step being streamed; a
+		spent budget ends the turn with an offer to continue."""
 		if self.is_cancelled():
 			return CancelledError()
 		if AISession.notes_wanted_now(self.session_id):
 			return NotesSentNow()
+		if self.clock.expired():
+			return OutOfTime()
 		return None
 
 	def interruptible_sleep(self, seconds: float) -> None:
@@ -858,10 +870,11 @@ class AgentRunner:
 		for attempt in range(STREAM_MAX_ATTEMPTS):
 			try:
 				return self.stream_tool_round(messages)
-			except (CancelledError, NotesSentNow):
+			except (CancelledError, NotesSentNow, OutOfTime):
 				raise
 			except Exception as exc:
-				if attempt == STREAM_MAX_ATTEMPTS - 1 or not llm.is_retryable(exc):
+				# no retry past the budget: it would only run into the job's timeout
+				if attempt == STREAM_MAX_ATTEMPTS - 1 or not llm.is_retryable(exc) or self.clock.expired():
 					raise
 				self.stream_retries += 1
 				backoff = STREAM_BACKOFF_BASE * (2**attempt)
@@ -1289,6 +1302,8 @@ class AgentRunner:
 			raise
 		except Exception as e:
 			frappe.db.rollback(save_point=savepoint)
+			if llm.is_job_timeout(e):
+				raise  # the turn is out of time, not the tool broken
 			logger.warning(f"tool {op['tool_name']} raised: {e}", exc_info=True)
 			return f"FAILED: {op['tool_name']} errored ({type(e).__name__}: {e}). Adjust and try again."
 
@@ -1477,6 +1492,7 @@ class AgentRunner:
 				# kept its partial page) ends the turn HERE, before another paid call.
 				if round_index and self.is_cancelled():
 					raise CancelledError
+				self.clock.start_round()
 				self.refresh_cache_markers(messages)
 				try:
 					tool_operations, summary_text, raw_tool_calls = self.call_tool_llm(messages)
@@ -1531,13 +1547,21 @@ class AgentRunner:
 		except CancelledError:
 			self.emit_cancelled()
 			return
+		except OutOfTime:
+			logger.info("Agent turn out of time after %d rounds", len(self.trace))
+			self.stop_reason = "time_limit"
 		except Exception as e:
-			logger.error(f"Agent LLM call failed: {e!s}", exc_info=True)
-			frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
-			# Never the raw provider/exception string: it can leak internals (keys, model
-			# ids, stack detail). Full error is logged above.
-			self.fail_turn(llm.user_facing_error(e))
-			return
+			if not llm.is_job_timeout(e):
+				logger.error(f"Agent LLM call failed: {e!s}", exc_info=True)
+				frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+				# Never the raw provider/exception string: it can leak internals (keys, model
+				# ids, stack detail). Full error is logged above.
+				self.fail_turn(llm.user_facing_error(e))
+				return
+			# A step the loop can't watch ran past the budget and RQ stopped it. RQ kills
+			# the job a minute later, time enough to end the turn properly.
+			logger.warning(f"Agent turn reached its job timeout: {e!s}")
+			self.stop_reason = "time_limit"
 
 		self.finish_turn(summary_text, started)
 
@@ -1581,7 +1605,8 @@ class AgentRunner:
 		summary_text, suggestions = next_steps.split(summary_text)
 		if self.page_changes and not summary_text:
 			summary_text = self.page_changes.reply()
-		if not self.applied_operations and not summary_text:
+		unfinished = UNFINISHED_NOTES.get(self.stop_reason)
+		if not self.applied_operations and not summary_text and not unfinished:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
 			# and just failed to write its reply. Warn — and persist, so the turn doesn't
 			# vanish on reload.
@@ -1606,8 +1631,8 @@ class AgentRunner:
 		# Block/script edits and generation ops were already emitted incrementally inside
 		# the loop (live canvas progress); nothing more to emit here.
 		generated = any(op["tool_name"] == "generate_page" for op in self.applied_operations)
-		if not summary_text:
-			if generated:
+		if not summary_text and (self.applied_operations or not unfinished):
+			if generated and not unfinished:
 				# Skip a summary call after generation (the page arg would bloat its
 				# context); send a fixed nudge instead.
 				summary_text = "Created the page. Ask me to refine it — adjust styles, add sections, or change the layout."
@@ -1622,12 +1647,14 @@ class AgentRunner:
 		if summary_text != next_steps.split(self.live_text)[0]:
 			self.emit("stream", chunk=summary_text, replace=True)
 
-		# Hit the per-turn round cap → the work is INCOMPLETE. Say so, so a big edit
-		# doesn't look finished; the user can reply "continue" to resume from here.
-		if self.stop_reason == "max_rounds":
-			hint = '\n\n⚠️ I hit my edit-step limit for one turn before finishing — reply "continue" and I\'ll pick up where I left off.'
+		# Hit the round cap or the time budget → the work is INCOMPLETE. Say so, so a big
+		# edit doesn't look finished; the user can reply "continue" to resume from here.
+		if unfinished:
+			hint = f'⚠️ {unfinished} — reply "continue" and I\'ll pick up where I left off.'
+			hint = f"\n\n{hint}" if summary_text else hint
 			summary_text += hint
 			self.emit("stream", chunk=hint)
+			suggestions = [CONTINUE_STEP, *suggestions][: next_steps.MAX_STEPS]
 
 		elapsed_ms = round((time.monotonic() - started) * 1000)
 		logger.info(
@@ -1800,6 +1827,7 @@ class AgentRunner:
 			return ("FAILED: no page is open.", [])
 		if missing := self.require_skill("new-page"):
 			return missing, []
+		self.clock.start_generation()
 		entry = self.build_step = self.begin_activity(op["tool_name"], op["args"])
 		self.ensure_revert_snapshot()  # generation replaces the block tree
 		ops = tool.generator(self, op["args"])
