@@ -291,7 +291,7 @@ const screen = computed(() => {
 	if (step.value === "password")
 		return {
 			heading: __("Set a password"),
-			subtitle: __("You sign in as {0} with it.", [sessionUser.value]),
+			subtitle: __("You sign in as {0} with it.", [userInfo.email || sessionUser.value]),
 		};
 	if (step.value === "start")
 		return {
