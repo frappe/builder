@@ -1,3 +1,4 @@
+import type { AttachedImage } from "@/components/ai/attachments";
 import type { AISetupState, AITurnRequest } from "@/components/ai/types";
 import router from "@/router";
 import useBuilderStore from "@/stores/builderStore";
@@ -43,12 +44,13 @@ export function useAIStart() {
 	const offer = ref<AIStartOffer>(HIDDEN);
 	const loaded = loadAIStartOffer().then((found) => (offer.value = found));
 
-	async function start(description: string, settled?: AITurnRequest["settled"]) {
+	async function start(description: string, settled?: AITurnRequest["settled"], images?: AttachedImage[]) {
 		const page = await insertBlankPage();
 		const builderStore = useBuilderStore();
 		builderStore.aiTurnRequest = {
 			pageId: page.name,
 			...firstMessage(description),
+			...(images?.length && { images }),
 			...(settled && { settled }),
 		};
 		builderStore.leftPanelActiveTab = "Chat";

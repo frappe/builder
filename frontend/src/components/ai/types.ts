@@ -1,3 +1,5 @@
+import type { AttachedImage } from "@/components/ai/attachments";
+
 export interface AIModel {
 	name: string;
 	label: string;
@@ -79,6 +81,8 @@ export interface AITurnRequest {
 	pageId: string;
 	prompt: string;
 	display?: string;
+	/** images that go with the prompt, as if the user had attached them (frappe.page's start images) */
+	images?: AttachedImage[];
 	/** told once whether Bob accepted the turn, or it never started (the words are back in the composer) */
 	settled?: (accepted: boolean) => void;
 }

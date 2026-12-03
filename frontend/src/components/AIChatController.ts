@@ -4,7 +4,7 @@ import { type AIChatHandlers, attachAIChatListeners, detachAIChatListeners } fro
 import { type AffectedItems, type PageCanvas, ToolDispatcher } from "@/components/ai/toolDispatch";
 import { type Credits, creditsFor } from "@/components/ai/commands/shared";
 import { contextUsageOf } from "@/components/ai/contextUsage";
-import { ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
+import { type AttachedImage, ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
 import type { AIProvider, AITurnRequest, AITurnStep, ChatMessage } from "@/components/ai/types";
@@ -841,9 +841,16 @@ export class AIChatController {
 		});
 		if (!ready && opened() && !this.prompt.value.trim())
 			this.prompt.value = request.display || request.prompt;
+		if (opened() && request.images?.length) this.attachRequestedImages(request.images);
 		const accepted = ready && (await this.selectOption(request.prompt, request.display));
 		request.settled?.(accepted);
 	};
+
+	/** A requested turn's images join the composer's attachments; a model that can't see starts without them. */
+	private attachRequestedImages(images: AttachedImage[]) {
+		if (this.isVisionModel.value) return this.attachments.addImages(images);
+		toast.warning(`${this.modelLabel.value} can't read images, so Bob starts from the description alone`);
+	}
 
 	/** Apply or skip a sensitive action the agent proposed (create doctype, seed data,
 	 * global settings). The privileged write happens server-side in the endpoint;

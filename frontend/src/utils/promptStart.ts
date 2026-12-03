@@ -1,3 +1,4 @@
+import type { AttachedImage } from "@/components/ai/attachments";
 import type { AIStartOffer } from "@/composables/useAIStart";
 import { fp, isMounted } from "@/utils/frappePage";
 import { call } from "frappe-ui";
@@ -9,7 +10,8 @@ import type { RouteLocationRaw } from "vue-router";
  * editor boot (fp.start). Onboarding takes it (frappe_page.tenant.start), which holds it for this tab while a page
  * opens and Bob gets the turn: no other tab, reload or member sees it meanwhile, so it runs at most once. Once Bob
  * accepts the turn the site forgets it (done); a start that fails before that gives it back, so a reload offers it
- * again and the user's words are never lost. Nothing of it is kept in the browser.
+ * again and the user's words are never lost. Nothing of it is kept in the browser. Images attached to the description
+ * on frappe.page (frappe_page.tenant.start.images) are read once it is taken, and go to Bob with it.
  */
 
 /** The description this editor still has to start from, or "". */
@@ -35,8 +37,8 @@ export type StartNotice = { theme: "amber" | "red"; title: string; text: string 
 
 /** Told once whether Bob accepted the first turn (AITurnRequest.settled). */
 type Settled = (accepted: boolean) => void;
-/** Opens a page with Bob's first turn waiting on it; `settled` hears how that turn went. */
-type Start = (description: string, settled: Settled) => Promise<void>;
+/** Opens a page with Bob's first turn waiting on it, with `images` attached; `settled` hears how that turn went. */
+type Start = (description: string, settled: Settled, images: AttachedImage[]) => Promise<void>;
 
 /** Where the site's copy stands for this tab: not asked for yet (or given back), held here while Bob starts, gone
  * from the site (Bob has it, or the user started another way) though this tab still has the words, or none to take. */
@@ -65,7 +67,7 @@ export class PromptStart {
 		}
 		const settled = this.settler();
 		try {
-			await start(description, settled);
+			await start(description, settled, await this.images());
 			return { kind: "started" };
 		} catch (error) {
 			// given back before saying so: a retry from here takes it again
@@ -90,6 +92,14 @@ export class PromptStart {
 			delete fp.start;
 		}
 		return this.hold !== "none";
+	}
+
+	/** The images that go with the description this tab holds: none when it holds none, or they can't be read (Bob
+	 * then starts from the words alone). */
+	private async images(): Promise<AttachedImage[]> {
+		if (this.hold !== "held") return [];
+		const found = await call<string[]>("frappe_page.tenant.start.images").catch(() => []);
+		return (found || []).map((data) => ({ data }));
 	}
 
 	/** What this start tells the site once Bob accepted the turn or it failed; only the first word counts, and only a

@@ -135,6 +135,7 @@ import CloneAddressStep from "@/components/Onboarding/CloneAddressStep.vue";
 import CloneLookStep from "@/components/Onboarding/CloneLookStep.vue";
 import CloneProgressStep from "@/components/Onboarding/CloneProgressStep.vue";
 import DescribeSiteStep from "@/components/Onboarding/DescribeSiteStep.vue";
+import type { AttachedImage } from "@/components/ai/attachments";
 import PasswordStep from "@/components/Onboarding/PasswordStep.vue";
 import StartChoice from "@/components/Onboarding/StartChoice.vue";
 import StartDescriptionCard from "@/components/Onboarding/StartDescriptionCard.vue";
@@ -382,8 +383,12 @@ async function startFromDescription() {
 	settle(await promptStart.begin(await aiStartLoaded, describe));
 }
 
-async function describe(description: string, settled?: (accepted: boolean) => void) {
-	await startAI(description, settled);
+async function describe(
+	description: string,
+	settled?: (accepted: boolean) => void,
+	images?: AttachedImage[],
+) {
+	await startAI(description, settled, images);
 	telemetry.capture("builder_describe_started", { source: promptStart.pending ? "prompt" : "onboarding" });
 }
 

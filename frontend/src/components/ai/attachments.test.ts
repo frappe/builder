@@ -124,6 +124,17 @@ describe("ChatAttachments", () => {
 	});
 });
 
+describe("ChatAttachments.addImages", () => {
+	it("attaches images read elsewhere as read ones, up to the image limit", () => {
+		const attachments = new ChatAttachments();
+		const images = Array.from({ length: LIMITS.image + 1 }, (_, i) => ({ data: `data:image/png;base64,${i}` }));
+		attachments.addImages(images);
+		expect(attachments.items.value).toHaveLength(LIMITS.image);
+		expect(attachments.reading.value).toBe(false);
+		expect(attachments.take().images).toEqual(images.slice(0, LIMITS.image));
+	});
+});
+
 describe("a sent message's chips", () => {
 	it("shows a chip per image, per video and per document, and none for a scan's pages", () => {
 		const chips = sentAttachmentChips({

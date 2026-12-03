@@ -98,6 +98,16 @@ export class ChatAttachments {
 		refused.forEach((message) => toast.error(message));
 	};
 
+	/** Images read elsewhere (frappe.page's start images), attached as if picked here; what is over the limit stays out. */
+	addImages = (images: AttachedImage[]) => {
+		for (const image of images) {
+			if (this.count("image") >= LIMITS.image) return;
+			const id = `${Date.now()}-${Math.random()}`;
+			const size = Math.floor((image.data.length * 3) / 4);
+			this.items.value.push({ id, kind: "image", name: "image", size, images: [image] });
+		}
+	};
+
 	remove = (id: string) => {
 		this.items.value = this.items.value.filter((a) => a.id !== id);
 	};
