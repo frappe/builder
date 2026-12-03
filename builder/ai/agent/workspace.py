@@ -20,5 +20,16 @@ class Workspace:
 		"""Apply a round's client ops. Returns (tool result per op, accepted ops)."""
 		raise NotImplementedError
 
+	def before_tool(self, turn: "AgentRunner", tool_name: str) -> None:
+		"""Runs before a server tool's handler, for example to snapshot what it may change."""
+
+	def after_tool(self, turn: "AgentRunner", tool_name: str) -> list[dict]:
+		"""Runs after a server tool's handler. Returns the client ops it applied."""
+		return []
+
+	def reply_metadata(self, turn: "AgentRunner") -> dict:
+		"""What to add to the metadata of the turn's reply."""
+		return {}
+
 	def close(self, turn: "AgentRunner") -> None:
 		"""Free what open took."""

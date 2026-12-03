@@ -41,6 +41,8 @@ class PageWorkspace(Workspace):
 		# once the turn changes the page.
 		self.pending_state: dict | None = None
 		self.revert_snapshot: str | None = None
+		# Client ops a server tool queued mid-handler (extract_component's new page tree).
+		self.queued_ops: list[dict] = []
 
 	@property
 	def root(self) -> dict | None:
@@ -98,6 +100,52 @@ class PageWorkspace(Workspace):
 			turn.emit_to_page("tool_batch", operations=applied, after_commit=True)
 			self.save_draft()
 		return results, applied
+
+	def before_tool(self, turn: "AgentRunner", tool_name: str) -> None:
+		if tool_name in SNAPSHOT_TOOLS:
+			self.ensure_revert_snapshot()
+
+	def queue_client_op(self, op: dict) -> None:
+		"""Called by a server tool mid-handler. Applied after the handler, so the canvas
+		gets the op after the handler's commit."""
+		self.queued_ops.append(op)
+
+	def after_tool(self, turn: "AgentRunner", tool_name: str) -> list[dict]:
+		"""Apply the ops the tool queued: snapshot, point the tree at them, save, emit,
+		so the canvas updates live and later tools see the tree they already changed."""
+		from builder.ai import page_writer
+
+		ops, self.queued_ops = self.queued_ops, []
+		if not ops:
+			return []
+		if any(op["tool_name"] in SNAPSHOT_TOOLS for op in ops):
+			self.ensure_revert_snapshot()
+		for op in ops:
+			if op["tool_name"] == "set_page_blocks":
+				# Repair childless component instances or they render as nothing
+				# (editor + published alike).
+				op["args"]["blocks"] = page_writer.normalize_component_instances(op["args"]["blocks"])
+				self.tree.root = op["args"]["blocks"]
+		turn.emit_to_page("tool_batch", operations=ops)
+		self.save_draft()
+		return ops
+
+	def reply_metadata(self, turn: "AgentRunner") -> dict:
+		"""How the turn left the page, for the chat's next turn to tell what changed since,
+		and the snapshot that Revert restores."""
+		metadata = {"pageMarks": {self.page_id: self.saved_mark}} if self.tree else {}
+		# Revert restores onto the open canvas, and a page built off screen isn't on it.
+		# A chat goes on across pages, and a snapshot only restores onto its own.
+		if self.revert_snapshot and not turn.build_page:
+			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
+		return metadata
+
+	@property
+	def saved_mark(self) -> str:
+		"""How the page is saved now, as the mark the chat's next turn compares with."""
+		from builder.ai import markup, page_writer
+
+		return markup.page_mark(page_writer.load_page_root(self.page_id))
 
 	def save_draft(self) -> None:
 		"""Saved after every applied round, so a cancel or crash keeps the work done so far."""

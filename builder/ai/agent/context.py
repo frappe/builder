@@ -17,6 +17,11 @@ class ContextProvider:
 	def text(self, turn: "AgentRunner") -> str:
 		raise NotImplementedError
 
+	def user_prompt_addon(self, turn: "AgentRunner") -> str:
+		"""Instructions about this request, added under what the user typed, or "".
+		The context holds facts. This holds what the model must do with this request."""
+		return ""
+
 
 class AgentContext(ContextProvider):
 	def text(self, turn: "AgentRunner") -> str:
