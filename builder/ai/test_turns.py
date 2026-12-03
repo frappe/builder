@@ -8,6 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import api, turns
 from builder.ai.agent.loop import run_agent_job
+from builder.ai.llm import Effort
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession
 from builder.ai.site_key import DEFAULT_COMPLETION_TOKENS, IMAGE_TOKENS, Usage, UsageLimitError
@@ -147,7 +148,7 @@ class TestQueueingATurn(TurnsTestCase):
 		):
 			api.run("hi", self.page, model=MODEL["name"], effort="xhigh")
 		job = self.enqueue.call_args.kwargs
-		self.assertEqual((job["effort"], job["timeout"]), ("high", 1800))
+		self.assertEqual((job["effort"], job["timeout"]), ("high", Effort("high").job_timeout))
 
 	def test_a_queue_has_a_worker_while_rq_knows_a_live_one(self):
 		with patch("frappe.utils.background_jobs.get_workers", return_value=[object()]) as workers:

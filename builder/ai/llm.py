@@ -91,8 +91,24 @@ def user_facing_error(exc: BaseException) -> str:
 
 def is_retryable(exc: BaseException) -> bool:
 	"""True if this exception looks like a transient network/provider hiccup worth
-	retrying. Walks the class MRO and matches by name (see TRANSIENT_ERROR_NAMES)."""
+	retrying. Walks the class MRO and matches by name (see TRANSIENT_ERROR_NAMES).
+	Never the job's own timeout, whatever it is wrapped as: the job is out of time."""
+	if is_job_timeout(exc):
+		return False
 	return any(cls.__name__ in TRANSIENT_ERROR_NAMES for cls in type(exc).__mro__)
+
+
+def is_job_timeout(exc: BaseException | None) -> bool:
+	"""Whether RQ's job timeout raised this. RQ raises it inside whatever the job was
+	doing, often a provider's stream read, which litellm wraps as an APIConnectionError,
+	so the chain is walked."""
+	seen: set[int] = set()
+	while exc is not None and id(exc) not in seen:
+		seen.add(id(exc))
+		if any(cls.__name__ == "JobTimeoutException" for cls in type(exc).__mro__):
+			return True
+		exc = exc.__cause__ or exc.__context__
+	return False
 
 
 def loads_tolerant(raw: str) -> tuple[object | None, bool]:
@@ -143,7 +159,12 @@ class Effort:
 	LEVELS = ("low", "medium", "high", "xhigh")
 	MAX_TOKENS: ClassVar[dict[str, int]] = {"high": 64000, "xhigh": 64000}
 	STALL_TIMEOUT: ClassVar[dict[str, int]] = {"high": 300, "xhigh": 600}
-	JOB_TIMEOUT: ClassVar[dict[str, int]] = {"high": 1800, "xhigh": 3600}
+	# A page build alone has taken over 6 minutes on Opus, and an edit round 3, so a
+	# build with its scripts and checks doesn't fit the 10 minutes turns used to get.
+	JOB_TIMEOUT: ClassVar[dict[str, int]] = {"high": 2400, "xhigh": 3600}
+	DEFAULT_JOB_TIMEOUT = 1800
+	# What a turn needs after its budget: its wrap-up, saving and the end event.
+	WRAP_UP = 60
 
 	def __init__(self, level: str | None = None):
 		self.level = level if level in self.LEVELS else None
@@ -167,7 +188,14 @@ class Effort:
 
 	@property
 	def job_timeout(self) -> int:
-		return self.JOB_TIMEOUT.get(self.level, 600)
+		return self.JOB_TIMEOUT.get(self.level, self.DEFAULT_JOB_TIMEOUT)
+
+	@property
+	def turn_budget(self) -> int:
+		"""How long the loop works before it ends the turn itself (agent/clock.py). Short
+		of the job's timeout by one stalled read and the wrap-up, so RQ never has to stop
+		a turn that is only slow."""
+		return self.job_timeout - self.stall_timeout - self.WRAP_UP
 
 	@property
 	def lock_ttl(self) -> int:
