@@ -2,6 +2,8 @@
  * Shared, because the chat needs the same answer the card does: once a card
  * shows what was chosen, the reply bubble under it is a second copy of itself. */
 
+import { parseUploadAnswer, type UploadedMedia } from "./cardMedia";
+
 export type UIElement = Record<string, any>;
 
 /** Atoms the user acts on. `actions` is the submit row, not a question. */
@@ -9,9 +11,15 @@ export const INTERACTIVE_KINDS = new Set(["choices", "input", "upload", "actions
 
 const LABELLABLE = new Set(["input", "choices", "upload"]);
 
+// An "or upload your own" beneath a choices group has no question of its own,
+// but its file must still reach the model, and the answered card, under a name.
+const UNNAMED_UPLOAD = "Your upload";
+
 export interface CardAnswer {
 	question: string;
 	answer: string;
+	/** An uploaded file, for the answered card to show rather than its URL. */
+	media?: UploadedMedia;
 }
 
 /** A text atom right before an unlabelled control is that control's question —
@@ -41,7 +49,8 @@ export function labelOfQuestion(elements: UIElement[], i: number, lead?: string)
 	const prev = elements[i - 1];
 	if (prev?.kind === "text" || prev?.kind === "heading") return String(prev.text || "");
 	const first = elements.findIndex((el) => INTERACTIVE_KINDS.has(el.kind) && el.kind !== "actions");
-	return i === first ? String(lead || "") : "";
+	if (i === first && lead) return String(lead);
+	return elements[i]?.kind === "upload" ? UNNAMED_UPLOAD : "";
 }
 
 /** What was asked and what came back, once the card is answered. The reply was
@@ -60,12 +69,7 @@ export function cardAnswers(elements: UIElement[], reply?: string, lead?: string
 		if (at > 0) replied.set(line.slice(0, at).trim(), line.slice(at + 1).trim());
 	}
 	const out = questions
-		.map(({ i }) => ({
-			question: labelOfQuestion(elements, i, lead),
-			// "(suggested)" marks a preset the user left alone — it tells the model how
-			// much latitude it has, and means nothing to the person reading it back.
-			answer: (replied.get(labelOfQuestion(elements, i, lead)) || "").replace(/\s*\(suggested\)/g, ""),
-		}))
+		.map(({ el, i }) => answerTo(el, labelOfQuestion(elements, i, lead), replied))
 		.filter((item) => item.question && item.answer);
 	if (out.length) return out;
 	// A lone tappable question submits the option itself ("Poster Wall: bold…"),
@@ -77,4 +81,12 @@ export function cardAnswers(elements: UIElement[], reply?: string, lead?: string
 		if (question && answer) return [{ question, answer }];
 	}
 	return [];
+}
+
+function answerTo(el: UIElement, question: string, replied: Map<string, string>): CardAnswer {
+	// "(suggested)" marks a preset the user left alone — it tells the model how
+	// much latitude it has, and means nothing to the person reading it back.
+	const answer = (replied.get(question) || "").replace(/\s*\(suggested\)/g, "");
+	const media = el.kind === "upload" ? parseUploadAnswer(answer) : null;
+	return media ? { question, answer: media.name, media } : { question, answer };
 }

@@ -48,7 +48,9 @@
 			</span>
 			<div class="flex flex-col items-center gap-1 text-center">
 				<p class="text-sm font-medium text-ink-gray-8">Build pages by describing them</p>
-				<p class="text-p-xs text-ink-gray-5">Sign in with ChatGPT, or paste an API key.</p>
+				<p class="text-p-xs text-ink-gray-5">
+					{{ isIsolated ? "Paste an API key." : "Sign in with ChatGPT, or paste an API key." }}
+				</p>
 			</div>
 			<Button variant="solid" size="sm" @click="menu.open(connectLevel(bob))">Connect a model</Button>
 		</div>
@@ -287,9 +289,11 @@
 						<span
 							v-for="chip in sentAttachmentChips(message.metadata)"
 							:key="chip.key"
+							:title="chip.title"
 							class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-6">
-							<img :src="chip.thumb" class="h-3 w-3 rounded-4 object-cover" alt="" />
-							{{ chip.kind === "video" ? "Video" : "Image" }}
+							<span v-if="chip.kind === 'document'" class="lucide-file-text size-2.5" />
+							<img v-else :src="siteFileURL(chip.thumb)" class="h-3 w-3 rounded-4 object-cover" alt="" />
+							<span class="max-w-[140px] truncate">{{ chip.label }}</span>
 						</span>
 						<!-- block chips -->
 						<button
@@ -356,11 +360,12 @@
 						v-for="item in attachedItems"
 						:key="item.id"
 						class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-xs text-ink-gray-7">
-						<span v-if="!item.images.length" class="lucide-loader-circle h-3 w-3 animate-spin" />
+						<span v-if="!isRead(item)" class="lucide-loader-circle h-3 w-3 animate-spin" />
+						<span v-else-if="item.kind === 'document'" class="lucide-file-text h-3 w-3 text-ink-gray-5" />
 						<img v-else :src="item.images[0].data" class="h-3 w-3 rounded-4 object-cover" alt="" />
 						<span v-if="item.kind === 'video'" class="lucide-film h-3 w-3 text-ink-gray-5" />
 						<span class="max-w-[120px] truncate">{{ item.name }}</span>
-						<Tooltip :text="item.kind === 'video' ? 'Remove video' : 'Remove image'">
+						<Tooltip :text="`Remove ${item.kind}`">
 							<button
 								type="button"
 								class="ml-0.5 flex items-center text-ink-gray-4 hover:text-ink-red-7"
@@ -418,7 +423,7 @@
 				ref="composer"
 				class="relative rounded-6 border border-outline-gray-2 bg-surface-base transition-colors focus-within:border-outline-gray-4 focus-within:shadow-sm hover:border-outline-gray-3 hover:shadow-sm"
 				@paste.stop="handlePaste"
-				@dragover.prevent="isDragging = isVisionModel ? true : isDragging"
+				@dragover.prevent="handleDragOver"
 				@dragleave="isDragging = false"
 				@drop.prevent="handleDrop">
 				<!-- grows with the prompt (see autoGrow) up to max-h, then scrolls -->
@@ -441,14 +446,18 @@
 					<Button
 						variant="ghost"
 						icon="lucide-plus"
-						label="Attach images or a video"
-						:tooltip="isVisionModel ? 'Attach images or a video' : `${modelLabel} can't read images`"
-						:disabled="!isVisionModel || !isEditingPage"
-						@click="imageInput?.click()" />
+						label="Attach files"
+						:tooltip="
+							isVisionModel
+								? 'Attach images, a video or documents'
+								: `Attach documents (${modelLabel} can't read images)`
+						"
+						:disabled="!isEditingPage"
+						@click="fileInput?.click()" />
 					<input
-						ref="imageInput"
+						ref="fileInput"
 						type="file"
-						accept="image/*,video/*"
+						:accept="acceptFor(isVisionModel)"
 						multiple
 						class="hidden"
 						@change="pickFiles" />
@@ -499,8 +508,11 @@
 						v-if="isDragging"
 						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1/60">
 						<div class="flex items-center gap-1.5 text-xs font-medium text-ink-blue-4">
-							<span class="lucide-image h-3.5 w-3.5" />
-							{{ __("Drop images or a video to attach") }}
+							<span class="lucide-paperclip h-3.5 w-3.5" />
+							<template v-if="isVisionModel">
+								{{ __("Drop images, a video or documents to attach") }}
+							</template>
+							<template v-else>{{ __("Drop PDF, Word, text, Markdown or CSV files to attach") }}</template>
 						</div>
 					</div>
 				</Transition>
@@ -522,7 +534,7 @@ import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
 import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
-import { sentAttachmentChips } from "@/components/ai/attachments";
+import { acceptFor, isRead, sentAttachmentChips } from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
@@ -544,6 +556,7 @@ import { pageBuilds } from "@/components/ai/pageChanges";
 import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
 import { __ } from "@/translation";
+import { isIsolated, siteFileURL } from "@/utils/frappePage";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
@@ -881,6 +894,17 @@ watch(
 	{ immediate: true },
 );
 
+// a turn another screen asked for on the page it opened, like onboarding's "Describe your website"
+watch(
+	() => builderStore.aiTurnRequest,
+	(request) => {
+		if (!request) return;
+		builderStore.aiTurnRequest = null;
+		chat.startRequestedTurn(request);
+	},
+	{ immediate: true },
+);
+
 /** Size the box to its content. Reset to auto first — scrollHeight only ever
  * grows while an explicit height is set, so without it the box could never
  * shrink back after the prompt is sent or cleared. The min/max come from the
@@ -1038,12 +1062,17 @@ function handlePaste(event: ClipboardEvent) {
 	chat.attachFiles(files);
 }
 
-const imageInput = ref<HTMLInputElement | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
 
 function pickFiles(event: Event) {
 	const input = event.target as HTMLInputElement;
 	chat.attachFiles(Array.from(input.files || []));
 	input.value = "";
+}
+
+/** Only files: dragging text or a block over the composer attaches nothing. */
+function handleDragOver(event: DragEvent) {
+	if (event.dataTransfer?.types.includes("Files")) isDragging.value = true;
 }
 
 function handleDrop(event: DragEvent) {

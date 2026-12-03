@@ -6,7 +6,11 @@
 		class="mt-2 w-full divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 bg-surface-gray-1">
 		<div v-for="(item, i) in answers" :key="i" class="px-3 py-2">
 			<p class="text-p-xs leading-snug text-ink-gray-5">{{ item.question }}</p>
-			<p class="mt-0.5 text-p-sm font-medium leading-snug text-ink-gray-8">{{ item.answer }}</p>
+			<div v-if="item.media" class="mt-1 flex items-center gap-2">
+				<AIMediaThumb :media="item.media" class="h-9 w-12" />
+				<p class="min-w-0 truncate text-p-sm font-medium text-ink-gray-8">{{ item.answer }}</p>
+			</div>
+			<p v-else class="mt-0.5 text-p-sm font-medium leading-snug text-ink-gray-8">{{ item.answer }}</p>
 		</div>
 	</div>
 
@@ -25,13 +29,13 @@
 					variant="ghost"
 					size="sm"
 					icon="lucide-chevron-left"
-					:disabled="stepIndex === 0 || !interactive || disabled"
+					:disabled="stepIndex === 0 || !interactive || disabled || uploadsBusy"
 					@click="goBack" />
 				<Button
 					variant="ghost"
 					size="sm"
 					icon="lucide-chevron-right"
-					:disabled="isLastStep || !interactive || disabled"
+					:disabled="isLastStep || !interactive || disabled || uploadsBusy"
 					@click="goNext" />
 			</div>
 		</div>
@@ -76,7 +80,10 @@
 
 			<!-- image -->
 			<figure v-else-if="el.kind === 'image' && safeSrc(el.src)" class="m-0">
-				<img :src="el.src" class="max-h-48 w-auto max-w-full rounded-4 border border-outline-gray-2" alt="" />
+				<img
+					:src="siteFileURL(el.src)"
+					class="max-h-48 w-auto max-w-full rounded-4 border border-outline-gray-2"
+					alt="" />
 				<figcaption v-if="el.caption" class="mt-1 text-xs text-ink-gray-5">{{ el.caption }}</figcaption>
 			</figure>
 
@@ -84,51 +91,23 @@
 			<hr v-else-if="el.kind === 'divider'" class="border-outline-gray-1" />
 
 			<!-- choices -->
-			<div v-else-if="el.kind === 'choices'" class="w-full" :class="{ '!mt-4': i > 0 && controlLabel(i) }">
-				<p v-if="controlLabel(i)" class="mb-1.5 text-xs font-medium text-ink-gray-6">
-					{{ controlLabel(i) }}
-				</p>
-				<div class="flex w-full flex-wrap gap-2">
-					<button
-						v-for="(option, j) in el.options || []"
-						:key="j"
-						:disabled="!interactive || disabled"
-						class="group flex flex-1 basis-48 flex-col items-start gap-2 rounded-6 border px-3 py-2.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50"
-						:class="
-							isSelected(i, j)
-								? 'border-outline-gray-4 bg-surface-gray-2'
-								: 'bg-surface-white border-outline-gray-2 hover:border-outline-gray-3 hover:bg-surface-gray-2'
-						"
-						@click="onOptionClick(i, el, j, option)">
-						<!-- photo option (search_images thumb): the picture IS the choice -->
-						<img
-							v-if="option.image && safeSrc(option.image)"
-							:src="option.image"
-							class="h-24 w-full rounded-4 border border-black/10 object-cover"
-							loading="lazy"
-							alt="" />
-						<span
-							v-else-if="option.colors?.length"
-							class="flex shrink-0 overflow-hidden rounded-4 border border-black/10">
-							<span
-								v-for="color in option.colors.slice(0, 5)"
-								:key="color"
-								class="size-3.5"
-								:style="{ backgroundColor: color }" />
-						</span>
-						<span class="text-p-sm font-medium leading-snug text-ink-gray-8">{{ option.label }}</span>
-						<span v-if="option.description" class="line-clamp-3 text-p-xs leading-snug text-ink-gray-5">
-							{{ option.description }}
-						</span>
-					</button>
-				</div>
-			</div>
+			<AIChoiceGroup
+				v-else-if="el.kind === 'choices'"
+				:class="{ '!mt-4': i > 0 && controlLabel(i) }"
+				:options="el.options || []"
+				:mode="choiceMode(elements, el)"
+				:selected="selections[i]"
+				:label="controlLabel(i)"
+				:disabled="!interactive || disabled"
+				@pick="(j: number) => onOptionClick(i, el, j, el.options[j])" />
 
-			<!-- input -->
+			<!-- input: the label is a question that can wrap, and frappe-ui's labels
+			     keep a one-line height (1.15) that cramps two lines -->
 			<FormControl
 				v-else-if="el.kind === 'input'"
 				v-model="inputs[i]"
 				type="text"
+				class="[&_label]:leading-snug"
 				:class="{ '!mt-4': i > 0 && controlLabel(i) }"
 				:label="controlLabel(i)"
 				:placeholder="el.placeholder || ''"
@@ -136,34 +115,16 @@
 				autocomplete="off"
 				@keydown.enter.prevent="onInputEnter()" />
 
-			<!-- upload: the user's own image (logo, photo); URL rides the reply -->
+			<!-- upload: the user's own image or video (logo, photo, clip); its URL rides the reply -->
 			<div v-else-if="el.kind === 'upload'" class="w-full">
 				<span v-if="controlLabel(i)" class="mb-1 block text-p-xs text-ink-gray-5">
 					{{ controlLabel(i) }}
 				</span>
-				<FileUploader
-					fileTypes="image/*"
-					:private="false"
-					folder="Home/Builder Uploads"
-					uploadEndpoint="/api/method/builder.api.upload_builder_asset"
-					@success="(file: any) => (uploads[i] = file.file_url)">
-					<template #default="{ openFileSelector, uploading, progress }">
-						<div class="flex items-center gap-2">
-							<img
-								v-if="uploads[i]"
-								:src="uploads[i]"
-								class="h-10 w-14 rounded-4 border border-outline-gray-2 object-cover"
-								alt="" />
-							<Button
-								size="sm"
-								variant="subtle"
-								:disabled="!interactive || disabled || uploading"
-								@click="openFileSelector()">
-								{{ uploading ? `Uploading ${progress}%` : uploads[i] ? "Replace image" : "Upload image" }}
-							</Button>
-						</div>
-					</template>
-				</FileUploader>
+				<AIUploadDrop
+					v-model="uploads[i]"
+					:label="controlLabel(i)"
+					:disabled="!interactive || disabled"
+					@busy="(busy: boolean) => setUploadBusy(i, busy)" />
 			</div>
 
 			<!-- color_input: LABELLED role slots (Brand/Background/Accent/Text…) the model
@@ -194,7 +155,7 @@
 					:key="j"
 					size="xs"
 					:variant="btn.variant === 'secondary' ? 'subtle' : 'solid'"
-					:disabled="!interactive || disabled"
+					:disabled="!interactive || disabled || uploadsBusy"
 					@click="submitCollected(btn.label)">
 					{{ btn.label }}
 				</Button>
@@ -205,12 +166,17 @@
 		<Button
 			v-if="isStepped && !isLastStep"
 			variant="subtle"
-			:disabled="!interactive || disabled"
+			:disabled="!interactive || disabled || uploadsBusy"
 			@click="goNext">
 			Next
 		</Button>
-		<!-- A waiting card with nothing tappable strands the user (e.g. a form the
-		     model forgot to put buttons on) — give it a default way forward. -->
+		<!-- Picks and typed answers need a way to be sent even when the model left
+		     the actions row off; without one the card is a dead end. -->
+		<div v-if="showDefaultSubmit" class="flex gap-2 pt-0.5">
+			<Button size="xs" variant="solid" :disabled="!canSubmit" @click="submitCollected()">Continue</Button>
+		</div>
+		<!-- A waiting card with nothing tappable (a plan, a summary the model forgot
+		     to put buttons on) strands the user — give it a default way forward. -->
 		<div v-if="interactive && !hasInteractiveAtoms" class="flex gap-2 pt-0.5">
 			<Button size="xs" variant="solid" :disabled="disabled" @click="submitCollected('Looks good, go ahead')">
 				Looks good, go ahead
@@ -224,16 +190,15 @@
 
 <script setup lang="ts">
 import ColorInput from "@/components/Controls/ColorInput.vue";
-import { Button, FileUploader, FormControl } from "frappe-ui";
+import { siteFileURL } from "@/utils/frappePage";
+import { Button, FormControl } from "frappe-ui";
 import { computed, reactive, ref, watchEffect } from "vue";
-import {
-	INTERACTIVE_KINDS,
-	cardAnswers,
-	isControlLabel,
-	labelOfControl,
-	labelOfQuestion,
-	type UIElement,
-} from "./cardAnswers";
+import AIChoiceGroup from "./AIChoiceGroup.vue";
+import AIMediaThumb from "./AIMediaThumb.vue";
+import AIUploadDrop from "./AIUploadDrop.vue";
+import { cardAnswers, isControlLabel, labelOfControl, labelOfQuestion, type UIElement } from "./cardAnswers";
+import { choiceMode, hasCollected, interactiveAtoms, needsDefaultSubmit, submitsOnTap } from "./cardForm";
+import { safeSrc, uploadReplyLine, type UploadedMedia } from "./cardMedia";
 
 /** Generic renderer for the agent's `present_ui` cards. The agent composes a
  * card from atoms (heading/text/list/swatches/image/choices/input/actions);
@@ -280,10 +245,16 @@ const steps = computed<number[][]>(() => {
 	const out: number[][] = [];
 	let pending: number[] = [];
 	elements.value.forEach((el, i) => {
-		pending.push(i);
-		// An unlabelled input straight after a question is that question's escape
-		// hatch ("or paste a link"), not a question of its own.
+		// An unlabelled input after a question is that question's escape hatch ("or
+		// paste a link"), not a question of its own.
 		const escapeHatch = el.kind === "input" && !el.label && !consumedAsLabel(i - 1);
+		// Straight after its question, a hatch or an upload stays on that question's
+		// step; pending would carry it onto the next question's.
+		if (out.length && !pending.length && (escapeHatch || el.kind === "upload")) {
+			out[out.length - 1].push(i);
+			return;
+		}
+		pending.push(i);
 		if (QUESTION_KINDS.has(el.kind) && !(escapeHatch && out.length)) {
 			out.push(pending);
 			pending = [];
@@ -309,7 +280,8 @@ const visibleElements = computed(() => {
 });
 
 function goNext() {
-	if (isLastStep.value) return;
+	// leaving the step would unmount an upload still on its way
+	if (isLastStep.value || uploadsBusy.value) return;
 	stepIndex.value += 1;
 }
 
@@ -324,19 +296,13 @@ function goBack() {
 }
 
 const answers = computed(() => cardAnswers(elements.value, props.answeredWith, props.lead));
-// A choices group with zero options renders nothing tappable — it must not
-// count as interactive, or it suppresses the fallback button and dead-ends the card.
-const interactiveAtoms = computed(() =>
-	elements.value.filter(
-		(el) => INTERACTIVE_KINDS.has(el.kind) && (el.kind !== "choices" || el.options?.length),
-	),
+const hasInteractiveAtoms = computed(() => interactiveAtoms(elements.value).length > 0);
+// The card's own Continue sits where the model's actions row would: the last step.
+const showDefaultSubmit = computed(
+	() => props.interactive && needsDefaultSubmit(elements.value) && (!isStepped.value || isLastStep.value),
 );
-const hasInteractiveAtoms = computed(() => interactiveAtoms.value.length > 0);
-// A card that is ONE question (a single choices group, nothing else to fill in):
-// tapping an option IS the answer. In a bigger form a tap is just a pick — the
-// action button submits everything together.
-const isSingleQuestion = computed(
-	() => interactiveAtoms.value.length === 1 && interactiveAtoms.value[0].kind === "choices",
+const canSubmit = computed(
+	() => !props.disabled && !uploadsBusy.value && hasCollected({ selections, inputs, uploads, colorSlots }),
 );
 
 const consumedAsLabel = (i: number) => isControlLabel(elements.value, i);
@@ -353,11 +319,14 @@ function safeColor(value: unknown): string | undefined {
 }
 
 // Collected state keyed by element index: multi-select picks, typed inputs,
-// uploaded file URLs, and per-slot picked colors (colorSlots[elIndex][slotIndex]).
+// uploaded files, and per-slot picked colors (colorSlots[elIndex][slotIndex]).
 const selections = reactive<Record<number, Set<number>>>({});
 const inputs = reactive<Record<number, string>>({});
-const uploads = reactive<Record<number, string>>({});
+const uploads = reactive<Record<number, UploadedMedia | null>>({});
 const colorSlots = reactive<Record<number, Record<number, string>>>({});
+// Uploads still on their way: the reply would go without their files.
+const busyUploads = reactive(new Set<number>());
+const uploadsBusy = computed(() => busyUploads.size > 0);
 // Slots the user actually interacted with (picked or cleared). Untouched preset
 // slots submit as "(suggested)" so the model knows its own defaults from choices.
 const touchedColorSlots = reactive<Set<string>>(new Set());
@@ -398,8 +367,9 @@ function setColorSlot(i: number, k: number, color: string) {
 	else delete colorSlots[i][k];
 }
 
-function isSelected(elIndex: number, optIndex: number): boolean {
-	return selections[elIndex]?.has(optIndex) ?? false;
+function setUploadBusy(i: number, busy: boolean) {
+	if (busy) busyUploads.add(i);
+	else busyUploads.delete(i);
 }
 
 function optionReply(option: UIElement): string {
@@ -411,7 +381,7 @@ function optionReply(option: UIElement): string {
 }
 
 function onOptionClick(elIndex: number, el: UIElement, optIndex: number, option: UIElement) {
-	if (!el.multi && isSingleQuestion.value) {
+	if (!el.multi && submitsOnTap(elements.value)) {
 		emit("submit", optionReply(option), String(option.label || option.value || ""));
 		return;
 	}
@@ -435,6 +405,7 @@ function onOptionClick(elIndex: number, el: UIElement, optIndex: number, option:
  * Reads like a normal user message, so the model needs no special parsing. The
  * labelled long form goes to the model; the chat shows just the values. */
 function submitCollected(actionLabel?: string) {
+	if (uploadsBusy.value) return;
 	const lines: string[] = actionLabel ? [actionLabel] : [];
 	const values: string[] = [];
 	elements.value.forEach((el, i) => {
@@ -457,9 +428,11 @@ function submitCollected(actionLabel?: string) {
 			const suggested = el.placeholder?.trim() ? `; you suggested "${el.placeholder.trim()}"` : "";
 			lines.push(`${atomLabel(i) || "Answer"}: (left blank${suggested})`);
 		}
-		if (el.kind === "upload" && uploads[i]) {
-			lines.push(`${el.label || "Uploaded image"}: ${uploads[i]}`);
-			values.push(`${el.label || "image"} uploaded`);
+		const upload = el.kind === "upload" ? uploads[i] : null;
+		if (upload) {
+			// the exact file_url, marked image or video, so a video lands in a video block
+			lines.push(uploadReplyLine(atomLabel(i), upload));
+			values.push(`${el.label || upload.kind} uploaded`);
 		}
 		if (el.kind === "color_input") {
 			const picked = colorSlotDefs(el)
@@ -490,11 +463,5 @@ function submitCollected(actionLabel?: string) {
 	});
 	const reply = lines.join("\n").trim();
 	if (reply) emit("submit", reply, values.join(" · ") || actionLabel);
-}
-
-/** Same-origin paths and https only — the spec comes from the model. */
-function safeSrc(src: unknown): boolean {
-	if (typeof src !== "string" || !src) return false;
-	return src.startsWith("/") || src.startsWith("https://");
 }
 </script>

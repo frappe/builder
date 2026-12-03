@@ -23,12 +23,14 @@
 </template>
 
 <script setup lang="ts">
+import type { AIStartOffer } from "@/composables/useAIStart";
 import { __ } from "@/translation";
 import LucideFilePlus from "~icons/lucide/file-plus";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideLayoutTemplate from "~icons/lucide/layout-template";
 import OnboardingChoice from "./OnboardingChoice.vue";
 
-defineProps<{ canClone: boolean }>();
-const emit = defineEmits<{ choose: [path: "clone" | "template" | "blank"] }>();
+// aiStart is still passed by the survey; the describe option it drove is gone
+defineProps<{ canClone: boolean; aiStart: AIStartOffer }>();
+const emit = defineEmits<{ choose: [path: "describe" | "clone" | "template" | "blank"] }>();
 </script>

@@ -1,65 +1,111 @@
 import { toast } from "frappe-ui";
 import { computed, ref } from "vue";
 
-/** Per message. The server's cap is their sum: six images and one video's frames. */
-const LIMITS = { image: 6, video: 1 };
-const MAX_FRAMES = 8;
-const SECONDS_PER_FRAME = 3;
-// Past this, eight frames are too far apart to follow what happens between them.
-const MAX_VIDEO_SECONDS = 120;
-// Claude reads up to 2576px, but an image's tokens grow with its area: this keeps a
-// screenshot near 1.8k tokens and a full message well inside one request.
-const MAX_EDGE = 1568;
-const PASS_THROUGH_BYTES = 1024 * 1024;
-const PASS_THROUGH_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-const LOAD_TIMEOUT = 15000;
+import { AttachError, readAttachment } from "@/components/ai/attachmentReading";
 
-type Kind = keyof typeof LIMITS;
+/** Per message. The server caps images at their sum with a video's frames: twelve and eight. */
+export const LIMITS = { image: 12, video: 1, document: 5 };
+// As the server takes them (builder/ai/documents.py): a document at Frappe's default file size, and a
+// message's documents within the edge's request size.
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+const MAX_DOCUMENTS_BYTES = 15 * 1024 * 1024;
+/** What Bob reads as text, by extension, and the extension a nameless file of each type gets.
+ * Any model reads these. */
+const DOCUMENT_EXTENSIONS = ["pdf", "docx", "txt", "md", "markdown", "csv"];
+const DOCUMENT_TYPES: Record<string, string> = {
+	"application/pdf": "pdf",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+	"text/plain": "txt",
+	"text/markdown": "md",
+	"text/csv": "csv",
+};
+const DOCUMENT_ACCEPT = [...DOCUMENT_EXTENSIONS.map((ext) => `.${ext}`), ...Object.keys(DOCUMENT_TYPES)];
+const UNSUPPORTED = "Attach images, a video, or PDF, Word (.docx), text, Markdown or CSV files";
+const OVER_LIMIT = `Attach up to ${LIMITS.image} images, ${LIMITS.video} video and ${LIMITS.document} documents per message`;
 
-/** One image the model sees: a picked image, or a frame of a video at `at` seconds. */
+export type Kind = keyof typeof LIMITS;
+
+/** One image the model sees: a picked image, or a frame of a video at `at` seconds. An SVG
+ * also carries its own markup, which the server cleans and keeps for Bob to place. */
 export interface AttachedImage {
 	data: string;
 	video?: string;
 	at?: number;
+	svg?: string;
+}
+
+/** A document the model reads as text: the server extracts it from `data`, a data URL. */
+export interface AttachedDocument {
+	name: string;
+	data: string;
 }
 
 export interface Attachment {
 	id: string;
 	kind: Kind;
 	name: string;
+	size: number;
 	images: AttachedImage[];
+	document?: AttachedDocument;
 }
 
 /** A sent message's attachments as stored: the server saves `url` as a file. */
 interface SentImage {
 	url: string;
 	video?: string;
+	document?: string;
+}
+
+interface SentDocument {
+	name: string;
+	kind?: string;
+	pages?: number;
+	chars?: number;
+	truncated?: boolean;
+	scanned?: boolean;
 }
 
 export interface AttachmentChip {
 	key: string;
 	kind: Kind;
-	thumb: string;
+	label: string;
+	thumb?: string;
+	title?: string;
 }
 
-/** The images and video attached to the message being written. A video becomes
+/** The images, video and documents attached to the message being written. A video becomes
  * frames here, in the browser: every vision model reads images, few read video. */
 export class ChatAttachments {
 	readonly items = ref<Attachment[]>([]);
-	readonly reading = computed(() => this.items.value.some((a) => !a.images.length));
+	readonly reading = computed(() => this.items.value.some((a) => !isRead(a)));
 
-	/** Attach what fits; one warning per kind of file left out, however many were. */
-	add = (files: File[]) => {
-		let unsupported = false;
-		let over = false;
+	/** Attach what fits; one warning per reason a file was left out, however many were. Documents go to
+	 * any model; images and video only to one that sees. */
+	add = (files: File[], { vision = true, model = "This model" } = {}) => {
+		const refused = new Set<string>();
 		for (const file of files) {
 			const kind = kindOf(file);
-			if (!kind) unsupported = true;
-			else if (this.count(kind) >= LIMITS[kind]) over = true;
+			if (!kind) refused.add(UNSUPPORTED);
+			else if (kind !== "document" && !vision)
+				refused.add(`${model} can't read images or video. Pick another model to attach them.`);
+			else if (this.count(kind) >= LIMITS[kind]) refused.add(OVER_LIMIT);
+			else if (kind === "document" && file.size > MAX_DOCUMENT_BYTES)
+				refused.add(`${file.name} is over ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB`);
+			else if (kind === "document" && this.documentBytes() + file.size > MAX_DOCUMENTS_BYTES)
+				refused.add("These documents are too large to send together");
 			else this.start(file, kind);
 		}
-		if (over) toast.error(`Attach up to ${LIMITS.image} images and ${LIMITS.video} video per message`);
-		if (unsupported) toast.error("Only images and videos can be attached");
+		refused.forEach((message) => toast.error(message));
+	};
+
+	/** Images read elsewhere (frappe.page's start images), attached as if picked here; what is over the limit stays out. */
+	addImages = (images: AttachedImage[]) => {
+		for (const image of images) {
+			if (this.count("image") >= LIMITS.image) return;
+			const id = `${Date.now()}-${Math.random()}`;
+			const size = Math.floor((image.data.length * 3) / 4);
+			this.items.value.push({ id, kind: "image", name: "image", size, images: [image] });
+		}
 	};
 
 	remove = (id: string) => {
@@ -67,28 +113,36 @@ export class ChatAttachments {
 	};
 
 	/** Everything attached, emptied out for sending. */
-	take(): AttachedImage[] {
-		const images = this.items.value.flatMap((a) => a.images);
+	take(): { images: AttachedImage[]; documents: AttachedDocument[] } {
+		const items = this.items.value;
 		this.items.value = [];
-		return images;
+		return {
+			images: items.flatMap((a) => a.images),
+			documents: items.flatMap((a) => (a.document ? [a.document] : [])),
+		};
 	}
 
 	private count(kind: Kind): number {
 		return this.items.value.filter((a) => a.kind === kind).length;
 	}
 
+	private documentBytes(): number {
+		return this.items.value.reduce((sum, a) => sum + (a.kind === "document" ? a.size : 0), 0);
+	}
+
 	/** Listed at once, empty, so the chip shows while a video is read. */
 	private start(file: File, kind: Kind) {
 		const id = `${Date.now()}-${Math.random()}`;
-		this.items.value.push({ id, kind, name: file.name || `pasted-${kind}`, images: [] });
-		this.read(id, file, kind);
+		const name = kind === "document" ? documentName(file) : file.name || `pasted-${kind}`;
+		this.items.value.push({ id, kind, name, size: file.size, images: [] });
+		this.read(id, file, kind, name);
 	}
 
-	private async read(id: string, file: File, kind: Kind) {
+	private async read(id: string, file: File, kind: Kind, name: string) {
 		try {
-			const images = kind === "video" ? await videoFrames(file) : [{ data: await imageData(file) }];
+			const read = await readAttachment(file, kind, name);
 			const item = this.items.value.find((a) => a.id === id);
-			if (item) item.images = images;
+			if (item) Object.assign(item, read);
 		} catch (error) {
 			this.remove(id);
 			toast.error(error instanceof AttachError ? error.message : unreadable(file, kind));
@@ -96,130 +150,78 @@ export class ChatAttachments {
 	}
 }
 
-/** A file read fine but can't be attached; its message is for the user. */
-class AttachError extends Error {}
+export function isRead(attachment: Attachment): boolean {
+	return attachment.kind === "document" ? !!attachment.document : attachment.images.length > 0;
+}
+
+/** What the file picker offers: documents for any model, images and video for one that sees. */
+export function acceptFor(vision: boolean): string {
+	return [...(vision ? ["image/*", "video/*"] : []), ...DOCUMENT_ACCEPT].join(",");
+}
+
+export function kindOf(file: Pick<File, "name" | "type">): Kind | null {
+	if (file.type.startsWith("image/") || /\.svg$/i.test(file.name)) return "image";
+	if (file.type.startsWith("video/")) return "video";
+	if (documentExtension(file)) return "document";
+	return null;
+}
+
+/** Its own name when that says what it is (the server reads a document by its extension), else one that does. */
+export function documentName(file: Pick<File, "name" | "type">): string {
+	const ext = documentExtension(file);
+	return nameExtension(file.name) === ext ? file.name : `${file.name || "pasted"}.${ext}`;
+}
+
+function documentExtension(file: Pick<File, "name" | "type">): string | null {
+	const ext = nameExtension(file.name);
+	if (DOCUMENT_EXTENSIONS.includes(ext)) return ext;
+	return DOCUMENT_TYPES[file.type] ?? null;
+}
+
+function nameExtension(name: string): string {
+	return name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+}
 
 function unreadable(file: File, kind: Kind): string {
 	return kind === "video" ? `Couldn't read ${file.name}. Try an MP4 or WebM.` : `Couldn't read ${file.name}`;
 }
 
-/** Chips for a sent message: one per image, one per video. */
+/** Chips for a sent message: one per image, one per video, one per document. */
 export function sentAttachmentChips(metadata?: Record<string, any>): AttachmentChip[] {
-	if (metadata?.attachedImageUrl) return [{ key: "image", kind: "image", thumb: metadata.attachedImageUrl }];
+	if (metadata?.attachedImageUrl)
+		return [{ key: "image", kind: "image", label: "Image", thumb: metadata.attachedImageUrl }];
 	const chips: AttachmentChip[] = [];
 	(metadata?.attachedImages as SentImage[] | undefined)?.forEach((image, i) => {
+		if (image.document) return; // a scanned PDF's pages: its document's chip stands for them
 		const key = image.video ? `video:${image.video}` : `image:${i}`;
 		if (!chips.some((c) => c.key === key))
-			chips.push({ key, kind: image.video ? "video" : "image", thumb: image.url });
+			chips.push({
+				key,
+				kind: image.video ? "video" : "image",
+				label: image.video ? "Video" : "Image",
+				thumb: image.url,
+			});
+	});
+	(metadata?.attachedDocuments as SentDocument[] | undefined)?.forEach((sent, i) => {
+		chips.push({ key: `document:${i}`, kind: "document", label: sent.name, title: documentTitle(sent) });
 	});
 	return chips;
 }
 
+/** What a document's chip says on hover: how much of it Bob read. */
+export function documentTitle(sent: SentDocument): string {
+	if (sent.scanned) return `${sent.name}: scanned, sent as page images`;
+	const pages = sent.pages ? `${sent.pages} page${sent.pages === 1 ? "" : "s"}` : "";
+	const size = pages || (sent.chars !== undefined ? `${sent.chars.toLocaleString()} characters` : "");
+	const cut = sent.truncated ? ", only partly read" : "";
+	return size ? `${sent.name}: ${size}${cut}` : sent.name;
+}
+
 export function sentImages(images: AttachedImage[]): SentImage[] {
-	return images.map(({ data, ...rest }) => ({ url: data, ...rest }));
+	// an SVG's markup goes to the server, not into the chat's copy of the message
+	return images.map(({ data, video, at }) => ({ url: data, ...(video ? { video, at } : {}) }));
 }
 
-function kindOf(file: File): Kind | null {
-	if (file.type.startsWith("image/")) return "image";
-	if (file.type.startsWith("video/")) return "video";
-	return null;
-}
-
-async function imageData(file: File): Promise<string> {
-	const url = URL.createObjectURL(file);
-	try {
-		const img = new Image();
-		img.src = url;
-		await loaded(img, "load");
-		const small = Math.max(img.naturalWidth, img.naturalHeight) <= MAX_EDGE;
-		if (small && file.size <= PASS_THROUGH_BYTES && PASS_THROUGH_TYPES.includes(file.type)) {
-			return await fileData(file);
-		}
-		return encode(img, img.naturalWidth, img.naturalHeight, "image/webp");
-	} finally {
-		URL.revokeObjectURL(url);
-	}
-}
-
-/** Evenly spaced frames, a frame for every few seconds up to MAX_FRAMES, each
- * taken mid-span so neither a black first frame nor the last one is picked. */
-async function videoFrames(file: File): Promise<AttachedImage[]> {
-	const url = URL.createObjectURL(file);
-	const video = document.createElement("video");
-	video.muted = true;
-	video.preload = "auto";
-	try {
-		video.src = url;
-		await loaded(video, "loadeddata");
-		const duration = await durationOf(video);
-		if (duration > MAX_VIDEO_SECONDS) {
-			const limit = `${MAX_VIDEO_SECONDS / 60} minutes`;
-			throw new AttachError(`${file.name} is ${clock(duration)} long. Attach a video up to ${limit}.`);
-		}
-		const count =
-			duration > 0 ? Math.min(MAX_FRAMES, Math.max(3, Math.ceil(duration / SECONDS_PER_FRAME))) : 1;
-		const frames: AttachedImage[] = [];
-		for (let i = 0; i < count; i++) {
-			const at = duration > 0 ? ((i + 0.5) * duration) / count : 0;
-			video.currentTime = at;
-			await loaded(video, "seeked");
-			const data = encode(video, video.videoWidth, video.videoHeight, "image/jpeg");
-			frames.push({ data, video: file.name || "video", at: Math.round(at * 10) / 10 });
-		}
-		return frames;
-	} finally {
-		video.removeAttribute("src");
-		URL.revokeObjectURL(url);
-	}
-}
-
-/** A MediaRecorder webm (most screen recordings) reports no duration until the
- * browser has seeked to its end. */
-async function durationOf(video: HTMLVideoElement): Promise<number> {
-	if (Number.isFinite(video.duration)) return video.duration;
-	video.currentTime = Number.MAX_SAFE_INTEGER;
-	await loaded(video, "seeked");
-	return Number.isFinite(video.duration) ? video.duration : 0;
-}
-
-function clock(seconds: number): string {
-	const whole = Math.round(seconds);
-	return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
-
-function encode(source: CanvasImageSource, width: number, height: number, type: string): string {
-	const scale = Math.min(1, MAX_EDGE / Math.max(width, height, 1));
-	const canvas = document.createElement("canvas");
-	canvas.width = Math.max(1, Math.round(width * scale));
-	canvas.height = Math.max(1, Math.round(height * scale));
-	canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
-	const data = canvas.toDataURL(type, 0.85);
-	// Safari can't encode WebP and hands back a far larger PNG
-	return data.startsWith(`data:${type}`) ? data : canvas.toDataURL("image/jpeg", 0.85);
-}
-
-function loaded(el: HTMLElement, event: string): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => done(new Error(`${event} timed out`)), LOAD_TIMEOUT);
-		const ok = () => done();
-		const fail = () => done(new Error(`${event} failed`));
-		function done(error?: Error) {
-			clearTimeout(timer);
-			el.removeEventListener(event, ok);
-			el.removeEventListener("error", fail);
-			if (error) reject(error);
-			else resolve();
-		}
-		el.addEventListener(event, ok);
-		el.addEventListener("error", fail);
-	});
-}
-
-function fileData(file: File): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(reader.result as string);
-		reader.onerror = () => reject(reader.error);
-		reader.readAsDataURL(file);
-	});
+export function sentDocuments(documents: AttachedDocument[]): SentDocument[] {
+	return documents.map(({ name }) => ({ name }));
 }
