@@ -48,7 +48,7 @@ class Tool:
 	# Signature: handler(ctx, args: dict) -> str | None
 	handler: Callable | None = None
 	# When set, this tool produces a streamed artifact of the given kind (e.g.
-	# "page_markup"). The loop runs `generator(ctx, args) -> list[dict]` instead of
+	# "page_markup"). The loop runs `generator(ctx, args) -> (result, ops)` instead of
 	# emitting a plain client op; the generator streams the artifact as content
 	# and returns the canonical client op(s) to apply. None = ordinary tool.
 	artifact: str | None = None

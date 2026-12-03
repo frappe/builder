@@ -7,7 +7,7 @@ import frappe
 from builder.ai import markup
 from builder.ai.agent.context import ContextProvider
 from builder.ai.agent.page_changes import page_row
-from builder.ai.agent.selectors import walk_blocks
+from builder.ai.agent.selectors import find_block, walk_blocks
 from builder.ai.session import AISession
 
 if TYPE_CHECKING:
@@ -92,6 +92,26 @@ class PageContext(ContextProvider):
 	def text(self, turn: "AgentRunner") -> str:
 		parts = (self.open_page_text(turn), self.changed_text(turn), self.tree_text(turn))
 		return "\n\n".join(part for part in parts if part)
+
+	def user_prompt_addon(self, turn: "AgentRunner") -> str:
+		"""Attaching is a scoping act, not a hint — and labels ride along because a
+		bare ref gives the model nothing to anchor the request's nouns to."""
+		from builder.ai.agent.loop import block_label
+
+		if not turn.selected_block_ids:
+			return ""
+		root = self.workspace.root
+		labelled = []
+		for ref in turn.selected_block_ids:
+			block = find_block(root, ref) if root else None
+			labelled.append(f"{ref} ({block_label(block)})" if block else ref)
+		return (
+			"ATTACHED BLOCKS — the user explicitly attached these blocks to this request: "
+			f"{', '.join(labelled)}. They are the SUBJECT and SCOPE of the request: interpret "
+			"it as being about them, and make your changes on or within them. Look at their "
+			"current styles first (page context or read_page). Touch other blocks only when "
+			"the request itself plainly requires it, and say so if you do."
+		)
 
 	def open_page_text(self, turn: "AgentRunner") -> str:
 		"""The facts the agent cannot discover for itself: WHICH page the user has

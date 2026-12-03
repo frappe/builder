@@ -49,17 +49,15 @@ import time
 
 import frappe
 
-from builder.ai import llm, markup
+from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
-from builder.ai.agent.edits import composition_notes
-from builder.ai.agent.page.context import PageContext, render_page_context
-from builder.ai.agent.page.workspace import SNAPSHOT_TOOLS, PageWorkspace
+from builder.ai.agent.page.context import PageContext
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
-from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import TurnBlocked
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
@@ -424,8 +422,6 @@ class AgentRunner:
 		# silent turn failure.
 		self.stream_retries = 0
 		# Client ops a server tool queued mid-call (extract_component rewriting the
-		# page). Drained right after the handler returns — see drain_queued_ops.
-		self.pending_client_ops: list[dict] = []
 		# The generate_page step while it runs, for off-screen progress (show_build_progress).
 		self.build_step: dict | None = None
 		# The plugins write_plugin saved this turn, for the chat's plugin cards.
@@ -577,13 +573,9 @@ class AgentRunner:
 
 	# --- message construction --------------------------------------------
 
-	def page_marks(self) -> dict:
-		"""How this turn leaves its page, for the next turn to tell what changed since."""
-		from builder.ai import page_writer
-
-		if not (self.workspace and self.workspace.tree):
-			return {}
-		return {"pageMarks": {self.page_id: markup.page_mark(page_writer.load_page_root(self.page_id))}}
+	def reply_metadata(self) -> dict:
+		"""What the workspace adds to this turn's reply, however the turn ends."""
+		return self.workspace.reply_metadata(self) if self.workspace else {}
 
 	def build_skill_context(self) -> str:
 		"""Include the build guide when the model asks to inspect an empty page."""
@@ -630,8 +622,11 @@ class AgentRunner:
 			messages.append({"role": "assistant", "content": "Understood. I have the current context."})
 
 		user_text = self.prompt
-		if self.selected_block_ids:
-			user_text += "\n\n" + self.attached_blocks_note()
+		user_text += "".join(
+			"\n\n" + addon
+			for provider in self.context_providers
+			if (addon := provider.user_prompt_addon(self))
+		)
 		user_text += self.images.brief_note()
 		if image_parts := self.images.parts():
 			messages.append({"role": "user", "content": [{"type": "text", "text": user_text}, *image_parts]})
@@ -838,33 +833,6 @@ class AgentRunner:
 		)
 		return tool_operations, content, raw_tool_calls
 
-	def queue_client_op(self, op: dict) -> None:
-		"""Called by a server tool mid-handler to emit a client op (extract_component
-		queues the rewritten page tree here). Drained right after the handler."""
-		self.pending_client_ops.append(op)
-
-	def drain_queued_ops(self) -> list[dict]:
-		"""Snapshot, sync the working tree, persist, and emit ops a server tool queued
-		mid-handler (extract_component queues the rewritten page as set_page_blocks),
-		so the canvas updates live and later tools see the tree they already changed."""
-		from builder.ai import page_writer
-
-		ops, self.pending_client_ops = self.pending_client_ops, []
-		if not ops:
-			return []
-		if any(op["tool_name"] in SNAPSHOT_TOOLS for op in ops):
-			self.workspace.ensure_revert_snapshot()
-		for op in ops:
-			if op["tool_name"] == "set_page_blocks":
-				# Repair childless component instances or they render as nothing
-				# (editor + published alike).
-				op["args"]["blocks"] = page_writer.normalize_component_instances(op["args"]["blocks"])
-				self.workspace.tree.root = op["args"]["blocks"]
-		self.applied_operations.extend(ops)
-		self.emit_to_page("tool_batch", operations=ops)
-		self.workspace.save_draft()
-		return ops
-
 	# --- turn timeline ------------------------------------------------------
 
 	def add_step(self, kind: str, **fields) -> dict:
@@ -898,24 +866,6 @@ class AgentRunner:
 			or (s.get("kind") == "text" and s.get("text"))
 			or (s.get("kind") == "thinking" and s.get("text"))
 		]
-
-	def attached_blocks_note(self) -> str:
-		"""Attaching is a scoping act, not a hint — and labels ride along because a
-		bare ref gives the model nothing to anchor the request's nouns to."""
-		from builder.ai.agent.selectors import find_block
-
-		root = self.workspace.root if self.workspace else None
-		labelled = []
-		for ref in self.selected_block_ids:
-			block = find_block(root, ref) if root else None
-			labelled.append(f"{ref} ({block_label(block)})" if block else ref)
-		return (
-			"ATTACHED BLOCKS — the user explicitly attached these blocks to this request: "
-			f"{', '.join(labelled)}. They are the SUBJECT and SCOPE of the request: interpret "
-			"it as being about them, and make your changes on or within them. Look at their "
-			"current styles first (page context or read_page). Touch other blocks only when "
-			"the request itself plainly requires it, and say so if you do."
-		)
 
 	def begin_activity(self, tool_name: str, args: dict) -> dict | None:
 		if tool_name in ACTIVITY_SILENT:
@@ -1096,7 +1046,7 @@ class AgentRunner:
 			# Generation is a STEP of the turn: the generator streams the page live (the
 			# canvas preview), persists the page, and the loop continues — so the model
 			# can add scripts, verify, and refine in the same turn.
-			content, ops = self.run_generation_step(tool, op)
+			content, ops = tool.generator(self, op["args"])
 			self.unreviewed_build = self.unreviewed_build or bool(ops)
 			self.applied_operations.extend(ops)
 			if ops:
@@ -1105,13 +1055,14 @@ class AgentRunner:
 				self.emit_to_page("tool_batch", operations=ops)
 			return content
 		entry = self.begin_activity(op["tool_name"], op["args"])
-		if self.workspace and op["tool_name"] in SNAPSHOT_TOOLS:
-			self.workspace.ensure_revert_snapshot()
+		if self.workspace:
+			self.workspace.before_tool(self, op["tool_name"])
 		content = self.run_handler(tool, op)
 		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):
 			self.unreviewed_build = False
 		self.end_activity(entry)
-		self.drain_queued_ops()
+		if self.workspace:
+			self.applied_operations.extend(self.workspace.after_tool(self, op["tool_name"]))
 		if op["tool_name"] not in READ_ONLY_SERVER_TOOLS and not str(content).startswith("FAILED"):
 			self.server_mutations += 1
 			if op["tool_name"] in SCRIPT_TWIN_TOOLS:
@@ -1182,7 +1133,7 @@ class AgentRunner:
 			"assistant",
 			msg,
 			message_type="status",
-			metadata={"status": "cancelled", **self.page_marks()},
+			metadata={"status": "cancelled", **self.reply_metadata()},
 		)
 		self.emit("complete", message=msg, after_commit=True)
 
@@ -1194,7 +1145,7 @@ class AgentRunner:
 			"assistant",
 			message,
 			message_type="status",
-			metadata={"status": "error", **self.page_marks()},
+			metadata={"status": "error", **self.reply_metadata()},
 		)
 		self.emit("error", message=message, after_commit=True)
 
@@ -1439,7 +1390,7 @@ class AgentRunner:
 		final_metadata = {
 			"status": "complete",
 			"model": self.model,
-			**self.page_marks(),
+			**self.reply_metadata(),
 			"operations": len(self.applied_operations),
 			# Trace for the agent debugger: why the turn ended + what the model did each
 			# round. Explains cases like "only 2 blocks updated" at a glance.
@@ -1461,12 +1412,7 @@ class AgentRunner:
 			},
 		}
 		if self.build_page:
-			# Revert restores onto the open canvas, and this turn's page isn't on it.
 			final_metadata["buildPage"] = {**self.build_page, "built": bool(self.applied_operations)}
-		elif self.workspace and self.workspace.revert_snapshot:
-			final_metadata["revertSnapshot"] = self.workspace.revert_snapshot
-			# a chat goes on across pages, and a snapshot only restores onto its own
-			final_metadata["pageId"] = self.page_id
 		if self.plugins_written:
 			final_metadata["plugins"] = self.plugins_written
 		if self.web_sources:
@@ -1582,45 +1528,6 @@ class AgentRunner:
 				return asked
 		return tool.handler(self, op["args"])
 
-	def run_generation_step(self, tool, op: dict) -> tuple[str, list[dict]]:
-		"""Run generate_page as one STEP of the turn. The generator persists the page
-		server-side; point the working tree at the result so the model can read back —
-		and build on — what it just made (scripts, surgical fixes, one verify pass)."""
-		if not self.page_id:
-			return ("FAILED: no page is open.", [])
-		if missing := self.require_skill("new-page"):
-			return missing, []
-		self.clock.start_generation()
-		entry = self.build_step = self.begin_activity(op["tool_name"], op["args"])
-		self.workspace.ensure_revert_snapshot()  # generation replaces the block tree
-		ops = tool.generator(self, op["args"])
-		self.build_step = None
-		self.end_activity(entry)
-		cut_short = AISession.notes_wanted_now(self.session_id)
-		if not ops:
-			if cut_short:
-				return (
-					"The user sent a note before the page built. Read it (next message) and act on it.",
-					[],
-				)
-			return ("FAILED: generation produced nothing. Retry generate_page with a fuller brief.", [])
-		root = ops[0]["args"]["blocks"][0]
-		self.workspace.tree = WorkingTree(root)
-		lead = (
-			"The build stopped early for the user's note (next message), so the page holds only the "
-			"sections written so far. Act on the note first, rebuilding if it changes the page; else "
-			if cut_short
-			else "Page generated and saved. Now "
-		)
-		return (
-			f"{lead}finish the build: add the page scripts the brief "
-			"calls for (set_page_script), preview_page it and fix what's broken with edit_page, "
-			"preview again only to confirm a layout fix, then finish with a short summary."
-			f"{self.script_hook_gap_note(root)}{composition_notes(root)}{self.dropped_lines_note()}\n"
-			f"{render_page_context(root, sets=self.style_sets)}",
-			ops,
-		)
-
 	def show_build_progress(self, blocks: list) -> None:
 		"""Off-screen there is no canvas to watch the page grow on, so the build step
 		names the section being written."""
@@ -1631,66 +1538,6 @@ class AgentRunner:
 			return
 		self.build_step["summary"] = f"Section {len(sections)}: {block_label(sections[-1])}"
 		self.emit("step", **self.build_step)
-
-	def dropped_lines_note(self) -> str:
-		if not (errors := self.generation_errors):
-			return ""
-		listed = "; ".join(errors[:6])
-		return (
-			f"\nDROPPED LINES: {len(errors)} line(s) of the generated page did not parse ({listed}). "
-			"Whatever they held is missing: put it back with edit_page."
-		)
-
-	def script_hook_gap_note(self, root: dict) -> str:
-		"""The class-contract check: scripts written in parallel with generation
-		target class hooks the generated blocks must carry — a missing hook silently
-		kills the behaviour (seen live: scripts selecting .suraj-project-card on a
-		page whose blocks only carried .suraj-reveal). Compare the attached scripts'
-		querySelector targets and CSS class selectors against the blocks' classes
-		and tell the model NOW, while it can still patch with edit_page."""
-		if not self.page_id:
-			return ""
-		names = frappe.db.get_all(
-			"Builder Page Client Script",
-			filters={"parent": self.page_id, "parenttype": "Builder Page"},
-			pluck="builder_script",
-		)
-		if not names:
-			return ""
-		scripts = frappe.get_all(
-			"Builder Client Script", filters={"name": ["in", names]}, fields=["script_type", "script"]
-		)
-		selected, runtime_added, css_used = set(), set(), set()
-		for s in scripts:
-			text = s.script or ""
-			if s.script_type == "CSS":
-				css_used.update(re.findall(r"\.([a-zA-Z][\w-]{2,})", text))
-			else:
-				selected.update(re.findall(r"""querySelector(?:All)?\(\s*['"]\.([\w-]+)""", text))
-				# Classes the JS creates/toggles at runtime are not expected on blocks.
-				runtime_added.update(
-					re.findall(r"""classList\.(?:add|remove|toggle)\(\s*['"]([\w-]+)""", text)
-				)
-				runtime_added.update(re.findall(r"""\.className\s*=\s*['"]([\w\s-]+)['"]""", text))
-		blob = json.dumps(root)
-		present = set(re.findall(r'"([^"]+)"', " ".join(re.findall(r'"classes":\s*\[([^\]]*)\]', blob))))
-		missing_js = sorted(selected - present - runtime_added)
-		missing_css = sorted(css_used - present - runtime_added - selected)[:8]
-		if not missing_js and not missing_css:
-			return ""
-		parts = ["\nCLASS CONTRACT CHECK:"]
-		if missing_js:
-			parts.append(
-				f"your JS selects {', '.join('.' + c for c in missing_js)} but NO block carries "
-				"those classes, so that behaviour will never fire. Add each class to the intended "
-				"blocks (edit_page) or rewrite the script."
-			)
-		if missing_css:
-			parts.append(
-				f"CSS rules target unused classes: {', '.join('.' + c for c in missing_css)} — "
-				"apply them to the intended blocks or they are dead styling."
-			)
-		return " ".join(parts)
 
 
 def run_agent_job(prompt: str, model: str, **kwargs):
