@@ -1,7 +1,7 @@
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai.agent.context import PageContext
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tree import WorkingTree
 
@@ -12,7 +12,7 @@ def offered(skills=None) -> set[str]:
 
 def runner_on(root) -> AgentRunner:
 	runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
-	runner.tree = WorkingTree(root)
+	runner.workspace.tree = WorkingTree(root)
 	return runner
 
 
@@ -40,7 +40,7 @@ class TestSkillBoundTools(FrappeTestCase):
 		}
 		runner = runner_on({"blockId": "root", "element": "div", "children": [instance]})
 
-		out = PageContext(runner.page_id).tree_text(runner)
+		out = PageContext(runner.workspace).tree_text(runner)
 
 		self.assertIn("components skill in full", out)
 		self.assertIn("components", runner.attached_skills)
