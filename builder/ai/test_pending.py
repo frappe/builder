@@ -215,7 +215,7 @@ class TestToolsThatNeedApproval(FrappeTestCase):
 		)
 		registry = ToolRegistry()
 		registry.register(tool)
-		self.turn = SimpleNamespace(registry=registry, page_changes=None, skill_missing=lambda tool: None)
+		self.turn = SimpleNamespace(registry=registry, workspace=None, skill_missing=lambda tool: None)
 		patcher = patch.object(pending, "build_default_registry", return_value=registry)
 		patcher.start()
 		self.addCleanup(patcher.stop)

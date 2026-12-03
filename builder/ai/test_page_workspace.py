@@ -124,9 +124,9 @@ class TestPageWorkspace(FrappeTestCase):
 	def test_a_server_tool_that_changes_the_page_is_snapshotted_first(self):
 		runner = self.opened()
 
-		runner.workspace.before_tool(runner, "read_page")
+		runner.workspace.before_tool(runner, runner.registry.get("read_page"))
 		self.assertIsNone(runner.workspace.revert_snapshot)
-		runner.workspace.before_tool(runner, "set_page_script")
+		runner.workspace.before_tool(runner, runner.registry.get("set_page_script"))
 		self.assertTrue(runner.workspace.revert_snapshot)
 
 	def test_a_tree_a_tool_queued_lands_after_the_tool(self):
