@@ -96,7 +96,7 @@ class PageContext(ContextProvider):
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a
 		bare ref gives the model nothing to anchor the request's nouns to."""
-		from builder.ai.agent.loop import block_label
+		from builder.ai.agent.events import block_label
 
 		if not turn.selected_block_ids:
 			return ""
@@ -125,10 +125,10 @@ class PageContext(ContextProvider):
 			return ""
 		state = "live" if row.published else "staging" if row.staging else "draft"
 		route = "/" + (row.route or "").lstrip("/")
-		if turn.off_screen:
+		if turn.events.off_screen:
 			return (
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
-				f"{state}. A new page the user approved. They have '{page_row(turn.open_page_id)['title']}' "
+				f"{state}. A new page the user approved. They have '{page_row(turn.events.open_page_id)['title']}' "
 				"open in the editor, where this chat is, so they follow your progress here, not on a "
 				"canvas. Everything this turn applies to the working page unless edit_page names another."
 			)

@@ -75,7 +75,7 @@ def load_in_editor(ctx: "AgentRunner", doc) -> str:
 	token = frappe.generate_hash(length=16)
 	frappe.db.commit()  # nosemgrep
 	try:
-		ctx.emit("tool_batch", operations=[load_op(doc, token)])
+		ctx.events.emit("tool_batch", operations=[load_op(doc, token)])
 		report = wait_for_report(ctx, token)
 	except CancelledError:
 		raise

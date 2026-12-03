@@ -10,6 +10,7 @@ from builder.ai.agent.edits import EditScript
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
+from builder.ai.agent.tools.settings import emit_refetch
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession
@@ -307,16 +308,31 @@ class TestPageChangesInATurn(FrappeTestCase):
 		with patch(
 			"frappe.publish_realtime", lambda event, message, **kw: self.events.append((event, message))
 		):
-			runner.emit_to_page("tool_batch", operations=[])
-			runner.emit("step", id=0)
+			runner.events.emit_to_page("tool_batch", operations=[])
+			runner.events.emit("step", id=0)
 
-		self.assertTrue(runner.off_screen)
+		self.assertTrue(runner.events.off_screen)
 		self.assertEqual(
 			[(e, m["page_id"]) for e, m in self.events],
 			[
 				(f"ai_chat_tool_batch_{new_page}", new_page),
 				(f"ai_chat_step_{self.open_page}", self.open_page),
 			],
+		)
+
+	def test_a_build_turn_tells_both_editors_to_refetch(self):
+		new_page = make_page("Careers", f"mpt-refetch-{self.tag}", [heading("careerhead2", "Careers")])
+		runner = AgentRunner(
+			"build", "m", "k", page_id=new_page, open_page_id=self.open_page, session_id=self.session_id
+		)
+		with patch(
+			"frappe.publish_realtime", lambda event, message, **kw: self.events.append((event, message))
+		):
+			emit_refetch(runner, "page")
+
+		self.assertEqual(
+			[e for e, _ in self.events],
+			[f"ai_chat_refetch_{self.open_page}", f"ai_chat_refetch_{new_page}"],
 		)
 		self.assertIn("Working page: 'Careers'", PageContext(runner.workspace).open_page_text(runner))
 

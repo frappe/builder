@@ -90,12 +90,13 @@ def emit_refetch(ctx: "AgentRunner", *resources: str) -> None:
 	ops it mirrors (theme variables, evaluated page data, page doc fields) — the
 	canvas loads these once at editor start and would otherwise show stale state
 	until a manual refresh."""
-	if ctx is not None and hasattr(ctx, "emit"):
+	# None when a card's Apply runs the tool, with no turn
+	if events := getattr(ctx, "events", None):
 		# after_commit: the client re-READS these rows, so the emit must not outrun
 		# the round's commit (AgentRunner.checkpoint).
-		ctx.emit("refetch", resources=list(resources), after_commit=True)
-		if getattr(ctx, "off_screen", False):
-			ctx.emit_to_page("refetch", resources=list(resources), after_commit=True)
+		events.emit("refetch", resources=list(resources), after_commit=True)
+		if events.off_screen:
+			events.emit_to_page("refetch", resources=list(resources), after_commit=True)
 
 
 def clean_variable_id(raw: str) -> str:

@@ -3,7 +3,8 @@ from types import SimpleNamespace
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai.agent.loop import AgentRunner, activity_summary
+from builder.ai.agent.events import activity_summary
+from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.tools.scripts import (
 	apply_attach_page_script,
 	apply_detach_page_script,

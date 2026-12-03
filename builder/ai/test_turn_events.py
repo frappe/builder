@@ -1,0 +1,61 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from builder.ai import llm
+from builder.ai.agent.events import TurnEvents
+from builder.ai.agent.loop import AgentRunner
+from builder.ai.session import AISession
+from builder.ai.test_page_changes import ScriptedModel, heading, make_page
+
+
+class TestTurnEvents(FrappeTestCase):
+	def setUp(self):
+		self.sent = []
+
+	def record(self):
+		return patch("frappe.publish_realtime", lambda event, message, **kw: self.sent.append(message))
+
+	def test_an_off_screen_turn_names_its_page_on_every_event(self):
+		events = TurnEvents("Administrator", None, "page-built", "page-open")
+		with self.record():
+			events.emit("progress", message="Building")
+
+		self.assertEqual(self.sent[0]["build_page"]["page_id"], "page-built")
+
+	def test_a_turn_on_the_open_page_names_no_page(self):
+		events = TurnEvents("Administrator", None, "page-open", "page-open")
+		with self.record():
+			events.emit("progress", message="Thinking")
+
+		self.assertNotIn("build_page", self.sent[0])
+
+	def test_a_retry_takes_the_streamed_text_off_the_screen(self):
+		events = TurnEvents("Administrator", None, "page-open", None)
+		with self.record():
+			events.clear_text()
+			events.stream_text("Half an ans")
+			events.clear_text()
+
+		streamed = [(m["chunk"], m.get("replace")) for m in self.sent]
+		self.assertEqual(streamed, [("Half an ans", None), ("", True)])
+		self.assertEqual(events.live_text, "")
+
+
+class TestTurnEventsInATurn(FrappeTestCase):
+	def test_a_read_step_names_the_block_it_read(self):
+		tag = frappe.generate_hash(length=6)
+		page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
+		session_id = AISession.create({"page": page}).name
+		runner = AgentRunner("read it", "m", "k", page_id=page, session_id=session_id)
+		with (
+			patch.object(
+				llm, "complete_with_tools", ScriptedModel([("read_page", {"ref": "@tehead1"})], "Done.")
+			),
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+		):
+			runner.run()
+
+		self.assertEqual(runner.events.tool_steps[0]["summary"], "Read block: <h1>")

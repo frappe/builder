@@ -83,7 +83,7 @@ def run_present_ui(ctx: "AgentRunner", args: dict) -> str | None:
 		return STOCK_TILES.format(colours=", ".join(creams))
 	content = render_ui_text(text, ui)
 	metadata = {"status": "ui", "text": text, "ui": ui}
-	if timeline := ctx.timeline():
+	if timeline := ctx.events.timeline:
 		metadata["steps"] = timeline  # research done before asking survives a reload
 	if ctx.web_sources:
 		metadata["sources"] = ctx.web_sources
@@ -97,7 +97,7 @@ def run_present_ui(ctx: "AgentRunner", args: dict) -> str | None:
 		task_type="agent",
 		metadata=metadata,
 	)
-	ctx.emit("clarify", question=text, ui=ui, after_commit=True)
+	ctx.events.emit("clarify", question=text, ui=ui, after_commit=True)
 
 
 def sanitize_ui(raw) -> list[dict]:

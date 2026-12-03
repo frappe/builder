@@ -53,7 +53,7 @@ def request_confirmation(ctx: "AgentRunner", kind: str, summary: str, payload: d
 	# The card is this turn's ONLY persisted message — without the timeline and
 	# trace, everything the turn did before proposing (a whole page build) is
 	# invisible on reload and undebuggable after the fact.
-	if timeline := ctx.timeline():
+	if timeline := ctx.events.timeline:
 		metadata["steps"] = timeline
 	if ctx.trace:
 		metadata["debug"] = {"loopModel": ctx.loop_model, "trace": ctx.trace}
@@ -65,7 +65,7 @@ def request_confirmation(ctx: "AgentRunner", kind: str, summary: str, payload: d
 		task_type="agent",
 		metadata=metadata,
 	)
-	ctx.emit(
+	ctx.events.emit(
 		"clarify",
 		question=summary,
 		options=["Apply", "Skip"],
