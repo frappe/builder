@@ -21,6 +21,7 @@ import time
 import frappe
 
 from builder.ai import llm
+from builder.ai.host_policy import with_rules
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
@@ -271,7 +272,7 @@ def generate_page_markup(ctx, args: dict) -> list[dict]:
 		# the site, so it stays a cache read from one page build to the next.
 		{
 			"role": "system",
-			"content": Prompts.GENERATION,
+			"content": with_rules(Prompts.GENERATION),
 			"cache_control": {"type": "ephemeral", "ttl": "1h"},
 		},
 	]

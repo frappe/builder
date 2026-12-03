@@ -13,6 +13,7 @@ from frappe import _
 from frappe.utils.telemetry import capture
 
 from builder.ai.agent.page_changes import page_row
+from builder.ai.host_policy import check_prompt
 from builder.ai.attachments import TurnImages
 from builder.ai.discovery import Discovery
 from builder.ai.documents import TurnDocuments
@@ -73,6 +74,8 @@ def run(
 	docs = TurnDocuments.from_request(documents, vision=vision)
 	attached.images.extend(docs.page_images())
 	thinking = turn_effort(effort, resolved_model)
+	# before the ticket and before anything is saved: a refused message leaves no trace in the chat
+	check_prompt(prompt)
 	ticket = queue_ticket(resolved_model, thinking, images=len(attached), text=docs.chars())
 
 	# Attached images are one-turn data URIs: saved as site files they gain real URLs
@@ -352,6 +355,7 @@ def steer(session_id: str, prompt: str = "", now: bool = False):
 	if not (prompt.strip() or now) or not AISession.is_session_running(session_id):
 		return {"status": "not_running"}
 	if prompt.strip():
+		check_prompt(prompt)
 		AISession.queue_note(session_id, prompt.strip())
 	if now:
 		AISession.send_notes_now(session_id)

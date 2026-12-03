@@ -50,6 +50,7 @@ import time
 import frappe
 
 from builder.ai import llm, locks, markup
+from builder.ai.host_policy import with_rules
 from builder.ai.agent import next_steps
 from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.clock import OutOfTime, TurnClock
@@ -448,8 +449,8 @@ class AgentRunner:
 		self.unavailable_tools: frozenset[str] = frozenset()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
-		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
-			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
+		self.system_prompt = with_rules(
+			(system_prompt or Prompts.AGENT_SYSTEM).replace("{BUILDER_PATH}", frappe.conf.builder_path or "builder")
 		)
 		# The authoritative working tree — loaded from the DB by load_page in run().
 		self.tree: WorkingTree | None = None

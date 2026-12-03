@@ -904,7 +904,15 @@ export class AIChatController {
 		if (text) this.queuedNotes.value.push(text);
 		const res: { status?: string } | null = await createResource({ url: "builder.ai.api.steer" })
 			.submit({ session_id: this.sessionId.value, prompt: text, now })
-			.catch(() => null);
+			.catch((error) => {
+				// refused (a host's content policy, say): the note never reached the turn, so hand it back
+				if (!text) return null;
+				const at = this.queuedNotes.value.indexOf(text);
+				if (at !== -1) this.queuedNotes.value.splice(at, 1);
+				if (!this.prompt.value.trim()) this.prompt.value = text;
+				toast.error(getErrorMessage(error, "Could not send the message"));
+				return null;
+			});
 		// the turn ended before the note landed, so it goes out as the next turn
 		if (res?.status === "not_running" && !this.isSubmitting.value) this.releaseNotes(true);
 	};
