@@ -154,6 +154,7 @@ def desk_slug(doctype: str) -> str:
 
 connect_form_tool = Tool(
 	name="connect_form",
+	label=("Connecting the form", "Connected the form"),
 	skill="forms-and-data",
 	side="terminal",
 	description=(

@@ -68,6 +68,7 @@ def save_fact(fact: str) -> str:
 
 remember_tool = Tool(
 	name="remember",
+	label=("Saving a note for next time", "Saved a note for next time"),
 	side="server",
 	description=(
 		"Save a durable fact to your persistent memory, shared by every future chat on this site — "

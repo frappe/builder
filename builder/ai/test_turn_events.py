@@ -5,7 +5,8 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
-from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner
+from builder.ai.agent.registry import build_default_registry
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
@@ -59,3 +60,13 @@ class TestTurnEventsInATurn(FrappeTestCase):
 			runner.run()
 
 		self.assertEqual(runner.events.tool_steps[0]["summary"], "Read block: <h1>")
+
+
+class TestStepLabels(FrappeTestCase):
+	def test_every_tool_the_loop_runs_as_a_step_has_a_line_in_the_users_words(self):
+		registry = build_default_registry()
+		as_steps = [registry.get(name) for name in registry.names()]
+		as_steps = [t for t in as_steps if t.side == "server" or t.name in SCRIPT_TWIN_TOOLS]
+
+		unnamed = [t.name for t in as_steps if not (t.label or t.describe or t.has_own_step)]
+		self.assertEqual(unnamed, [])

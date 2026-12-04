@@ -19,8 +19,16 @@ def run_read_skill(ctx: "AgentRunner", args: dict) -> str:
 	return f"FAILED: no skill '{name}'. Skills: {', '.join(Skills.names())}."
 
 
+def describe_read_skill(ctx, args: dict) -> tuple[str, str] | None:
+	if name := args.get("name"):
+		skill = name.replace("-", " ").capitalize()
+		return f"Reading skill: {skill}", f"Read skill: {skill}"
+	return None
+
+
 read_skill = Tool(
 	name="read_skill",
+	describe=describe_read_skill,
 	side="server",
 	handler=run_read_skill,
 	description=(

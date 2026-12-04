@@ -158,8 +158,14 @@ def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	return f"Removed script '{name}' from this page; the script itself is kept.{LIVE_NOTE}"
 
 
+def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
+	suffix = f": {name}" if name else ""
+	return f"{running} script{suffix}", f"{done} script{suffix}"
+
+
 set_page_script = Tool(
 	name="set_page_script",
+	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="client",
 	handler=apply_set_page_script,  # used by HEADLESS turns only; the editor applies client-side
 	description=(
@@ -196,6 +202,7 @@ set_page_script = Tool(
 
 attach_page_script = Tool(
 	name="attach_page_script",
+	label=("Attaching a shared script", "Attached a shared script"),
 	side="client",
 	handler=apply_attach_page_script,  # the loop applies script ops server-side
 	description=(
@@ -224,6 +231,7 @@ attach_page_script = Tool(
 
 update_script = Tool(
 	name="update_script",
+	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="client",
 	handler=apply_update_script,  # the loop applies script ops server-side
 	description=(
@@ -257,6 +265,7 @@ update_script = Tool(
 
 detach_page_script = Tool(
 	name="detach_page_script",
+	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="client",
 	handler=apply_detach_page_script,  # the loop applies script ops server-side
 	description=(
@@ -279,6 +288,7 @@ detach_page_script = Tool(
 
 get_page_scripts = Tool(
 	name="get_page_scripts",
+	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",
 	description=(
 		"Fetch the JavaScript and/or CSS scripts attached to this page. "

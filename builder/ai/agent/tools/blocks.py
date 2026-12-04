@@ -72,6 +72,7 @@ edit_page = Tool(
 
 edit_other_page = Tool(
 	name="edit_other_page",
+	has_own_step=True,
 	side="server",
 	description=(
 		"Change another page of this site with an edit_page script, using refs from a read_page "
