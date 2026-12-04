@@ -29,6 +29,9 @@ from typing import TYPE_CHECKING, Any, Literal
 import frappe
 
 if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
+
+if TYPE_CHECKING:
 	# pending imports this module, so its PendingAction is for type checkers only
 	from builder.ai.agent.pending import PendingAction
 
@@ -104,7 +107,7 @@ class ToolRegistry:
 			if tool.name not in hidden and (not tool.skill or tool.skill in (skills or ()))
 		]
 
-	def unavailable(self, ctx) -> frozenset[str]:
+	def unavailable(self, ctx: "AgentRunner") -> frozenset[str]:
 		return frozenset(
 			tool.name for tool in self._tools.values() if tool.available and not tool.available(ctx)
 		)

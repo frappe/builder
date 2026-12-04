@@ -5,15 +5,20 @@ real design instead of the model's priors.
 """
 
 import re
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai import markup
+from builder.ai.agent.context import render_page_context
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.selectors import design_digest, find_block, walk_blocks
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
-def read_open_block(ctx, ref: str, show_image: bool) -> str:
+
+def read_open_block(ctx: "AgentRunner", ref: str, show_image: bool) -> str:
 	root = ctx.page_root()
 	block = find_block(root, ref) if root else None
 	if block is None:
@@ -68,7 +73,7 @@ def resolve_page_reference(ref: str) -> tuple[str | None, str]:
 	return None, f"no page on this site has id, route, or title '{ref}'"
 
 
-def run_read_page(ctx, args: dict) -> str:
+def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 	if ref := (args.get("ref") or "").strip():
 		return read_open_block(ctx, ref, bool(args.get("show_image")))
 	page_id, why = resolve_page_reference(args.get("page_id") or ctx.page_id or "")
@@ -78,7 +83,11 @@ def run_read_page(ctx, args: dict) -> str:
 			"'route', 'page_title'], filters={'page_title': ['like', '%<word>%']})."
 		)
 	if page_id == ctx.page_id:
-		parts = [ctx.build_page_context(), render_scripts(page_id), ctx.build_skill_context()]
+		parts = [
+			render_page_context(ctx.page_root(), ctx.selected_block_ids, ctx.style_sets),
+			render_scripts(page_id),
+			ctx.build_skill_context(),
+		]
 		return "\n\n".join(part for part in parts if part) or "The open page has no blocks yet."
 	edits = getattr(ctx, "page_changes", None)
 	held = edits.tree_of(page_id) if edits else None

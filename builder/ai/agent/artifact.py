@@ -17,6 +17,7 @@ import base64
 import logging
 import re
 import time
+from typing import TYPE_CHECKING
 
 import frappe
 
@@ -25,6 +26,9 @@ from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
 from builder.public_fetch import public_session
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 logger = frappe.logger("builder.ai.agent.artifact")
 logger.setLevel(logging.INFO)
@@ -112,7 +116,7 @@ def read_site_image(file_url: str) -> str | None:
 		return None
 
 
-def found_photo_list(ctx) -> str:
+def found_photo_list(ctx: "AgentRunner") -> str:
 	"""The turn's search_images results, as an inventory the generator can draw on.
 
 	Every url here came back from a provider, so it resolves — unlike one the model
@@ -133,7 +137,7 @@ def found_photo_list(ctx) -> str:
 	return "\n".join(lines)
 
 
-def reference_geometry(ctx) -> str:
+def reference_geometry(ctx: "AgentRunner") -> str:
 	"""Geometry of every reference read this turn — the generator sees only the
 	brief, and prose loses exactly these load-bearing values. The FIRST read is
 	the page the agent was told to match (the user-named page or the home page),
@@ -187,7 +191,7 @@ def stream_buffer_key(page_id: str) -> str:
 	return f"builder_ai_page_stream:{page_id}"
 
 
-def save_stream_buffer(ctx, blocks: list) -> None:
+def save_stream_buffer(ctx: "AgentRunner", blocks: list) -> None:
 	"""Keep the latest preview frame in Redis so an editor that loads (or refreshes)
 	mid-build shows the live build instead of a stale draft."""
 	frappe.cache().set_value(
@@ -210,7 +214,7 @@ class PagePreview:
 	far, expanded here (the one parser) and streamed as a block tree, at most every
 	PREVIEW_INTERVAL seconds."""
 
-	def __init__(self, ctx):
+	def __init__(self, ctx: "AgentRunner"):
 		self.ctx = ctx
 		self.sent_at = 0.0
 		self.sent_upto = 0
@@ -230,7 +234,7 @@ class PagePreview:
 		save_stream_buffer(self.ctx, blocks)
 
 
-def generate_page_markup(ctx, args: dict) -> list[dict]:
+def generate_page_markup(ctx: "AgentRunner", args: dict) -> list[dict]:
 	"""Stream a complete page of markup on the heavy model, persist it to the page
 	(the server is authoritative), and return a `generate_page` client op carrying
 	the expanded block tree — the canvas applies that, so both sides share block ids.
