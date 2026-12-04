@@ -55,7 +55,7 @@ from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.page_changes import PageChanges, page_row
+from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.workspace import TurnBlocked
@@ -320,7 +320,7 @@ class AgentRunner:
 		self.user = user or frappe.session.user
 		# The page this turn works on, and the one open in the user's editor, where the
 		# chat lives. They differ only while Bob builds a page the user approved.
-		self.workspace = PageWorkspace(page_id) if page_id else None
+		self.workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
 		self.open_page_id = open_page_id or page_id
 		self.session_id = session_id
 		self.context_providers = (
@@ -328,11 +328,6 @@ class AgentRunner:
 		)
 		# The realtime channel: the page the chat is attached to.
 		self.channel = self.open_page_id or session_id
-		# Edits to other pages and new pages, held for the user's OK at turn end.
-		folder = frappe.db.get_value("Builder Page", self.open_page_id, "project_folder") if page_id else ""
-		self.page_changes = PageChanges(folder)
-		# New pages the user approved that are still to build, one turn each.
-		self.next_builds = next_builds or []
 		# The page an off-screen turn builds: every event names it, so the chat can
 		# show the whole turn as one line about that page.
 		self.build_page = page_row(page_id) if self.off_screen else None
@@ -576,6 +571,9 @@ class AgentRunner:
 	def reply_metadata(self) -> dict:
 		"""What the workspace adds to this turn's reply, however the turn ends."""
 		return self.workspace.reply_metadata(self) if self.workspace else {}
+
+	def reply_text(self, text: str, status: str) -> str:
+		return self.workspace.reply_text(self, text, status) if self.workspace else text
 
 	def build_skill_context(self) -> str:
 		"""Include the build guide when the model asks to inspect an empty page."""
@@ -936,11 +934,12 @@ class AgentRunner:
 		"terminal" (ends the turn), "server" (run the handler now), or "client"
 		(apply to the working tree + mirror to the canvas). A client tool with a
 		server twin (page scripts) always runs as a server op — see
-		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use."""
+		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use. "held":
+		a call the workspace holds for the user's OK (Workspace.is_held)."""
 		if op["tool_name"] in self.unavailable_tools:
 			return "unavailable"
-		if self.other_page(op):
-			return "other_page"
+		if self.workspace and self.workspace.is_held(op):
+			return "held"
 		tool = self.registry.get(op["tool_name"])
 		if tool and tool.artifact:
 			return "artifact"
@@ -948,37 +947,6 @@ class AgentRunner:
 		if side == "client" and tool and tool.handler and op["tool_name"] in SCRIPT_TWIN_TOOLS:
 			return "server"
 		return side
-
-	def other_page(self, op: dict) -> tuple[str | None, str] | None:
-		"""(page id or None, why it didn't resolve) when an edit_page call names a page
-		other than this turn's, None otherwise. Resolved once per call."""
-		if "target" not in op:
-			from builder.ai.agent.tools.query import resolve_page_reference
-
-			ref = str(op["args"].get("page") or "").strip() if op["tool_name"] == "edit_page" else ""
-			target = resolve_page_reference(ref) if ref else (self.page_id, "")
-			op["target"] = None if target[0] == self.page_id else target
-		return op["target"]
-
-	def edit_other_page(self, op: dict) -> str:
-		"""Check an edit to another page against it and hold it for the user's OK. The
-		step names the page and what changes, since none of it shows on the canvas."""
-		page_id, why = op["target"]
-		if not page_id:
-			return f"FAILED: {why}. Nothing was changed."
-		title = page_row(page_id)["title"]
-		step = self.add_step(
-			"tool", tool="edit_page", summary=f"Preparing changes to {title}", status="running"
-		)
-		started = time.monotonic()
-		content, changes = self.page_changes.edit(page_id, op["args"].get("ops") or "", self.style_sets)
-		if "FAILED" in content:
-			self.tool_failures.append(f"edit_page({page_id}): {content}")
-		summary = (
-			f"Prepared for {title}: {'; '.join(changes)}" if changes else f"No changes landed on {title}"
-		)
-		self.finish_step(step, started=started, summary=summary)
-		return content
 
 	def apply_client_ops(self, ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
 		"""Apply this round's client ops to the page, and record what it accepted and
@@ -1034,8 +1002,8 @@ class AgentRunner:
 			return (
 				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
 			)
-		if kind == "other_page":
-			return self.edit_other_page(op)
+		if kind == "held":
+			return self.workspace.hold(self, op)
 		tool = self.registry.get(op["tool_name"])
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
@@ -1055,9 +1023,8 @@ class AgentRunner:
 				self.emit_to_page("tool_batch", operations=ops)
 			return content
 		entry = self.begin_activity(op["tool_name"], op["args"])
-		if self.workspace:
-			self.workspace.before_tool(self, op["tool_name"])
-		content = self.run_handler(tool, op)
+		refusal = self.workspace and self.workspace.before_tool(self, tool)
+		content = refusal or self.run_handler(tool, op)
 		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):
 			self.unreviewed_build = False
 		self.end_activity(entry)
@@ -1127,7 +1094,7 @@ class AgentRunner:
 
 	def emit_cancelled(self) -> None:
 		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
-		msg += self.page_changes.dropped_note()
+		msg = self.reply_text(msg, "cancelled")
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
@@ -1139,7 +1106,7 @@ class AgentRunner:
 
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
-		message += self.page_changes.dropped_note()
+		message = self.reply_text(message, "error")
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
@@ -1317,8 +1284,7 @@ class AgentRunner:
 	def finish_turn(self, summary_text: str, started: float):
 		"""Wrap up a completed loop: pick/emit the final summary and persist the turn."""
 		summary_text, suggestions = next_steps.split(summary_text)
-		if self.page_changes and not summary_text:
-			summary_text = self.page_changes.reply()
+		summary_text = self.reply_text(summary_text, "complete")
 		unfinished = UNFINISHED_NOTES.get(self.stop_reason)
 		if not self.applied_operations and not summary_text and not unfinished:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
@@ -1431,39 +1397,10 @@ class AgentRunner:
 			task_type="agent",
 			metadata=final_metadata,
 		)
-		self.propose_page_changes()
+		if self.workspace:
+			self.workspace.after_reply(self)
 		self.maybe_name_session()
-		self.build_next_page()
 		self.emit("complete", message=summary_text or "Done", after_commit=True)
-
-	def propose_page_changes(self) -> None:
-		"""The confirm card for the turn's other-page edits and new pages, after the
-		reply so it is the chat's last message (only that one takes a click). The
-		complete event's session reload brings it in. Approved pages still to build
-		wait for its answer: a build turn starting now would put the card out of reach."""
-		if not self.page_changes:
-			return
-		AISession.try_append_message(
-			self.session_id,
-			"assistant",
-			self.page_changes.card_text(),
-			message_type="clarification",
-			task_type="agent",
-			metadata={
-				"status": "pending_action",
-				"kind": "page_changes",
-				"payload": self.page_changes.payload(),
-				"next_builds": self.next_builds,
-			},
-		)
-
-	def build_next_page(self) -> None:
-		"""Approved new pages are built one turn each; this turn hands on the rest,
-		or its card does once the user answers it."""
-		if self.next_builds and not self.page_changes:
-			from builder.ai.api import queue_page_build
-
-			queue_page_build(self.session_id, self.next_builds, self.user)
 
 	def maybe_name_session(self) -> None:
 		"""The first completed turn names the chat: a short generated title reads
@@ -1510,12 +1447,8 @@ class AgentRunner:
 		tool = self.registry.get(op["tool_name"])
 		if missing := self.skill_missing(tool):
 			return missing
-		if self.page_changes:
-			return (
-				"FAILED: this turn prepared changes to other pages, and the card asking the user to "
-				"confirm them only appears when the turn ends normally. Finish with your reply now; "
-				"ask anything else on your next turn."
-			)
+		if self.workspace and (refusal := self.workspace.before_tool(self, tool)):
+			return refusal
 		if not (tool and tool.handler):
 			return None
 		if tool.needs_approval:

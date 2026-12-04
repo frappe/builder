@@ -1,16 +1,23 @@
 """The page a turn works on and changes: its working tree, the page lock, the Revert
-snapshot, and the client ops the model applies to it."""
+snapshot, and the client ops the model applies to it. Edits to other pages and new
+pages wait for the user's OK on a card at the end of the turn (page_changes.py)."""
 
+import time
 from typing import TYPE_CHECKING
+
+import frappe
 
 from builder.ai import locks
 from builder.ai.agent.edits import EditScript
+from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import TurnBlocked, Workspace
+from builder.ai.session import AISession
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import Tool
 
 # Tools whose changes a pre-turn snapshot can revert. The snapshot captures blocks +
 # page data + client scripts, so block edits AND script create/edit are all undone by
@@ -31,8 +38,13 @@ SNAPSHOT_TOOLS = frozenset(
 
 
 class PageWorkspace(Workspace):
-	def __init__(self, page_id: str):
+	def __init__(self, page_id: str, open_page_id: str | None = None, next_builds: list[dict] | None = None):
 		self.page_id = page_id
+		# New pages go in the folder of the page open in the editor.
+		folder = frappe.db.get_value("Builder Page", open_page_id or page_id, "project_folder")
+		self.page_changes = PageChanges(folder)
+		# New pages the user approved that are still to build, one turn each.
+		self.next_builds = next_builds or []
 		# The authoritative working tree: context, query tools and block edits all read
 		# or write it, so edits made this turn are visible to later rounds.
 		self.tree: WorkingTree | None = None
@@ -101,9 +113,46 @@ class PageWorkspace(Workspace):
 			self.save_draft()
 		return results, applied
 
-	def before_tool(self, turn: "AgentRunner", tool_name: str) -> None:
-		if tool_name in SNAPSHOT_TOOLS:
+	def is_held(self, op: dict) -> bool:
+		"""An edit_page call that names another page. Its target is resolved once per call."""
+		if "target" not in op:
+			from builder.ai.agent.tools.query import resolve_page_reference
+
+			ref = str(op["args"].get("page") or "").strip() if op["tool_name"] == "edit_page" else ""
+			target = resolve_page_reference(ref) if ref else (self.page_id, "")
+			op["target"] = None if target[0] == self.page_id else target
+		return op["target"] is not None
+
+	def hold(self, turn: "AgentRunner", op: dict) -> str:
+		"""Check an edit to another page against it and hold it for the user's OK. The
+		step names the page and what changes, since none of it shows on the canvas."""
+		page_id, why = op["target"]
+		if not page_id:
+			return f"FAILED: {why}. Nothing was changed."
+		title = page_row(page_id)["title"]
+		step = turn.add_step(
+			"tool", tool="edit_page", summary=f"Preparing changes to {title}", status="running"
+		)
+		started = time.monotonic()
+		content, changes = self.page_changes.edit(page_id, op["args"].get("ops") or "", turn.style_sets)
+		if "FAILED" in content:
+			turn.tool_failures.append(f"edit_page({page_id}): {content}")
+		summary = (
+			f"Prepared for {title}: {'; '.join(changes)}" if changes else f"No changes landed on {title}"
+		)
+		turn.finish_step(step, started=started, summary=summary)
+		return content
+
+	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
+		if tool.side == "terminal" and self.page_changes:
+			return (
+				"FAILED: this turn prepared changes to other pages, and the card asking the user to "
+				"confirm them only appears when the turn ends normally. Finish with your reply now; "
+				"ask anything else on your next turn."
+			)
+		if tool.name in SNAPSHOT_TOOLS:
 			self.ensure_revert_snapshot()
+		return None
 
 	def queue_client_op(self, op: dict) -> None:
 		"""Called by a server tool mid-handler. Applied after the handler, so the canvas
@@ -130,6 +179,15 @@ class PageWorkspace(Workspace):
 		self.save_draft()
 		return ops
 
+	def reply_text(self, turn: "AgentRunner", text: str, status: str) -> str:
+		"""A turn that ends early drops its held changes, and says so. One that completes
+		without a reply lets the held changes speak for it."""
+		if not self.page_changes:
+			return text
+		if status != "complete":
+			return text + self.page_changes.dropped_note()
+		return text or self.page_changes.reply()
+
 	def reply_metadata(self, turn: "AgentRunner") -> dict:
 		"""How the turn left the page, for the chat's next turn to tell what changed since,
 		and the snapshot that Revert restores."""
@@ -139,6 +197,30 @@ class PageWorkspace(Workspace):
 		if self.revert_snapshot and not turn.build_page:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
 		return metadata
+
+	def after_reply(self, turn: "AgentRunner") -> None:
+		"""The card comes after the reply, so it is the chat's last message: only that one
+		takes a click. Approved pages still to build wait for its answer, since a build
+		turn that starts now would put the card out of reach. Without a card, this turn
+		hands on the rest of the builds."""
+		from builder.ai.api import queue_page_build
+
+		if self.page_changes:
+			AISession.try_append_message(
+				turn.session_id,
+				"assistant",
+				self.page_changes.card_text(),
+				message_type="clarification",
+				task_type="agent",
+				metadata={
+					"status": "pending_action",
+					"kind": "page_changes",
+					"payload": self.page_changes.payload(),
+					"next_builds": self.next_builds,
+				},
+			)
+		elif self.next_builds:
+			queue_page_build(turn.session_id, self.next_builds, turn.user)
 
 	@property
 	def saved_mark(self) -> str:

@@ -89,7 +89,7 @@ def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 			ctx.build_skill_context(),
 		]
 		return "\n\n".join(part for part in parts if part) or "The open page has no blocks yet."
-	edits = getattr(ctx, "page_changes", None)
+	edits = getattr(ctx.workspace, "page_changes", None)
 	held = edits.tree_of(page_id) if edits else None
 	if held is None:
 		if ctx.page_read_count >= MAX_PAGE_READS_PER_TURN:
