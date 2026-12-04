@@ -823,12 +823,13 @@ class AgentRunner:
 	def emit_cancelled(self) -> None:
 		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
 		msg, metadata, card = self.workspace_reply(msg, "cancelled")
+		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			msg,
 			message_type="status",
-			metadata={"status": "cancelled", **metadata},
+			metadata={"status": "cancelled", **metadata, **self.events.timeline_metadata},
 		)
 		self.post_card(card)
 		self.events.emit("complete", message=msg, after_commit=True)
@@ -836,12 +837,13 @@ class AgentRunner:
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
 		message, metadata, card = self.workspace_reply(message, "error")
+		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			message,
 			message_type="status",
-			metadata={"status": "error", **metadata},
+			metadata={"status": "error", **metadata, **self.events.timeline_metadata},
 		)
 		self.post_card(card)
 		self.events.emit("error", message=message, after_commit=True)

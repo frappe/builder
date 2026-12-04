@@ -38,6 +38,7 @@ import time
 import frappe
 
 from builder.ai.agent import next_steps
+from builder.ai.session import AISession
 
 EVENT_PREFIX = "ai_chat"
 
@@ -119,7 +120,7 @@ class TurnEvents:
 		id, so a running step is finished by re-emitting the same entry."""
 		step = {"id": len(self.steps), "kind": kind, **fields}
 		self.steps.append(step)
-		self.emit("step", **step)
+		self.publish_step(step)
 		return step
 
 	def finish_step(self, step: dict | None, started: float | None = None, **fields) -> None:
@@ -129,7 +130,25 @@ class TurnEvents:
 		if started is not None:
 			step["ms"] = round((time.monotonic() - started) * 1000)
 		step.update(fields)
+		self.publish_step(step)
+
+	def publish_step(self, step: dict) -> None:
+		"""Stream a step to the chat, and keep the timeline so far where a chat that
+		reloads mid-turn finds it (AISession.live_steps)."""
 		self.emit("step", **step)
+		if self.session_id:
+			AISession.save_live_steps(self.session_id, self.timeline)
+
+	def finish_running_steps(self) -> None:
+		"""A stopped or failed turn leaves no step spinning on the saved message."""
+		for step in self.steps:
+			if step.get("status") == "running":
+				self.finish_step(step)
+
+	@property
+	def timeline_metadata(self) -> dict:
+		"""The steps to save on the turn's message, so a reload shows them."""
+		return {"steps": timeline} if (timeline := self.timeline) else {}
 
 	@property
 	def tool_steps(self) -> list[dict]:
