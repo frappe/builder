@@ -1,7 +1,12 @@
-"""Block editing: one client-side tool taking a markup edit script (agent/edits.py).
-The loop applies it to the WorkingTree and mirrors the accepted ops to the canvas."""
+"""Block editing with a markup edit script (agent/edits.py). edit_page changes the working
+page: the loop applies it to the WorkingTree and mirrors the accepted ops to the canvas.
+edit_other_page changes another page: the edit waits for the user's OK on a card."""
 
+import time
+
+from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.registry import Tool
+from builder.ai.agent.tools.query import resolve_page_reference
 
 EDIT_OPS_DOC = (
 	"One op per line, applied in order:\n"
@@ -16,6 +21,28 @@ EDIT_OPS_DOC = (
 	"$name {css}: a style set for the lines after it (sets read_page showed work too)."
 )
 
+
+def hold_other_page_edit(ctx, args: dict) -> str:
+	"""Check an edit to another page against it and hold it for the user's OK. The
+	step names the page and what changes, since none of it shows on the canvas."""
+	page_id, why = resolve_page_reference(str(args.get("page") or ""))
+	if not page_id:
+		return f"FAILED: {why}. Nothing was changed."
+	if page_id == ctx.page_id:
+		return "FAILED: that is your working page. Change it with edit_page. Nothing was changed."
+	title = page_row(page_id)["title"]
+	step = ctx.events.add_step(
+		"tool", tool="edit_other_page", summary=f"Preparing changes to {title}", status="running"
+	)
+	started = time.monotonic()
+	content, changes = ctx.workspace.page_changes.edit(page_id, args.get("ops") or "", ctx.style_sets)
+	if "FAILED" in content:
+		ctx.tool_failures.append(f"edit_other_page({page_id}): {content}")
+	summary = f"Prepared for {title}: {'; '.join(changes)}" if changes else f"No changes landed on {title}"
+	ctx.events.finish_step(step, started=started, summary=summary)
+	return content
+
+
 edit_page = Tool(
 	name="edit_page",
 	side="client",
@@ -29,15 +56,6 @@ edit_page = Tool(
 		"type": "object",
 		"properties": {
 			"ops": {"type": "string", "description": "The edit script."},
-			"page": {
-				"type": "string",
-				"description": (
-					"Another page of this site to change (id, route or title), with refs from a "
-					"read_page of it this turn. Leave out for the page you're working on. These "
-					"edits are held, not applied: the user confirms them on a card when your turn ends, so "
-					"your reply says what you prepared, never that it's done."
-				),
-			},
 			"reply": {
 				"type": "string",
 				"description": (
@@ -52,4 +70,23 @@ edit_page = Tool(
 	},
 )
 
-TOOLS = [edit_page]
+edit_other_page = Tool(
+	name="edit_other_page",
+	side="server",
+	description=(
+		"Change another page of this site with an edit_page script, using refs from a read_page "
+		"of it this turn. The edits are held, not applied: the user confirms them on a card when "
+		"your turn ends, so your reply says what you prepared, never that it's done."
+	),
+	parameters={
+		"type": "object",
+		"properties": {
+			"page": {"type": "string", "description": "The page's id, route or title."},
+			"ops": {"type": "string", "description": "The edit script."},
+		},
+		"required": ["page", "ops"],
+	},
+	handler=hold_other_page_edit,
+)
+
+TOOLS = [edit_page, edit_other_page]

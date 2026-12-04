@@ -29,7 +29,7 @@ from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
-from builder.ai.agent.workspace import TurnBlocked
+from builder.ai.agent.workspace import Card, TurnBlocked
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
@@ -359,12 +359,20 @@ class AgentRunner:
 
 	# --- message construction --------------------------------------------
 
-	def reply_metadata(self) -> dict:
-		"""What the workspace adds to this turn's reply, however the turn ends."""
-		return self.workspace.reply_metadata(self) if self.workspace else {}
+	def workspace_reply(self, text: str, status: str) -> tuple[str, dict, Card | None]:
+		"""The reply's text, what to add to its metadata, and a card to post after it."""
+		return self.workspace.reply(self, text, status) if self.workspace else (text, {}, None)
 
-	def reply_text(self, text: str, status: str) -> str:
-		return self.workspace.reply_text(self, text, status) if self.workspace else text
+	def post_card(self, card: Card | None) -> None:
+		if card:
+			AISession.try_append_message(
+				self.session_id,
+				"assistant",
+				card.text,
+				message_type="clarification",
+				task_type="agent",
+				metadata={"status": "pending_action", **card.metadata},
+			)
 
 	def build_skill_context(self) -> str:
 		"""Include the build guide when the model asks to inspect an empty page."""
@@ -663,12 +671,9 @@ class AgentRunner:
 		"terminal" (ends the turn), "server" (run the handler now), or "client"
 		(apply to the working tree + mirror to the canvas). A client tool with a
 		server twin (page scripts) always runs as a server op — see
-		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use. "held":
-		a call the workspace holds for the user's OK (Workspace.is_held)."""
+		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use."""
 		if op["tool_name"] in self.unavailable_tools:
 			return "unavailable"
-		if self.workspace and self.workspace.is_held(op):
-			return "held"
 		tool = self.registry.get(op["tool_name"])
 		if tool and tool.artifact:
 			return "artifact"
@@ -731,8 +736,6 @@ class AgentRunner:
 			return (
 				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
 			)
-		if kind == "held":
-			return self.workspace.hold(self, op)
 		tool = self.registry.get(op["tool_name"])
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
@@ -815,26 +818,28 @@ class AgentRunner:
 
 	def emit_cancelled(self) -> None:
 		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
-		msg = self.reply_text(msg, "cancelled")
+		msg, metadata, card = self.workspace_reply(msg, "cancelled")
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			msg,
 			message_type="status",
-			metadata={"status": "cancelled", **self.reply_metadata()},
+			metadata={"status": "cancelled", **metadata},
 		)
+		self.post_card(card)
 		self.events.emit("complete", message=msg, after_commit=True)
 
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
-		message = self.reply_text(message, "error")
+		message, metadata, card = self.workspace_reply(message, "error")
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			message,
 			message_type="status",
-			metadata={"status": "error", **self.reply_metadata()},
+			metadata={"status": "error", **metadata},
 		)
+		self.post_card(card)
 		self.events.emit("error", message=message, after_commit=True)
 
 	def run(self):
@@ -1005,7 +1010,7 @@ class AgentRunner:
 	def finish_turn(self, summary_text: str, started: float):
 		"""Wrap up a completed loop: pick/emit the final summary and persist the turn."""
 		summary_text, suggestions = next_steps.split(summary_text)
-		summary_text = self.reply_text(summary_text, "complete")
+		summary_text, reply_metadata, card = self.workspace_reply(summary_text, "complete")
 		unfinished = UNFINISHED_NOTES.get(self.stop_reason)
 		if not self.applied_operations and not summary_text and not unfinished:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
@@ -1077,7 +1082,7 @@ class AgentRunner:
 		final_metadata = {
 			"status": "complete",
 			"model": self.model,
-			**self.reply_metadata(),
+			**reply_metadata,
 			"operations": len(self.applied_operations),
 			# Trace for the agent debugger: why the turn ended + what the model did each
 			# round. Explains cases like "only 2 blocks updated" at a glance.
@@ -1118,6 +1123,7 @@ class AgentRunner:
 			task_type="agent",
 			metadata=final_metadata,
 		)
+		self.post_card(card)
 		if self.workspace:
 			self.workspace.after_reply(self)
 		self.maybe_name_session()
