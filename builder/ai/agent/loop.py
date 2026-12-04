@@ -49,22 +49,24 @@ import time
 
 import frappe
 
-from builder.ai import llm, locks, markup
+from builder.ai import llm, markup
 from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
-from builder.ai.agent.context import CONTEXT_PROVIDERS, PageContext, render_page_context
-from builder.ai.agent.edits import EditScript, composition_notes
+from builder.ai.agent.context import CONTEXT_PROVIDERS
+from builder.ai.agent.edits import composition_notes
+from builder.ai.agent.page.context import PageContext, render_page_context
+from builder.ai.agent.page.workspace import SNAPSHOT_TOOLS, PageWorkspace
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
+from builder.ai.agent.workspace import TurnBlocked
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
 from builder.ai.skills import Skills
-from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 logger = frappe.logger("builder.ai.agent.loop")
 logger.setLevel(logging.INFO)
@@ -94,23 +96,6 @@ OUT_OF_ROOM_NUDGE = (
 # Backoff is STREAM_BACKOFF_BASE * 2**attempt → ~1s, 2s before the final give-up.
 STREAM_MAX_ATTEMPTS = 3
 STREAM_BACKOFF_BASE = 1.0
-
-# Tools whose changes a pre-turn snapshot can revert. The snapshot captures blocks +
-# page data + client scripts, so block edits AND script create/edit are all undone by
-# one "Revert" — no separate "undo script" action. A turn touching none of these (clarify,
-# plan, no-op) creates no snapshot and gets no Revert button.
-SNAPSHOT_TOOLS = frozenset(
-	{
-		"edit_page",
-		"set_page_blocks",
-		"generate_page",
-		"set_page_script",
-		"update_script",
-		"attach_page_script",
-		"detach_page_script",
-		"write_page_data_script",
-	}
-)
 
 # Script tools ALWAYS apply through their server handlers, editor sessions included.
 # Applying them in the browser (frappe.client.insert from toolDispatch) lost scripts
@@ -337,11 +322,12 @@ class AgentRunner:
 		self.user = user or frappe.session.user
 		# The page this turn works on, and the one open in the user's editor, where the
 		# chat lives. They differ only while Bob builds a page the user approved.
-		self.page_id = page_id
+		self.workspace = PageWorkspace(page_id) if page_id else None
 		self.open_page_id = open_page_id or page_id
 		self.session_id = session_id
-		page_context = (PageContext(page_id),) if page_id else ()
-		self.context_providers = (*page_context, *CONTEXT_PROVIDERS)
+		self.context_providers = (
+			(PageContext(self.workspace), *CONTEXT_PROVIDERS) if self.workspace else CONTEXT_PROVIDERS
+		)
 		# The realtime channel: the page the chat is attached to.
 		self.channel = self.open_page_id or session_id
 		# Edits to other pages and new pages, held for the user's OK at turn end.
@@ -369,11 +355,6 @@ class AgentRunner:
 		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
 			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 		)
-		# The authoritative working tree — loaded from the DB by load_page in run().
-		self.tree: WorkingTree | None = None
-		# Page locks acquired this turn ((key, token) pairs, token-fenced);
-		# released in run()'s finally.
-		self.held_locks: list[tuple[str, str]] = []
 		# Images a server tool wants shown to the model (e.g. a preview_page screenshot).
 		# Drained after each round as a follow-up user message — OpenAI-shape tool
 		# results can't reliably carry image parts through OpenRouter.
@@ -424,10 +405,6 @@ class AgentRunner:
 		self.server_mutations = 0
 		# Every client op the tree accepted this turn (block edits, scripts, generation).
 		self.applied_operations: list[dict] = []
-		# Revert bookkeeping: pending_state is the page's pre-turn state, not yet
-		# snapshotted; revert_snapshot is its snapshot doc once the turn mutates.
-		self.pending_state: dict | None = None
-		self.revert_snapshot: str | None = None
 		# Per-turn debug trace (one entry per round) + why the turn ended. Persisted on
 		# the assistant message so the agent debugger can explain what the model did and
 		# why it stopped (e.g. "model_finished after 1 round, 2 tool calls").
@@ -542,18 +519,12 @@ class AgentRunner:
 		self.emit(suffix, page_id=self.page_id, **kwargs)
 
 	@property
+	def page_id(self) -> str | None:
+		return self.workspace.page_id if self.workspace else None
+
+	@property
 	def off_screen(self) -> bool:
 		return bool(self.page_id and self.page_id != self.open_page_id)
-
-	def ensure_revert_snapshot(self) -> None:
-		"""Snapshot the page's pre-turn state the first time the turn mutates it —
-		before the mutation lands, so even a cancelled multi-round edit stays
-		revertable. One snapshot per turn."""
-		if self.pending_state is None or not self.page_id:
-			return
-		state, self.pending_state = self.pending_state, None
-		if snapshot := save_revert_snapshot(self.page_id, state):
-			self.revert_snapshot = snapshot
 
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
@@ -610,14 +581,13 @@ class AgentRunner:
 		"""How this turn leaves its page, for the next turn to tell what changed since."""
 		from builder.ai import page_writer
 
-		if not (self.page_id and self.tree):
+		if not (self.workspace and self.workspace.tree):
 			return {}
 		return {"pageMarks": {self.page_id: markup.page_mark(page_writer.load_page_root(self.page_id))}}
 
 	def build_skill_context(self) -> str:
 		"""Include the build guide when the model asks to inspect an empty page."""
-		root = self.page_root()
-		if not self.page_id or (root and root.get("children")):
+		if not self.workspace or (self.workspace.root and self.workspace.root.get("children")):
 			return ""
 		return self.attach_skill("new-page", "For building on this empty page")
 
@@ -883,42 +853,17 @@ class AgentRunner:
 		if not ops:
 			return []
 		if any(op["tool_name"] in SNAPSHOT_TOOLS for op in ops):
-			self.ensure_revert_snapshot()
+			self.workspace.ensure_revert_snapshot()
 		for op in ops:
 			if op["tool_name"] == "set_page_blocks":
 				# Repair childless component instances or they render as nothing
 				# (editor + published alike).
 				op["args"]["blocks"] = page_writer.normalize_component_instances(op["args"]["blocks"])
-				self.tree.root = op["args"]["blocks"]
+				self.workspace.tree.root = op["args"]["blocks"]
 		self.applied_operations.extend(ops)
 		self.emit_to_page("tool_batch", operations=ops)
-		if self.page_id and self.tree and self.tree.root:
-			page_writer.save_draft_blocks(self.page_id, self.tree.root)
+		self.workspace.save_draft()
 		return ops
-
-	def page_root(self) -> dict | None:
-		"""The current page's root block — the authoritative working tree. Edits made
-		this turn are visible to context rebuilds and the query tools, and refs stay
-		valid across rounds."""
-		return self.tree.root if self.tree else None
-
-	def load_page(self, page_id: str) -> str:
-		"""Load the turn's page into the working tree (context, query tools and block
-		edits all read/write it), take the page lock for the rest of the turn so two
-		AI turns can't fight over one page, and capture the pre-edit state so the turn
-		stays revertable. Returns "" on success, or a FAILED reason."""
-		from builder.ai import page_writer
-
-		key = locks.page_key(page_id)
-		token = locks.acquire(key, self.effort.lock_ttl)
-		if token is None:
-			return (
-				f"FAILED: page {page_id} is being edited by another AI task right now. Try again in a moment."
-			)
-		self.held_locks.append((key, token))
-		self.tree = WorkingTree(page_writer.load_page_root(page_id))
-		self.pending_state = capture_page_state(page_id)
-		return ""
 
 	# --- turn timeline ------------------------------------------------------
 
@@ -959,7 +904,7 @@ class AgentRunner:
 		bare ref gives the model nothing to anchor the request's nouns to."""
 		from builder.ai.agent.selectors import find_block
 
-		root = self.page_root()
+		root = self.workspace.root if self.workspace else None
 		labelled = []
 		for ref in self.selected_block_ids:
 			block = find_block(root, ref) if root else None
@@ -976,15 +921,16 @@ class AgentRunner:
 		if tool_name in ACTIVITY_SILENT:
 			return None
 		label = tool.label if (tool := self.registry.get(tool_name)) else None
+		tree = self.workspace.tree if self.workspace else None
 		entry = self.add_step(
 			"tool",
 			tool=tool_name,
-			summary=activity_summary(tool_name, args, self.tree, done=False, label=label),
+			summary=activity_summary(tool_name, args, tree, done=False, label=label),
 			status="running",
 		)
 		self.step_starts[entry["id"]] = time.monotonic()
 		# Resolved now, while args/tree still describe the call; finish_step swaps it in.
-		self.step_done_summaries[entry["id"]] = activity_summary(tool_name, args, self.tree, label=label)
+		self.step_done_summaries[entry["id"]] = activity_summary(tool_name, args, tree, label=label)
 		return entry
 
 	def end_activity(self, entry: dict | None) -> None:
@@ -1085,39 +1031,17 @@ class AgentRunner:
 		return content
 
 	def apply_client_ops(self, ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
-		"""Apply this round's client ops to the working tree, the source of truth,
-		then mirror the ACCEPTED ones to the canvas and persist the draft. Rejected
-		ops are never emitted, so the canvas can't apply an edit the server refused.
-		An edit_page script expands into the internal block ops it compiled to.
-		Returns (tool-result per op, accepted ops)."""
-		results: dict[int, str] = {}
-		applied: list[dict] = []
+		"""Apply this round's client ops to the page, and record what it accepted and
+		refused. Returns (tool result per op, accepted ops)."""
+		if not self.workspace:
+			return {id(op): "FAILED: no page is open." for op in ops}, []
+		results, applied = self.workspace.apply_ops(self, ops)
 		for op in ops:
-			if op["tool_name"] in SNAPSHOT_TOOLS:
-				self.ensure_revert_snapshot()
-			if op["tool_name"] == "edit_page":
-				content, accepted = EditScript(self.tree, self.style_sets).run(op["args"].get("ops") or "")
-			else:
-				content = self.tree.apply(op["tool_name"], op["args"])
-				accepted = [] if content.startswith("FAILED") else [op]
-			results[id(op)] = content
 			# A correction the model is now being asked to make: record + log it.
-			if "FAILED" in content or "NOT FOUND" in content:
+			if "FAILED" in (content := results[id(op)]) or "NOT FOUND" in content:
 				self.tool_failures.append(f"{op['tool_name']}: {content}")
 				logger.warning("Client op rejected — %s: %s", op["tool_name"], content)
-			applied.extend(accepted)
-		if applied:
-			self.applied_operations.extend(applied)
-			# after_commit: an op can reference a doc this round created (a component
-			# extract) — mirrored early, the canvas fetches it before the checkpoint
-			# commit lands and caches a Missing placeholder.
-			self.emit_to_page("tool_batch", operations=applied, after_commit=True)
-			if self.page_id and self.tree.root:
-				from builder.ai import page_writer
-
-				# Persist after every applied round so a cancel/crash keeps the work
-				# done so far (the same live-apply semantics the canvas shows).
-				page_writer.save_draft_blocks(self.page_id, self.tree.root)
+		self.applied_operations.extend(applied)
 		return results, applied
 
 	def skill_missing(self, tool) -> str | None:
@@ -1181,8 +1105,8 @@ class AgentRunner:
 				self.emit_to_page("tool_batch", operations=ops)
 			return content
 		entry = self.begin_activity(op["tool_name"], op["args"])
-		if op["tool_name"] in SNAPSHOT_TOOLS:
-			self.ensure_revert_snapshot()
+		if self.workspace and op["tool_name"] in SNAPSHOT_TOOLS:
+			self.workspace.ensure_revert_snapshot()
 		content = self.run_handler(tool, op)
 		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):
 			self.unreviewed_build = False
@@ -1301,21 +1225,18 @@ class AgentRunner:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
 			AISession.clear_notes(self.session_id)
-			for key, token in self.held_locks:
-				locks.release(key, token)
-			self.held_locks = []
+			if self.workspace:
+				self.workspace.close(self)
 			if self.session_id:
 				AISession.end_run(self.session_id, self.run_token)
 
 	def run_turn(self, started: float):
-		# Load the page into the authoritative working tree, under the page lock.
-		if self.page_id and self.tree is None:
-			if self.load_page(self.page_id).startswith("FAILED"):
-				# Shown verbatim in the chat — human words, no internal page id.
-				self.fail_turn("Another AI request is still working on this page. Try again in a moment.")
-				return
-		if self.tree is None:
-			self.tree = WorkingTree(None)
+		try:
+			if self.workspace:
+				self.workspace.open(self)
+		except TurnBlocked as blocked:
+			self.fail_turn(str(blocked))
+			return
 
 		# Every turn runs on the model the user picked: edit taste matters as much as
 		# generation taste, and silently swapping a deliberately-picked model is the
@@ -1542,8 +1463,8 @@ class AgentRunner:
 		if self.build_page:
 			# Revert restores onto the open canvas, and this turn's page isn't on it.
 			final_metadata["buildPage"] = {**self.build_page, "built": bool(self.applied_operations)}
-		elif self.revert_snapshot:
-			final_metadata["revertSnapshot"] = self.revert_snapshot
+		elif self.workspace and self.workspace.revert_snapshot:
+			final_metadata["revertSnapshot"] = self.workspace.revert_snapshot
 			# a chat goes on across pages, and a snapshot only restores onto its own
 			final_metadata["pageId"] = self.page_id
 		if self.plugins_written:
@@ -1671,7 +1592,7 @@ class AgentRunner:
 			return missing, []
 		self.clock.start_generation()
 		entry = self.build_step = self.begin_activity(op["tool_name"], op["args"])
-		self.ensure_revert_snapshot()  # generation replaces the block tree
+		self.workspace.ensure_revert_snapshot()  # generation replaces the block tree
 		ops = tool.generator(self, op["args"])
 		self.build_step = None
 		self.end_activity(entry)
@@ -1684,7 +1605,7 @@ class AgentRunner:
 				)
 			return ("FAILED: generation produced nothing. Retry generate_page with a fuller brief.", [])
 		root = ops[0]["args"]["blocks"][0]
-		self.tree = WorkingTree(root)
+		self.workspace.tree = WorkingTree(root)
 		lead = (
 			"The build stopped early for the user's note (next message), so the page holds only the "
 			"sections written so far. Act on the note first, rebuilding if it changes the page; else "

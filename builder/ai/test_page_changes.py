@@ -6,9 +6,9 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import llm
-from builder.ai.agent.context import PageContext
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
@@ -306,7 +306,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 				(f"ai_chat_step_{self.open_page}", self.open_page),
 			],
 		)
-		self.assertIn("Working page: 'Careers'", PageContext(runner.page_id).open_page_text(runner))
+		self.assertIn("Working page: 'Careers'", PageContext(runner.workspace).open_page_text(runner))
 
 	def test_a_build_turn_hands_on_the_next_approved_page(self):
 		builds = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]

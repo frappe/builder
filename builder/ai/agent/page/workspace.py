@@ -1,0 +1,107 @@
+"""The page a turn works on and changes: its working tree, the page lock, the Revert
+snapshot, and the client ops the model applies to it."""
+
+from typing import TYPE_CHECKING
+
+from builder.ai import locks
+from builder.ai.agent.edits import EditScript
+from builder.ai.agent.tree import WorkingTree
+from builder.ai.agent.workspace import TurnBlocked, Workspace
+from builder.ai.snapshots import capture_page_state, save_revert_snapshot
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
+
+# Tools whose changes a pre-turn snapshot can revert. The snapshot captures blocks +
+# page data + client scripts, so block edits AND script create/edit are all undone by
+# one "Revert" — no separate "undo script" action. A turn touching none of these (clarify,
+# plan, no-op) creates no snapshot and gets no Revert button.
+SNAPSHOT_TOOLS = frozenset(
+	{
+		"edit_page",
+		"set_page_blocks",
+		"generate_page",
+		"set_page_script",
+		"update_script",
+		"attach_page_script",
+		"detach_page_script",
+		"write_page_data_script",
+	}
+)
+
+
+class PageWorkspace(Workspace):
+	def __init__(self, page_id: str):
+		self.page_id = page_id
+		# The authoritative working tree: context, query tools and block edits all read
+		# or write it, so edits made this turn are visible to later rounds.
+		self.tree: WorkingTree | None = None
+		self.lock: tuple[str, str] | None = None
+		# The page's state before the turn, not yet snapshotted, and the snapshot doc
+		# once the turn changes the page.
+		self.pending_state: dict | None = None
+		self.revert_snapshot: str | None = None
+
+	@property
+	def root(self) -> dict | None:
+		return self.tree.root if self.tree else None
+
+	def open(self, turn: "AgentRunner") -> None:
+		"""Take the page lock for the rest of the turn, so two AI turns can't fight over
+		one page, load the tree, and capture the state before any edit for Revert."""
+		from builder.ai import page_writer
+
+		key = locks.page_key(self.page_id)
+		token = locks.acquire(key, turn.effort.lock_ttl)
+		if token is None:
+			raise TurnBlocked("Another AI request is still working on this page. Try again in a moment.")
+		self.lock = (key, token)
+		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
+		self.pending_state = capture_page_state(self.page_id)
+
+	def close(self, turn: "AgentRunner") -> None:
+		if self.lock:
+			locks.release(*self.lock)
+			self.lock = None
+
+	def ensure_revert_snapshot(self) -> None:
+		"""Snapshot the page's pre-turn state the first time the turn changes it, before
+		the change lands, so even a cancelled multi-round edit stays revertable. One
+		snapshot per turn."""
+		if self.pending_state is None:
+			return
+		state, self.pending_state = self.pending_state, None
+		if snapshot := save_revert_snapshot(self.page_id, state):
+			self.revert_snapshot = snapshot
+
+	def apply_ops(self, turn: "AgentRunner", ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
+		"""Apply a round's client ops to the tree, the source of truth, then mirror the
+		ACCEPTED ones to the canvas and save the draft. Rejected ops are never emitted,
+		so the canvas can't apply an edit the server refused. An edit_page script
+		expands into the block ops it compiled to. Returns (tool result per op, accepted ops)."""
+		results: dict[int, str] = {}
+		applied: list[dict] = []
+		for op in ops:
+			if op["tool_name"] in SNAPSHOT_TOOLS:
+				self.ensure_revert_snapshot()
+			if op["tool_name"] == "edit_page":
+				content, accepted = EditScript(self.tree, turn.style_sets).run(op["args"].get("ops") or "")
+			else:
+				content = self.tree.apply(op["tool_name"], op["args"])
+				accepted = [] if content.startswith("FAILED") else [op]
+			results[id(op)] = content
+			applied.extend(accepted)
+		if applied:
+			# after_commit: an op can reference a doc this round created (a component
+			# extract). Mirrored early, the canvas fetches it before the checkpoint
+			# commit lands and caches a Missing placeholder.
+			turn.emit_to_page("tool_batch", operations=applied, after_commit=True)
+			self.save_draft()
+		return results, applied
+
+	def save_draft(self) -> None:
+		"""Saved after every applied round, so a cancel or crash keeps the work done so far."""
+		from builder.ai import page_writer
+
+		if self.root:
+			page_writer.save_draft_blocks(self.page_id, self.root)

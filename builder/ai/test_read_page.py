@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai.agent.context import FULL_CONTEXT_LIMIT, PageContext
+from builder.ai.agent.page.context import FULL_CONTEXT_LIMIT, PageContext
 from builder.ai.agent.tools.query import (
 	MAX_PAGE_READS_PER_TURN,
 	layout_scaffold,
@@ -70,7 +70,7 @@ class TestReadPage(FrappeTestCase):
 		from builder.ai.agent.tree import WorkingTree
 
 		runner = AgentRunner("edit this", model="m", api_key="k", page_id=self.page.name)
-		runner.tree = WorkingTree(
+		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "element": "div", "children": [{"blockId": "live", "innerHTML": "Updated"}]}
 		)
 		out = run_read_page(runner, {"page_id": self.page.name})
@@ -86,7 +86,7 @@ class TestReadPage(FrappeTestCase):
 		from builder.ai.agent.tree import WorkingTree
 
 		runner = AgentRunner("edit this", model="m", api_key="k", page_id=self.page.name)
-		runner.tree = WorkingTree(
+		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "children": [{"blockId": "k3x9abcde", "element": "h2", "innerHTML": "Hi"}]}
 		)
 		out = run_read_page(runner, {"ref": "@k3x9"})
@@ -204,7 +204,7 @@ class TestOpenPageContext(FrappeTestCase):
 		).insert(ignore_if_duplicate=True)
 		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name)
 
-		out = PageContext(runner.page_id).open_page_text(runner)
+		out = PageContext(runner.workspace).open_page_text(runner)
 
 		self.assertIn(f"id {page.name}", out)
 		self.assertIn("'Context Page'", out)
@@ -218,7 +218,7 @@ class TestOpenPageContext(FrappeTestCase):
 		from builder.ai.agent.tree import WorkingTree
 
 		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
-		runner.tree = WorkingTree(root)
+		runner.workspace.tree = WorkingTree(root)
 		return runner
 
 	def test_the_open_page_rides_in_with_the_request(self):
@@ -229,7 +229,7 @@ class TestOpenPageContext(FrappeTestCase):
 		}
 		runner = self.runner_on(root)
 
-		out = PageContext(runner.page_id).tree_text(runner)
+		out = PageContext(runner.workspace).tree_text(runner)
 
 		self.assertIn('@k3x9 h1 "Hi"', out)
 		self.assertNotIn("read_page('page-x') returns", out)
@@ -237,7 +237,7 @@ class TestOpenPageContext(FrappeTestCase):
 	def test_an_empty_page_brings_the_new_page_skill(self):
 		runner = self.runner_on({"blockId": "root", "element": "div", "children": []})
 
-		out = PageContext(runner.page_id).tree_text(runner)
+		out = PageContext(runner.workspace).tree_text(runner)
 
 		self.assertIn("new-page skill in full", out)
 		self.assertIn("new-page", runner.attached_skills)
@@ -246,7 +246,7 @@ class TestOpenPageContext(FrappeTestCase):
 		children = [{"blockId": f"b{i:08d}", "element": "p", "innerHTML": "x" * 400} for i in range(150)]
 		runner = self.runner_on({"blockId": "root", "element": "div", "children": children})
 
-		out = PageContext(runner.page_id).tree_text(runner)
+		out = PageContext(runner.workspace).tree_text(runner)
 
 		self.assertLess(len(out), FULL_CONTEXT_LIMIT)
 		self.assertIn("read_page('page-x') returns its outline", out)
@@ -264,7 +264,7 @@ class TestOpenPageContext(FrappeTestCase):
 		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name, canvas_theme="dark")
 
 		self.assertIn(
-			"viewing it in dark mode in the editor", PageContext(runner.page_id).open_page_text(runner)
+			"viewing it in dark mode in the editor", PageContext(runner.workspace).open_page_text(runner)
 		)
 
 	def test_resume_recovers_the_latest_theme(self):

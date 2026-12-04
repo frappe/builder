@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from builder.ai import markup
-from builder.ai.agent.context import render_page_context
+from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.selectors import design_digest, find_block, walk_blocks
 
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 
 def read_open_block(ctx: "AgentRunner", ref: str, show_image: bool) -> str:
-	root = ctx.page_root()
+	root = ctx.workspace.root if ctx.workspace else None
 	block = find_block(root, ref) if root else None
 	if block is None:
 		return f"No block found with ref {ref}."
@@ -84,7 +84,7 @@ def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 		)
 	if page_id == ctx.page_id:
 		parts = [
-			render_page_context(ctx.page_root(), ctx.selected_block_ids, ctx.style_sets),
+			render_page_context(ctx.workspace.root, ctx.selected_block_ids, ctx.style_sets),
 			render_scripts(page_id),
 			ctx.build_skill_context(),
 		]
