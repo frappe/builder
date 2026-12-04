@@ -24,6 +24,11 @@ class Card:
 
 
 class Workspace:
+	@property
+	def event_tags(self) -> dict:
+		"""Fields every event of the turn carries."""
+		return {}
+
 	def open(self, turn: "AgentRunner") -> None:
 		"""Take what the turn needs, such as a lock and a working copy."""
 

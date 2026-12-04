@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
@@ -18,15 +19,16 @@ class TestTurnEvents(FrappeTestCase):
 	def record(self):
 		return patch("frappe.publish_realtime", lambda event, message, **kw: self.sent.append(message))
 
-	def test_an_off_screen_turn_names_its_page_on_every_event(self):
-		events = TurnEvents("Administrator", None, "page-built", "page-open")
+	def test_every_event_carries_the_workspace_tags(self):
+		events = TurnEvents("Administrator", None, "page-open", {"build_page": {"page_id": "page-built"}})
 		with self.record():
 			events.emit("progress", message="Building")
 
 		self.assertEqual(self.sent[0]["build_page"]["page_id"], "page-built")
+		self.assertEqual(self.sent[0]["page_id"], "page-open")
 
 	def test_a_turn_on_the_open_page_names_no_page(self):
-		events = TurnEvents("Administrator", None, "page-open", "page-open")
+		events = TurnEvents("Administrator", None, "page-open", PageWorkspace("page-open").event_tags)
 		with self.record():
 			events.emit("progress", message="Thinking")
 

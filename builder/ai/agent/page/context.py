@@ -123,10 +123,10 @@ class PageContext(ContextProvider):
 			return ""
 		state = "live" if row.published else "staging" if row.staging else "draft"
 		route = "/" + (row.route or "").lstrip("/")
-		if turn.events.off_screen:
+		if self.workspace.off_screen:
 			return (
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
-				f"{state}. A new page the user approved. They have '{page_row(turn.events.open_page_id)['title']}' "
+				f"{state}. A new page the user approved. They have '{page_row(self.workspace.open_page_id)['title']}' "
 				"open in the editor, where this chat is, so they follow your progress here, not on a "
 				"canvas. Everything this turn applies to the working page except edit_other_page."
 			)

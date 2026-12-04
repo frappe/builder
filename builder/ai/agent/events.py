@@ -38,25 +38,20 @@ import time
 import frappe
 
 from builder.ai.agent import next_steps
-from builder.ai.agent.page_changes import page_row
-from builder.ai.agent.selectors import block_label
 
 EVENT_PREFIX = "ai_chat"
 
 
 class TurnEvents:
-	def __init__(self, user: str, session_id: str | None, page_id: str | None, open_page_id: str | None):
+	def __init__(self, user: str, session_id: str | None, page_id: str | None, tags: dict | None = None):
 		self.user = user
 		self.session_id = session_id
-		# The page this turn works on, and the one open in the user's editor, where the
-		# chat lives. They differ only while Bob builds a page the user approved.
+		# The page the chat is attached to, or None for a chat with no page. Its events go
+		# to that page's channel, else to the session's.
 		self.page_id = page_id
-		self.open_page_id = open_page_id or page_id
-		# The realtime channel: the page the chat is attached to.
-		self.channel = self.open_page_id or session_id
-		# The page an off-screen turn builds: every event names it, so the chat can
-		# show the whole turn as one line about that page.
-		self.build_page = page_row(page_id) if self.off_screen else None
+		self.channel = page_id or session_id
+		# Fields every event carries, from the workspace (Workspace.event_tags).
+		self.tags = tags or {}
 		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
 		# on the final message: what the model thought about, the tools it ran, and the
 		# narration it wrote between rounds — in the order they happened.
@@ -66,8 +61,6 @@ class TurnEvents:
 		self.step_starts: dict[int, float] = {}
 		# step id -> the past-tense label finish_step swaps in (see begin_activity).
 		self.step_done_summaries: dict[int, str] = {}
-		# The generate_page step while it runs, for off-screen progress (show_build_progress).
-		self.build_step: dict | None = None
 		# What the chat is currently showing as the live answer: the text streamed
 		# since the last round was committed. finish_turn compares against it so a
 		# summary already on screen isn't said twice.
@@ -75,36 +68,25 @@ class TurnEvents:
 		# The part of live_text streamed so far: it stops short of next-step tags.
 		self.live_shown = ""
 
-	@property
-	def off_screen(self) -> bool:
-		return bool(self.page_id and self.page_id != self.open_page_id)
-
 	def emit(self, suffix: str, *, after_commit: bool = False, page_id: str | None = None, **kwargs):
 		# The channel is the page (in-editor chat) or, page-less, the session (dashboard
 		# chat + sub-agent progress). Fixed at construction, see self.channel. A
-		# canvas event names the page it changes instead (emit_to_page).
+		# canvas event names the page it changes instead (PageWorkspace.emit_to_canvas).
 		#
 		# after_commit=True for any event whose handler READS what this turn just wrote
 		# (a reload, a refetch, the final transcript): frappe holds the emit until the
 		# transaction lands and drops it on rollback, so the client can never fetch
 		# state that doesn't exist yet. Live narration (stream/progress) emits at once.
-		page_id = page_id or self.open_page_id
+		page_id = page_id or self.page_id
 		event = f"{EVENT_PREFIX}_{suffix}"
 		if channel := page_id or self.channel:
 			event = f"{event}_{channel}"
-		if self.build_page:
-			kwargs["build_page"] = self.build_page
 		frappe.publish_realtime(
 			event,
-			{"page_id": page_id, "session_id": self.session_id, **kwargs},
+			{"page_id": page_id, "session_id": self.session_id, **kwargs, **self.tags},
 			user=self.user,
 			after_commit=after_commit,
 		)
-
-	def emit_to_page(self, suffix: str, **kwargs):
-		"""Canvas events reach the editor of the page they change, which is not the
-		chat's while Bob builds a page off-screen: the user's canvas never shows it."""
-		self.emit(suffix, page_id=self.page_id, **kwargs)
 
 	# --- answer text --------------------------------------------------------
 
@@ -179,14 +161,3 @@ class TurnEvents:
 			started=self.step_starts.pop(entry["id"], None),
 			summary=self.step_done_summaries.pop(entry["id"], entry.get("summary")),
 		)
-
-	def show_build_progress(self, blocks: list) -> None:
-		"""Off-screen there is no canvas to watch the page grow on, so the build step
-		names the section being written."""
-		if not (self.off_screen and self.build_step and blocks):
-			return
-		sections = [s for s in blocks[0].get("children") or [] if isinstance(s, dict)]
-		if not sections:
-			return
-		self.build_step["summary"] = f"Section {len(sections)}: {block_label(sections[-1])}"
-		self.emit("step", **self.build_step)

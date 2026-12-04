@@ -95,8 +95,8 @@ def emit_refetch(ctx: "AgentRunner", *resources: str) -> None:
 		# after_commit: the client re-READS these rows, so the emit must not outrun
 		# the round's commit (AgentRunner.checkpoint).
 		events.emit("refetch", resources=list(resources), after_commit=True)
-		if events.off_screen:
-			events.emit_to_page("refetch", resources=list(resources), after_commit=True)
+		if getattr(ctx.workspace, "off_screen", False):
+			ctx.workspace.emit_to_canvas(ctx, "refetch", resources=list(resources), after_commit=True)
 
 
 def clean_variable_id(raw: str) -> str:

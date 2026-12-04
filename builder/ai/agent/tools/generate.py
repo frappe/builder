@@ -32,12 +32,9 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> tuple[str, list[dict]]:
 	if missing := ctx.require_skill("new-page"):
 		return missing, []
 	ctx.clock.start_generation()
-	entry = ctx.events.build_step = ctx.events.begin_activity(
-		"generate_page", *generate_page.step_labels(ctx, args)
-	)
+	entry = ctx.events.begin_activity("generate_page", *generate_page.step_labels(ctx, args))
 	ctx.workspace.ensure_revert_snapshot()  # generation replaces the block tree
-	ops = generate_page_markup(ctx, args)
-	ctx.events.build_step = None
+	ops = generate_page_markup(ctx, args, entry)
 	ctx.events.end_activity(entry)
 	cut_short = AISession.notes_wanted_now(ctx.session_id)
 	if not ops:
