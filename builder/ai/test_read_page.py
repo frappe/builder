@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai.agent.context import FULL_CONTEXT_LIMIT, InitialPageContext, OpenPageContext
+from builder.ai.agent.context import FULL_CONTEXT_LIMIT, PageContext
 from builder.ai.agent.tools.query import (
 	MAX_PAGE_READS_PER_TURN,
 	layout_scaffold,
@@ -204,7 +204,7 @@ class TestOpenPageContext(FrappeTestCase):
 		).insert(ignore_if_duplicate=True)
 		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name)
 
-		out = OpenPageContext().text(runner)
+		out = PageContext(runner.page_id).open_page_text(runner)
 
 		self.assertIn(f"id {page.name}", out)
 		self.assertIn("'Context Page'", out)
@@ -229,7 +229,7 @@ class TestOpenPageContext(FrappeTestCase):
 		}
 		runner = self.runner_on(root)
 
-		out = InitialPageContext().text(runner)
+		out = PageContext(runner.page_id).tree_text(runner)
 
 		self.assertIn('@k3x9 h1 "Hi"', out)
 		self.assertNotIn("read_page('page-x') returns", out)
@@ -237,7 +237,7 @@ class TestOpenPageContext(FrappeTestCase):
 	def test_an_empty_page_brings_the_new_page_skill(self):
 		runner = self.runner_on({"blockId": "root", "element": "div", "children": []})
 
-		out = InitialPageContext().text(runner)
+		out = PageContext(runner.page_id).tree_text(runner)
 
 		self.assertIn("new-page skill in full", out)
 		self.assertIn("new-page", runner.attached_skills)
@@ -246,7 +246,7 @@ class TestOpenPageContext(FrappeTestCase):
 		children = [{"blockId": f"b{i:08d}", "element": "p", "innerHTML": "x" * 400} for i in range(150)]
 		runner = self.runner_on({"blockId": "root", "element": "div", "children": children})
 
-		out = InitialPageContext().text(runner)
+		out = PageContext(runner.page_id).tree_text(runner)
 
 		self.assertLess(len(out), FULL_CONTEXT_LIMIT)
 		self.assertIn("read_page('page-x') returns its outline", out)
@@ -263,7 +263,9 @@ class TestOpenPageContext(FrappeTestCase):
 		).insert(ignore_if_duplicate=True)
 		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name, canvas_theme="dark")
 
-		self.assertIn("viewing it in dark mode in the editor", OpenPageContext().text(runner))
+		self.assertIn(
+			"viewing it in dark mode in the editor", PageContext(runner.page_id).open_page_text(runner)
+		)
 
 	def test_resume_recovers_the_latest_theme(self):
 		from builder.ai.session import AISession
