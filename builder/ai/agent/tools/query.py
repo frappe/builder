@@ -527,15 +527,20 @@ def render_scripts(page_id: str) -> str:
 
 
 def describe_read_page(ctx, args: dict) -> tuple[str, str]:
-	"""Names the block or page read: "Read block: Hero"."""
+	"""Names the block or page read: "Read block: Hero", "Read page: About". It resolves
+	the page as run_read_page does, so a route or a title names the same page."""
 	if ref := args.get("ref"):
 		tree = getattr(ctx.workspace, "tree", None)
 		block = tree.resolve(ref) if tree else None
 		name = block_label(block) if block else ref
 		return f"Reading block: {name}", f"Read block: {name}"
-	if title := args.get("page_id") and frappe.db.get_value("Builder Page", args["page_id"], "page_title"):
-		return f"Reading page: {title}", f"Read page: {title}"
-	return "Reading another page", "Read another page"
+	page_id, _ = resolve_page_reference(args.get("page_id") or ctx.page_id or "")
+	if not page_id:
+		return "Reading another page", "Read another page"
+	if page_id == ctx.page_id:
+		return "Reading the page", "Read the page"
+	title = frappe.db.get_value("Builder Page", page_id, "page_title") or page_id
+	return f"Reading page: {title}", f"Read page: {title}"
 
 
 read_page = Tool(
