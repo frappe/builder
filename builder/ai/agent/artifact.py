@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from builder.ai import llm
+from builder.ai.agent.selectors import block_label
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
@@ -214,8 +215,10 @@ class PagePreview:
 	far, expanded here (the one parser) and streamed as a block tree, at most every
 	PREVIEW_INTERVAL seconds."""
 
-	def __init__(self, ctx: "AgentRunner"):
+	def __init__(self, ctx: "AgentRunner", step: dict):
 		self.ctx = ctx
+		# The generate_page step, which names the section being written off screen.
+		self.step = step
 		self.sent_at = 0.0
 		self.sent_upto = 0
 
@@ -229,12 +232,22 @@ class PagePreview:
 		if not blocks:
 			return
 		self.sent_at, self.sent_upto = time.monotonic(), cut
-		self.ctx.events.emit_to_page("stream", kind="page_blocks", blocks=blocks)
-		self.ctx.events.show_build_progress(blocks)
+		self.ctx.workspace.emit_to_canvas(self.ctx, "stream", kind="page_blocks", blocks=blocks)
+		self.show_build_progress(blocks)
 		save_stream_buffer(self.ctx, blocks)
 
+	def show_build_progress(self, blocks: list) -> None:
+		"""Off screen there is no canvas to watch the page grow on, so the build step
+		names the section being written."""
+		if not self.ctx.workspace.off_screen:
+			return
+		sections = [s for s in blocks[0].get("children") or [] if isinstance(s, dict)]
+		if sections:
+			self.step["summary"] = f"Section {len(sections)}: {block_label(sections[-1])}"
+			self.ctx.events.emit("step", **self.step)
 
-def generate_page_markup(ctx: "AgentRunner", args: dict) -> list[dict]:
+
+def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dict]:
 	"""Stream a complete page of markup on the heavy model, persist it to the page
 	(the server is authoritative), and return a `generate_page` client op carrying
 	the expanded block tree — the canvas applies that, so both sides share block ids.
@@ -286,12 +299,14 @@ def generate_page_markup(ctx: "AgentRunner", args: dict) -> list[dict]:
 		else:
 			messages.append({"role": "user", "content": build_text})
 
-	title = frappe.db.get_value("Builder Page", ctx.page_id, "page_title") if ctx.events.off_screen else None
+	title = (
+		frappe.db.get_value("Builder Page", ctx.page_id, "page_title") if ctx.workspace.off_screen else None
+	)
 	ctx.events.emit("progress", message=f"Building {title}…" if title else "Building the page…")
 
 	text = ""
 	finish_reason = None
-	preview = PagePreview(ctx)
+	preview = PagePreview(ctx, step)
 	stream = llm.complete(
 		ctx.model,  # heavy model — generation quality
 		messages,

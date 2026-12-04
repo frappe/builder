@@ -169,7 +169,12 @@ class AgentRunner:
 		self.user = user or frappe.session.user
 		self.workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
 		self.session_id = session_id
-		self.events = TurnEvents(self.user, session_id, page_id, open_page_id)
+		self.events = TurnEvents(
+			self.user,
+			session_id,
+			open_page_id or page_id,
+			self.workspace.event_tags if self.workspace else None,
+		)
 		self.context_providers = (
 			(PageContext(self.workspace), *CONTEXT_PROVIDERS) if self.workspace else CONTEXT_PROVIDERS
 		)
@@ -752,7 +757,7 @@ class AgentRunner:
 			if ops:
 				# The authoritative op replaces the throwaway streamed preview with
 				# the server's block tree (shared ids).
-				self.events.emit_to_page("tool_batch", operations=ops)
+				self.workspace.emit_to_canvas(self, "tool_batch", operations=ops)
 			return content
 		entry = (
 			None
@@ -773,7 +778,7 @@ class AgentRunner:
 				# script list / undo tracking — flagged so the canvas does NO DB work.
 				op["args"]["server_applied"] = True
 				self.applied_operations.append(op)
-				self.events.emit_to_page("tool_batch", operations=[op])
+				self.workspace.emit_to_canvas(self, "tool_batch", operations=[op])
 		return content
 
 	def commit_round_text(self, text: str, applied: list[dict]) -> None:
@@ -1106,8 +1111,6 @@ class AgentRunner:
 				"trace": self.trace,
 			},
 		}
-		if self.events.build_page:
-			final_metadata["buildPage"] = {**self.events.build_page, "built": bool(self.applied_operations)}
 		if self.plugins_written:
 			final_metadata["plugins"] = self.plugins_written
 		if self.web_sources:
