@@ -109,7 +109,7 @@ def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 	prefix = "abcdefgh"[(ctx.page_read_count - 1) % 8]
 	pending = " It includes the edits you prepared for it this turn." if held else ""
 	header = (
-		f"{label}: another page of this site. To change it, edit_page(page='{page_id}') with these "
+		f"{label}: another page of this site. To change it, edit_other_page(page='{page_id}') with these "
 		f"refs; such edits wait for the user's OK.{pending}"
 	)
 	parts = [

@@ -57,8 +57,11 @@ class ScriptedModel:
 
 	def __init__(self, *rounds):
 		self.rounds = list(rounds)
+		self.messages = []
 
 	def __call__(self, *args, **kwargs):
+		# the loop's conversation, as the model was last sent it
+		self.messages = args[1] if len(args) > 1 else []
 		step = self.rounds.pop(0)
 		if isinstance(step, BaseException):
 			raise step
@@ -197,8 +200,9 @@ class TestPageChangesInATurn(FrappeTestCase):
 			**runner_kwargs,
 		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
+		self.model = ScriptedModel(*rounds)
 		with (
-			patch.object(llm, "complete_with_tools", ScriptedModel(*rounds)),
+			patch.object(llm, "complete_with_tools", self.model),
 			patch("frappe.publish_realtime", record),
 			patch.object(AgentRunner, "maybe_name_session"),
 		):
@@ -210,7 +214,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 
 	def test_a_turn_ends_with_one_card_for_its_other_page_edits(self):
 		self.run_turn(
-			[("edit_page", {"page": f"mpt-about-{self.tag}", "ops": '@abouthead2 "Our story"'})],
+			[("edit_other_page", {"page": f"mpt-about-{self.tag}", "ops": '@abouthead2 "Our story"'})],
 			"I've prepared the new heading for About; apply it below.",
 		)
 
@@ -222,13 +226,22 @@ class TestPageChangesInATurn(FrappeTestCase):
 		)
 		self.assertEqual(card["metadata"]["payload"]["pages"][0]["page_id"], self.other)
 		self.assertIn(f"“About” (/mpt-about-{self.tag}): Change “About us” to “Our story”", card["content"])
-		steps = [m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_page"]
+		steps = [m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_other_page"]
 		self.assertEqual(steps[0]["summary"], "Preparing changes to About")
 		self.assertEqual(steps[-1]["summary"], "Prepared for About: Change “About us” to “Our story”")
 		self.assertFalse([e for e, _ in self.events if e.startswith("ai_chat_tool_batch")])
+		self.assertNotIn("revertSnapshot", reply["metadata"])
+
+	def test_an_edit_held_for_the_working_page_is_sent_back_to_edit_page(self):
+		self.run_turn([("edit_other_page", {"page": self.open_page, "ops": '@homehead2 "Hello"'})], "Done.")
+
+		self.assertEqual(texts(self.open_page)["homehead2"], "Welcome")
+		results = [m["content"] for m in self.model.messages if m["role"] == "tool"]
+		self.assertIn("Change it with edit_page", results[0])
+		self.assertNotIn("kind", self.messages()[-1]["metadata"])
 
 	def test_the_editors_changed_blocks_land_on_the_reply_not_the_card(self):
-		self.run_turn([("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
+		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
 
 		AISession.get(self.session_id).update_last_assistant_metadata({"affectedBlocks": [{"block_id": "x"}]})
 
@@ -238,7 +251,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 
 	def test_a_stopped_turn_says_its_held_edits_were_not_applied(self):
 		self.run_turn(
-			[("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], CancelledError()
+			[("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], CancelledError()
 		)
 
 		last = self.messages()[-1]
@@ -254,7 +267,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertIn("FAILED: this turn prepared changes to other pages", declined)
 
 	def test_confirming_the_card_applies_it_and_lists_each_page(self):
-		self.run_turn([("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
+		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
 		card = self.messages()[-1]
 
 		with patch("frappe.enqueue") as enqueue:
@@ -269,7 +282,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Builder AI Message", card["id"], "status"), "action_applied")
 
 	def test_skipping_the_card_changes_nothing_and_starts_no_turn(self):
-		self.run_turn([("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
+		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
 
 		with patch("frappe.enqueue") as enqueue:
 			result = confirm_pending_settings(self.messages()[-1]["id"], "skip")
@@ -349,7 +362,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 
 		with patch("builder.ai.api.queue_page_build") as queue:
 			self.run_turn(
-				[("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})],
+				[("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})],
 				"Built it, and the About heading waits for your OK.",
 				next_builds=builds,
 			)
