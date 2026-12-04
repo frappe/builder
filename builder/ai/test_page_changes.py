@@ -226,7 +226,9 @@ class TestPageChangesInATurn(FrappeTestCase):
 		)
 		self.assertEqual(card["metadata"]["payload"]["pages"][0]["page_id"], self.other)
 		self.assertIn(f"“About” (/mpt-about-{self.tag}): Change “About us” to “Our story”", card["content"])
-		steps = [m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_other_page"]
+		steps = [
+			m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_other_page"
+		]
 		self.assertEqual(steps[0]["summary"], "Preparing changes to About")
 		self.assertEqual(steps[-1]["summary"], "Prepared for About: Change “About us” to “Our story”")
 		self.assertFalse([e for e, _ in self.events if e.startswith("ai_chat_tool_batch")])
