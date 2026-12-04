@@ -759,11 +759,7 @@ class AgentRunner:
 				# the server's block tree (shared ids).
 				self.workspace.emit_to_canvas(self, "tool_batch", operations=ops)
 			return content
-		entry = (
-			None
-			if tool.has_own_step
-			else self.events.begin_activity(tool.name, *tool.step_labels(self, op["args"]))
-		)
+		entry = self.events.begin_activity(tool.name, *tool.step_labels(self, op["args"]))
 		refusal = self.workspace and self.workspace.before_tool(self, tool)
 		content = refusal or self.run_handler(tool, op)
 		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):

@@ -234,6 +234,15 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertFalse([e for e, _ in self.events if e.startswith("ai_chat_tool_batch")])
 		self.assertNotIn("revertSnapshot", reply["metadata"])
 
+	def test_an_edit_to_another_page_that_changes_nothing_says_so(self):
+		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@nosuch "Our story"'})], "Ready.")
+
+		steps = [
+			m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_other_page"
+		]
+		self.assertEqual(steps[-1]["summary"], "No changes landed on About")
+		self.assertNotEqual(self.messages()[-1]["metadata"].get("kind"), "page_changes")
+
 	def test_an_edit_held_for_the_working_page_is_sent_back_to_edit_page(self):
 		self.run_turn([("edit_other_page", {"page": self.open_page, "ops": '@homehead2 "Hello"'})], "Done.")
 

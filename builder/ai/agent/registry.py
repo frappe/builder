@@ -60,10 +60,9 @@ class Tool:
 	# speaks the tool API ("Get doctype schema"), not the user's words.
 	label: tuple[str, str] | None = None
 	# describe(ctx, args) -> (running, done) | None: the step's line when it depends on the
-	# call ("Read block: Hero"). None falls back to label.
+	# call ("Read block: Hero"). None falls back to label. A handler whose result decides
+	# the line sets it with ctx.events.set_done_summary.
 	describe: Callable | None = None
-	# The handler writes its own step line, so the loop writes none.
-	has_own_step: bool = False
 	# For a tool the user approves first: Bob's turn calls only this, and the handler runs on Apply.
 	# It returns a PendingAction to ask, a text for Bob, or None when no approval is needed.
 	needs_approval: Callable[[Any, dict], "PendingAction | str | None"] | None = None
