@@ -2,8 +2,6 @@
 page: the loop applies it to the WorkingTree and mirrors the accepted ops to the canvas.
 edit_other_page changes another page: the edit waits for the user's OK on a card."""
 
-import time
-
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
@@ -22,24 +20,26 @@ EDIT_OPS_DOC = (
 )
 
 
+def describe_edit_other_page(ctx, args: dict) -> tuple[str, str]:
+	"""Names the page, since none of the edit shows on the canvas. The handler swaps in
+	what changed once the edit applies."""
+	page_id, _ = resolve_page_reference(str(args.get("page") or ""))
+	title = page_row(page_id)["title"] if page_id else "another page"
+	return f"Preparing changes to {title}", f"No changes landed on {title}"
+
+
 def hold_other_page_edit(ctx, args: dict) -> str:
-	"""Check an edit to another page against it and hold it for the user's OK. The
-	step names the page and what changes, since none of it shows on the canvas."""
+	"""Check an edit to another page against it and hold it for the user's OK."""
 	page_id, why = resolve_page_reference(str(args.get("page") or ""))
 	if not page_id:
 		return f"FAILED: {why}. Nothing was changed."
 	if page_id == ctx.page_id:
 		return "FAILED: that is your working page. Change it with edit_page. Nothing was changed."
-	title = page_row(page_id)["title"]
-	step = ctx.events.add_step(
-		"tool", tool="edit_other_page", summary=f"Preparing changes to {title}", status="running"
-	)
-	started = time.monotonic()
 	content, changes = ctx.workspace.page_changes.edit(page_id, args.get("ops") or "", ctx.style_sets)
 	if "FAILED" in content:
 		ctx.tool_failures.append(f"edit_other_page({page_id}): {content}")
-	summary = f"Prepared for {title}: {'; '.join(changes)}" if changes else f"No changes landed on {title}"
-	ctx.events.finish_step(step, started=started, summary=summary)
+	if changes:
+		ctx.events.set_done_summary(f"Prepared for {page_row(page_id)['title']}: {'; '.join(changes)}")
 	return content
 
 
@@ -72,7 +72,7 @@ edit_page = Tool(
 
 edit_other_page = Tool(
 	name="edit_other_page",
-	has_own_step=True,
+	describe=describe_edit_other_page,
 	side="server",
 	description=(
 		"Change another page of this site with an edit_page script, using refs from a read_page "

@@ -34,6 +34,15 @@ class TestTurnEvents(FrappeTestCase):
 
 		self.assertNotIn("build_page", self.sent[0])
 
+	def test_a_handler_reports_what_its_call_did(self):
+		events = TurnEvents("Administrator", None, "page-open")
+		with self.record():
+			entry = events.begin_activity("search_images", "Searching for photos", "Searched for photos")
+			events.set_done_summary("Found 12 photos")
+			events.end_activity(entry)
+
+		self.assertEqual([m["summary"] for m in self.sent], ["Searching for photos", "Found 12 photos"])
+
 	def test_a_retry_takes_the_streamed_text_off_the_screen(self):
 		events = TurnEvents("Administrator", None, "page-open", None)
 		with self.record():
@@ -70,5 +79,5 @@ class TestStepLabels(FrappeTestCase):
 		as_steps = [registry.get(name) for name in registry.names()]
 		as_steps = [t for t in as_steps if t.side == "server" or t.name in SCRIPT_TWIN_TOOLS]
 
-		unnamed = [t.name for t in as_steps if not (t.label or t.describe or t.has_own_step)]
+		unnamed = [t.name for t in as_steps if not (t.label or t.describe)]
 		self.assertEqual(unnamed, [])

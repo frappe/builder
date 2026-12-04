@@ -61,6 +61,8 @@ class TurnEvents:
 		self.step_starts: dict[int, float] = {}
 		# step id -> the past-tense label finish_step swaps in (see begin_activity).
 		self.step_done_summaries: dict[int, str] = {}
+		# The tool step running now, whose handler may report what the call did.
+		self.activity: dict | None = None
 		# What the chat is currently showing as the live answer: the text streamed
 		# since the last round was committed. finish_turn compares against it so a
 		# summary already on screen isn't said twice.
@@ -151,11 +153,18 @@ class TurnEvents:
 		entry = self.add_step("tool", tool=tool_name, summary=running, status="running")
 		self.step_starts[entry["id"]] = time.monotonic()
 		self.step_done_summaries[entry["id"]] = done
+		self.activity = entry
 		return entry
+
+	def set_done_summary(self, summary: str) -> None:
+		"""For a handler whose result decides the step's line: "Prepared for About: …"."""
+		if self.activity:
+			self.step_done_summaries[self.activity["id"]] = summary
 
 	def end_activity(self, entry: dict | None) -> None:
 		if entry is None:
 			return
+		self.activity = None
 		self.finish_step(
 			entry,
 			started=self.step_starts.pop(entry["id"], None),
