@@ -105,7 +105,8 @@ const sameAction = (a: AITurnStep, b: AITurnStep) =>
 
 /** The page an edit to another page is held for: "Prepared for About: …". */
 function otherPage(step: AITurnStep): string {
-	if (step.tool !== "edit_page") return "";
+	// chats from before edit_other_page stored these steps as edit_page
+	if (step.tool !== "edit_other_page" && step.tool !== "edit_page") return "";
 	return step.summary?.match(/^(?:Prepared for|Preparing changes to) (.+?)(?::|$)/)?.[1] || "";
 }
 
@@ -172,6 +173,7 @@ const TOOL_ICONS: Record<string, string> = {
 	set_home_page: "lucide-home",
 	publish_page: "lucide-cloud-upload",
 	edit_page: "lucide-file-pen-line",
+	edit_other_page: "lucide-file-pen-line",
 	create_page: "lucide-file-plus",
 };
 

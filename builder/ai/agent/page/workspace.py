@@ -2,17 +2,15 @@
 snapshot, and the client ops the model applies to it. Edits to other pages and new
 pages wait for the user's OK on a card at the end of the turn (page_changes.py)."""
 
-import time
 from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai import locks
 from builder.ai.agent.edits import EditScript
-from builder.ai.agent.page_changes import PageChanges, page_row
+from builder.ai.agent.page_changes import PageChanges
 from builder.ai.agent.tree import WorkingTree
-from builder.ai.agent.workspace import TurnBlocked, Workspace
-from builder.ai.session import AISession
+from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 if TYPE_CHECKING:
@@ -113,36 +111,6 @@ class PageWorkspace(Workspace):
 			self.save_draft()
 		return results, applied
 
-	def is_held(self, op: dict) -> bool:
-		"""An edit_page call that names another page. Its target is resolved once per call."""
-		if "target" not in op:
-			from builder.ai.agent.tools.query import resolve_page_reference
-
-			ref = str(op["args"].get("page") or "").strip() if op["tool_name"] == "edit_page" else ""
-			target = resolve_page_reference(ref) if ref else (self.page_id, "")
-			op["target"] = None if target[0] == self.page_id else target
-		return op["target"] is not None
-
-	def hold(self, turn: "AgentRunner", op: dict) -> str:
-		"""Check an edit to another page against it and hold it for the user's OK. The
-		step names the page and what changes, since none of it shows on the canvas."""
-		page_id, why = op["target"]
-		if not page_id:
-			return f"FAILED: {why}. Nothing was changed."
-		title = page_row(page_id)["title"]
-		step = turn.events.add_step(
-			"tool", tool="edit_page", summary=f"Preparing changes to {title}", status="running"
-		)
-		started = time.monotonic()
-		content, changes = self.page_changes.edit(page_id, op["args"].get("ops") or "", turn.style_sets)
-		if "FAILED" in content:
-			turn.tool_failures.append(f"edit_page({page_id}): {content}")
-		summary = (
-			f"Prepared for {title}: {'; '.join(changes)}" if changes else f"No changes landed on {title}"
-		)
-		turn.events.finish_step(step, started=started, summary=summary)
-		return content
-
 	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
 		if tool.side == "terminal" and self.page_changes:
 			return (
@@ -179,14 +147,21 @@ class PageWorkspace(Workspace):
 		self.save_draft()
 		return ops
 
-	def reply_text(self, turn: "AgentRunner", text: str, status: str) -> str:
+	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""A turn that ends early drops its held changes, and says so. One that completes
-		without a reply lets the held changes speak for it."""
+		lets the held changes speak for a missing reply, and ends on their card. Approved
+		pages still to build wait for the card's answer, since a build turn that starts
+		now would put the card out of reach."""
+		metadata = self.reply_metadata(turn)
 		if not self.page_changes:
-			return text
+			return text, metadata, None
 		if status != "complete":
-			return text + self.page_changes.dropped_note()
-		return text or self.page_changes.reply()
+			return text + self.page_changes.dropped_note(), metadata, None
+		card = Card(
+			self.page_changes.card_text(),
+			{"kind": "page_changes", "payload": self.page_changes.payload(), "next_builds": self.next_builds},
+		)
+		return text or self.page_changes.reply(), metadata, card
 
 	def reply_metadata(self, turn: "AgentRunner") -> dict:
 		"""How the turn left the page, for the chat's next turn to tell what changed since,
@@ -199,27 +174,10 @@ class PageWorkspace(Workspace):
 		return metadata
 
 	def after_reply(self, turn: "AgentRunner") -> None:
-		"""The card comes after the reply, so it is the chat's last message: only that one
-		takes a click. Approved pages still to build wait for its answer, since a build
-		turn that starts now would put the card out of reach. Without a card, this turn
-		hands on the rest of the builds."""
+		"""Without a card, this turn hands on the rest of the approved builds."""
 		from builder.ai.api import queue_page_build
 
-		if self.page_changes:
-			AISession.try_append_message(
-				turn.session_id,
-				"assistant",
-				self.page_changes.card_text(),
-				message_type="clarification",
-				task_type="agent",
-				metadata={
-					"status": "pending_action",
-					"kind": "page_changes",
-					"payload": self.page_changes.payload(),
-					"next_builds": self.next_builds,
-				},
-			)
-		elif self.next_builds:
+		if self.next_builds and not self.page_changes:
 			queue_page_build(turn.session_id, self.next_builds, turn.user)
 
 	@property

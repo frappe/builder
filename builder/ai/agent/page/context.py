@@ -130,7 +130,7 @@ class PageContext(ContextProvider):
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
 				f"{state}. A new page the user approved. They have '{page_row(turn.events.open_page_id)['title']}' "
 				"open in the editor, where this chat is, so they follow your progress here, not on a "
-				"canvas. Everything this turn applies to the working page unless edit_page names another."
+				"canvas. Everything this turn applies to the working page except edit_other_page."
 			)
 		context = (
 			f"Open page: '{row.page_title or self.page_id}' — id {self.page_id}, route {route}, {state}."

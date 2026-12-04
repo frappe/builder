@@ -245,6 +245,7 @@ const TOOL_TONES: Record<string, string> = {
 	extract_component: GREEN,
 	set_design_token: GREEN,
 	edit_page: AMBER,
+	edit_other_page: AMBER,
 	update_script: AMBER,
 	edit_component: AMBER,
 	set_page_settings: AMBER,

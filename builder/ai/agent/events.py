@@ -43,8 +43,9 @@ from builder.ai.agent.page_changes import page_row
 EVENT_PREFIX = "ai_chat"
 
 # Tools that already surface as their own card in the chat (clarify question, plan,
-# task group) — no activity line for them.
-ACTIVITY_SILENT = frozenset({"present_ui"})
+# task group) — no activity line for them. An edit to another page writes its own step,
+# with what it changes.
+ACTIVITY_SILENT = frozenset({"present_ui", "edit_other_page"})
 
 # The DocTypes the agent reads to understand the site it's working in. These are
 # Frappe's internal names — "Read Builder Token" means nothing to someone who just
