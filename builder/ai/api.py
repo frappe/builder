@@ -293,7 +293,7 @@ def cancel(session_id: str):
 	next stream chunk. The loop closes the LLM stream — Anthropic / OpenRouter
 	stop billing for further tokens once the connection drops."""
 	from builder.ai import locks
-	from builder.ai.agent.loop import EVENT_PREFIX
+	from builder.ai.agent.events import EVENT_PREFIX
 
 	if not session_id:
 		return {"status": "ok"}

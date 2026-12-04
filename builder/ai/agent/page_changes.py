@@ -335,7 +335,7 @@ def apply_page_edit(item: dict) -> dict:
 def sync_open_editors(page_id: str, root: dict) -> None:
 	"""An editor with this page open mirrors it, so its autosave can't write its
 	older copy back over the change."""
-	from builder.ai.agent.loop import EVENT_PREFIX
+	from builder.ai.agent.events import EVENT_PREFIX
 
 	frappe.publish_realtime(
 		f"{EVENT_PREFIX}_tool_batch_{page_id}",

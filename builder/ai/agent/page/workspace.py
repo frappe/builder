@@ -109,7 +109,7 @@ class PageWorkspace(Workspace):
 			# after_commit: an op can reference a doc this round created (a component
 			# extract). Mirrored early, the canvas fetches it before the checkpoint
 			# commit lands and caches a Missing placeholder.
-			turn.emit_to_page("tool_batch", operations=applied, after_commit=True)
+			turn.events.emit_to_page("tool_batch", operations=applied, after_commit=True)
 			self.save_draft()
 		return results, applied
 
@@ -130,7 +130,7 @@ class PageWorkspace(Workspace):
 		if not page_id:
 			return f"FAILED: {why}. Nothing was changed."
 		title = page_row(page_id)["title"]
-		step = turn.add_step(
+		step = turn.events.add_step(
 			"tool", tool="edit_page", summary=f"Preparing changes to {title}", status="running"
 		)
 		started = time.monotonic()
@@ -140,7 +140,7 @@ class PageWorkspace(Workspace):
 		summary = (
 			f"Prepared for {title}: {'; '.join(changes)}" if changes else f"No changes landed on {title}"
 		)
-		turn.finish_step(step, started=started, summary=summary)
+		turn.events.finish_step(step, started=started, summary=summary)
 		return content
 
 	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
@@ -175,7 +175,7 @@ class PageWorkspace(Workspace):
 				# (editor + published alike).
 				op["args"]["blocks"] = page_writer.normalize_component_instances(op["args"]["blocks"])
 				self.tree.root = op["args"]["blocks"]
-		turn.emit_to_page("tool_batch", operations=ops)
+		turn.events.emit_to_page("tool_batch", operations=ops)
 		self.save_draft()
 		return ops
 
@@ -194,7 +194,7 @@ class PageWorkspace(Workspace):
 		metadata = {"pageMarks": {self.page_id: self.saved_mark}} if self.tree else {}
 		# Revert restores onto the open canvas, and a page built off screen isn't on it.
 		# A chat goes on across pages, and a snapshot only restores onto its own.
-		if self.revert_snapshot and not turn.build_page:
+		if self.revert_snapshot and not turn.events.build_page:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
 		return metadata
 
