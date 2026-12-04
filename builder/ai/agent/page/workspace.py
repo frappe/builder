@@ -8,7 +8,7 @@ import frappe
 
 from builder.ai import locks
 from builder.ai.agent.edits import EditScript
-from builder.ai.agent.page_changes import PageChanges
+from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
@@ -38,8 +38,14 @@ SNAPSHOT_TOOLS = frozenset(
 class PageWorkspace(Workspace):
 	def __init__(self, page_id: str, open_page_id: str | None = None, next_builds: list[dict] | None = None):
 		self.page_id = page_id
+		# The page open in the user's editor, where the chat lives. It differs from page_id
+		# only while Bob builds a page the user approved, off screen.
+		self.open_page_id = open_page_id or page_id
+		# The page an off-screen turn builds: every event names it, so the chat can show the
+		# whole turn as one line about that page.
+		self.build_page = page_row(page_id) if self.off_screen else None
 		# New pages go in the folder of the page open in the editor.
-		folder = frappe.db.get_value("Builder Page", open_page_id or page_id, "project_folder")
+		folder = frappe.db.get_value("Builder Page", self.open_page_id, "project_folder")
 		self.page_changes = PageChanges(folder)
 		# New pages the user approved that are still to build, one turn each.
 		self.next_builds = next_builds or []
@@ -53,6 +59,19 @@ class PageWorkspace(Workspace):
 		self.revert_snapshot: str | None = None
 		# Client ops a server tool queued mid-handler (extract_component's new page tree).
 		self.queued_ops: list[dict] = []
+
+	@property
+	def off_screen(self) -> bool:
+		return self.page_id != self.open_page_id
+
+	@property
+	def event_tags(self) -> dict:
+		return {"build_page": self.build_page} if self.build_page else {}
+
+	def emit_to_canvas(self, turn: "AgentRunner", suffix: str, **kwargs) -> None:
+		"""Canvas events reach the editor of the page they change, which is not the chat's
+		while Bob builds a page off screen: the user's canvas never shows it."""
+		turn.events.emit(suffix, page_id=self.page_id, **kwargs)
 
 	@property
 	def root(self) -> dict | None:
@@ -107,7 +126,7 @@ class PageWorkspace(Workspace):
 			# after_commit: an op can reference a doc this round created (a component
 			# extract). Mirrored early, the canvas fetches it before the checkpoint
 			# commit lands and caches a Missing placeholder.
-			turn.events.emit_to_page("tool_batch", operations=applied, after_commit=True)
+			self.emit_to_canvas(turn, "tool_batch", operations=applied, after_commit=True)
 			self.save_draft()
 		return results, applied
 
@@ -143,7 +162,7 @@ class PageWorkspace(Workspace):
 				# (editor + published alike).
 				op["args"]["blocks"] = page_writer.normalize_component_instances(op["args"]["blocks"])
 				self.tree.root = op["args"]["blocks"]
-		turn.events.emit_to_page("tool_batch", operations=ops)
+		self.emit_to_canvas(turn, "tool_batch", operations=ops)
 		self.save_draft()
 		return ops
 
@@ -153,6 +172,8 @@ class PageWorkspace(Workspace):
 		pages still to build wait for the card's answer, since a build turn that starts
 		now would put the card out of reach."""
 		metadata = self.reply_metadata(turn)
+		if status == "complete" and self.build_page:
+			metadata["buildPage"] = {**self.build_page, "built": bool(turn.applied_operations)}
 		if not self.page_changes:
 			return text, metadata, None
 		if status != "complete":
@@ -169,7 +190,7 @@ class PageWorkspace(Workspace):
 		metadata = {"pageMarks": {self.page_id: self.saved_mark}} if self.tree else {}
 		# Revert restores onto the open canvas, and a page built off screen isn't on it.
 		# A chat goes on across pages, and a snapshot only restores onto its own.
-		if self.revert_snapshot and not turn.events.build_page:
+		if self.revert_snapshot and not self.build_page:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
 		return metadata
 

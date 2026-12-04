@@ -5,6 +5,10 @@ They walk the native block dict (element / blockId / children / …), the shape
 from collections.abc import Iterator
 
 
+def block_label(block: dict) -> str:
+	return block.get("blockName") or f"<{block.get('element') or 'div'}>"
+
+
 def walk_blocks(root: dict, depth: int = 0) -> Iterator[tuple[dict, int]]:
 	"""Yield (block, depth) for the root and every descendant, depth-first."""
 	if not isinstance(root, dict):

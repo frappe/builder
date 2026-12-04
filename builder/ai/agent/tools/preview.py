@@ -344,6 +344,7 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 
 preview_page = Tool(
 	name="preview_page",
+	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
 	handler=run_preview_page,
 	description=(

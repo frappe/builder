@@ -311,6 +311,7 @@ def run_research(ctx: "AgentRunner", args: dict) -> str:
 
 read_url = Tool(
 	name="read_url",
+	label=("Reading a web page", "Read a web page"),
 	side="server",
 	handler=run_read_url,
 	description=(
@@ -340,6 +341,7 @@ read_url = Tool(
 
 research = Tool(
 	name="research",
+	label=("Researching online", "Researched online"),
 	side="server",
 	handler=run_research,
 	available=can_research,

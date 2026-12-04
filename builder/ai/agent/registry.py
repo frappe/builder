@@ -56,8 +56,13 @@ class Tool:
 	# A skill-bound tool is offered only once its skill is in the model's context:
 	# rarely used schemas stay off the rounds that never need them.
 	skill: str | None = None
-	# The step's line in the chat, (while running, once done), as in loop.TOOL_LABELS
+	# The step's line in the chat, (while running, once done). The fallback, the tool's name,
+	# speaks the tool API ("Get doctype schema"), not the user's words.
 	label: tuple[str, str] | None = None
+	# describe(ctx, args) -> (running, done) | None: the step's line when it depends on the
+	# call ("Read block: Hero"). None falls back to label. A handler whose result decides
+	# the line sets it with ctx.events.set_done_summary.
+	describe: Callable | None = None
 	# For a tool the user approves first: Bob's turn calls only this, and the handler runs on Apply.
 	# It returns a PendingAction to ask, a text for Bob, or None when no approval is needed.
 	needs_approval: Callable[[Any, dict], "PendingAction | str | None"] | None = None
@@ -69,6 +74,14 @@ class Tool:
 		# only a terminal tool ends the turn, which a card needs
 		if self.needs_approval and self.side != "terminal":
 			raise ValueError(f"{self.name} has needs_approval, so its side must be terminal")
+
+	def step_labels(self, ctx: "AgentRunner", args: dict) -> tuple[str, str]:
+		"""The step's line in the chat, while running and once done. Written for someone who
+		asked for a web page, not someone who knows the tool API."""
+		if self.describe and (labels := self.describe(ctx, args or {})):
+			return labels
+		readable = self.name.replace("_", " ").capitalize()
+		return self.label or (readable, readable)
 
 	def schema(self) -> dict:
 		return {

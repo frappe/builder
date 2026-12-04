@@ -234,6 +234,15 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertFalse([e for e, _ in self.events if e.startswith("ai_chat_tool_batch")])
 		self.assertNotIn("revertSnapshot", reply["metadata"])
 
+	def test_an_edit_to_another_page_that_changes_nothing_says_so(self):
+		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@nosuch "Our story"'})], "Ready.")
+
+		steps = [
+			m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_other_page"
+		]
+		self.assertEqual(steps[-1]["summary"], "No changes landed on About")
+		self.assertNotEqual(self.messages()[-1]["metadata"].get("kind"), "page_changes")
+
 	def test_an_edit_held_for_the_working_page_is_sent_back_to_edit_page(self):
 		self.run_turn([("edit_other_page", {"page": self.open_page, "ops": '@homehead2 "Hello"'})], "Done.")
 
@@ -323,10 +332,10 @@ class TestPageChangesInATurn(FrappeTestCase):
 		with patch(
 			"frappe.publish_realtime", lambda event, message, **kw: self.events.append((event, message))
 		):
-			runner.events.emit_to_page("tool_batch", operations=[])
+			runner.workspace.emit_to_canvas(runner, "tool_batch", operations=[])
 			runner.events.emit("step", id=0)
 
-		self.assertTrue(runner.events.off_screen)
+		self.assertTrue(runner.workspace.off_screen)
 		self.assertEqual(
 			[(e, m["page_id"]) for e, m in self.events],
 			[
@@ -350,6 +359,25 @@ class TestPageChangesInATurn(FrappeTestCase):
 			[f"ai_chat_refetch_{self.open_page}", f"ai_chat_refetch_{new_page}"],
 		)
 		self.assertIn("Working page: 'Careers'", PageContext(runner.workspace).open_page_text(runner))
+
+	def test_a_build_turn_names_its_page_on_every_event_and_on_its_reply(self):
+		new_page = make_page("Careers", f"mpt-tags-{self.tag}", [heading("careerhead3", "Careers")])
+		runner = AgentRunner(
+			"build", "m", "k", page_id=new_page, open_page_id=self.open_page, session_id=self.session_id
+		)
+		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
+		model = ScriptedModel([("edit_page", {"ops": '@careerhead3 "Join us"'})], "Built it.")
+		with (
+			patch.object(llm, "complete_with_tools", model),
+			patch("frappe.publish_realtime", record),
+			patch.object(AgentRunner, "maybe_name_session"),
+		):
+			runner.run()
+
+		chat = [m for e, m in self.events if e.startswith("ai_chat_")]
+		self.assertEqual({m.get("build_page", {}).get("page_id") for m in chat}, {new_page})
+		build = self.messages()[-1]["metadata"]["buildPage"]
+		self.assertEqual((build["page_id"], build["built"]), (new_page, True))
 
 	def test_a_build_turn_hands_on_the_next_approved_page(self):
 		builds = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]

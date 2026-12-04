@@ -95,8 +95,8 @@ def emit_refetch(ctx: "AgentRunner", *resources: str) -> None:
 		# after_commit: the client re-READS these rows, so the emit must not outrun
 		# the round's commit (AgentRunner.checkpoint).
 		events.emit("refetch", resources=list(resources), after_commit=True)
-		if events.off_screen:
-			events.emit_to_page("refetch", resources=list(resources), after_commit=True)
+		if getattr(ctx.workspace, "off_screen", False):
+			ctx.workspace.emit_to_canvas(ctx, "refetch", resources=list(resources), after_commit=True)
 
 
 def clean_variable_id(raw: str) -> str:
@@ -235,6 +235,7 @@ def request_edit_global_settings(ctx: "AgentRunner", args: dict) -> PendingActio
 
 set_page_settings_tool = Tool(
 	name="set_page_settings",
+	label=("Updating page settings", "Updated page settings"),
 	side="server",
 	description="Update the current page's SEO/meta and page-level settings (title, URL route, meta description, meta image, canonical URL, language, custom head/body HTML, disable indexing). Applies immediately.",
 	parameters={
@@ -263,8 +264,17 @@ set_page_settings_tool = Tool(
 	handler=set_page_settings,
 )
 
+
+def describe_set_design_token(ctx, args: dict) -> tuple[str, str]:
+	# The argument is token_name: reading `name` made every token read "Set theme variable".
+	if token := args.get("token_name") or args.get("id"):
+		return f"Setting token: {token}", f"Set token: {token}"
+	return "Setting a theme variable", "Set theme variable"
+
+
 set_design_token_tool = Tool(
 	name="set_design_token",
+	describe=describe_set_design_token,
 	side="server",
 	description=(
 		"Create or update a design token (Builder Token) — the site's design system. "
@@ -302,6 +312,7 @@ set_design_token_tool = Tool(
 
 set_home_page_tool = Tool(
 	name="set_home_page",
+	label=("Setting the home page", "Set the home page"),
 	side="terminal",
 	description="Propose making a route the site's home page (served at /). SENSITIVE — ends your turn and asks the user to confirm before changing the global setting.",
 	parameters={
@@ -313,8 +324,16 @@ set_home_page_tool = Tool(
 	needs_approval=request_set_home_page,
 )
 
+
+def describe_publish_page(ctx, args: dict) -> tuple[str, str]:
+	count = len(args.get("pages") or [])
+	what = f"{count} pages" if count > 1 else "the page"
+	return f"Publishing {what}", f"Published {what}"
+
+
 publish_page_tool = Tool(
 	name="publish_page",
+	describe=describe_publish_page,
 	side="server",
 	description=(
 		"Publish pages, as the editor's Publish button does: each page's current draft goes live at its "
@@ -351,6 +370,7 @@ publish_page_tool = Tool(
 
 edit_global_settings_tool = Tool(
 	name="edit_global_settings",
+	label=("Updating site settings", "Updated site settings"),
 	side="terminal",
 	description="Propose site-wide code that loads on EVERY page: global script (JS), style (CSS), head_html, body_html. SENSITIVE — ends your turn and asks the user to confirm before applying.",
 	parameters={
