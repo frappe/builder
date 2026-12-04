@@ -422,9 +422,26 @@ class AISession:
 		when another turn is still running."""
 		return locks.acquire(locks.session_key(session_id), ttl)
 
-	@staticmethod
-	def end_run(session_id: str, token: str | None) -> None:
+	@classmethod
+	def end_run(cls, session_id: str, token: str | None) -> None:
+		frappe.cache.delete_value(cls.live_steps_key(session_id))
 		locks.release(locks.session_key(session_id), token)
+
+	# --- live steps (the running turn's timeline, for a chat that reloads) ---
+
+	@staticmethod
+	def live_steps_key(session_id: str) -> str:
+		return f"builder_ai_live_steps:{session_id}"
+
+	@classmethod
+	def save_live_steps(cls, session_id: str, steps: list[dict]) -> None:
+		frappe.cache.set_value(cls.live_steps_key(session_id), steps, expires_in_sec=locks.SESSION_LOCK_TTL)
+
+	@classmethod
+	def live_steps(cls, session_id: str) -> list[dict]:
+		"""The running turn's steps so far. Written by the job and read by a web request,
+		so skip the per-request local cache."""
+		return frappe.cache.get_value(cls.live_steps_key(session_id), use_local_cache=False) or []
 
 	@classmethod
 	def is_session_running(cls, session_id: str) -> bool:

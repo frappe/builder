@@ -5,9 +5,10 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
-from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner
+from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner, CancelledError
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
+from builder.ai.api import get_ai_session
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
@@ -43,6 +44,16 @@ class TestTurnEvents(FrappeTestCase):
 
 		self.assertEqual([m["summary"] for m in self.sent], ["Searching for photos", "Found 12 photos"])
 
+	def test_a_stopped_turn_leaves_no_step_running(self):
+		events = TurnEvents("Administrator", None, "page-open")
+		with self.record():
+			events.begin_activity("run_python", "Looking up site data", "Looked up site data")
+			events.finish_running_steps()
+
+		# cut off, not finished: it keeps the line it had while running
+		self.assertEqual(events.timeline[0]["status"], "done")
+		self.assertEqual(events.timeline[0]["summary"], "Looking up site data")
+
 	def test_a_retry_takes_the_streamed_text_off_the_screen(self):
 		events = TurnEvents("Administrator", None, "page-open", None)
 		with self.record():
@@ -56,21 +67,61 @@ class TestTurnEvents(FrappeTestCase):
 
 
 class TestTurnEventsInATurn(FrappeTestCase):
-	def test_a_read_step_names_the_block_it_read(self):
+	def setUp(self):
 		tag = frappe.generate_hash(length=6)
-		page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
-		session_id = AISession.create({"page": page}).name
-		runner = AgentRunner("read it", "m", "k", page_id=page, session_id=session_id)
+		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
+		self.session_id = AISession.create({"page": self.page}).name
+
+	def turn(self, *rounds) -> AgentRunner:
+		runner = AgentRunner("read it", "m", "k", page_id=self.page, session_id=self.session_id)
 		with (
-			patch.object(
-				llm, "complete_with_tools", ScriptedModel([("read_page", {"ref": "@tehead1"})], "Done.")
-			),
+			patch.object(llm, "complete_with_tools", ScriptedModel(*rounds)),
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+		):
+			runner.run()
+		return runner
+
+	def saved_steps(self) -> list[dict]:
+		return AISession.get(self.session_id).get_messages()[-1]["metadata"].get("steps", [])
+
+	def test_a_read_step_names_the_block_it_read(self):
+		runner = self.turn([("read_page", {"ref": "@tehead1"})], "Done.")
+
+		self.assertEqual(runner.events.tool_steps[0]["summary"], "Read block: <h1>")
+
+	def test_a_stopped_turn_keeps_its_steps(self):
+		self.turn([("read_page", {"ref": "@tehead1"})], CancelledError())
+
+		self.assertEqual([s.get("summary") for s in self.saved_steps()], ["Read block: <h1>"])
+
+	def test_a_failed_turn_keeps_its_steps(self):
+		self.turn([("read_page", {"ref": "@tehead1"})], RuntimeError("model down"))
+
+		self.assertEqual([s.get("summary") for s in self.saved_steps()], ["Read block: <h1>"])
+
+	def test_a_chat_that_reloads_mid_turn_gets_the_steps_so_far(self):
+		model = ScriptedModel([("read_page", {"ref": "@tehead1"})], "Done.")
+		seen = []
+
+		def complete(*args, **kwargs):
+			# the second model call comes after the read step: the user reloads here
+			if model.rounds == ["Done."]:
+				seen.append(get_ai_session(self.page, session_id=self.session_id))
+			return model(*args, **kwargs)
+
+		runner = AgentRunner("read it", "m", "k", page_id=self.page, session_id=self.session_id)
+		with (
+			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
 			patch.object(AgentRunner, "maybe_name_session"),
 		):
 			runner.run()
 
-		self.assertEqual(runner.events.tool_steps[0]["summary"], "Read block: <h1>")
+		self.assertTrue(seen[0]["is_running"])
+		self.assertEqual([s.get("summary") for s in seen[0]["live_steps"]], ["Read block: <h1>"])
+		self.assertEqual(get_ai_session(self.page, session_id=self.session_id)["live_steps"], [])
+		self.assertEqual(AISession.live_steps(self.session_id), [])
 
 
 class TestStepLabels(FrappeTestCase):

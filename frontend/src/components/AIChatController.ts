@@ -378,6 +378,7 @@ export class AIChatController {
 				page_id?: string;
 				messages: ChatMessage[];
 				is_running?: boolean;
+				live_steps?: AITurnStep[];
 			};
 			// a chat being opened starts at its latest; a refresh keeps the reader's place
 			const opened = session.session_id !== this.sessionId.value;
@@ -386,7 +387,7 @@ export class AIChatController {
 				(m) => ({ ...m, role: m.role === "user" ? "user" : "assistant" }) as ChatMessage,
 			);
 			// a turn running from another page reports there, so this one can't follow it
-			if (session.is_running && session.page_id === pageId) this.beginResumedTurn();
+			if (session.is_running && session.page_id === pageId) this.beginResumedTurn(session.live_steps);
 			if (opened) this.scroll.toLatest();
 			else this.scroll.follow();
 			this.loadSessions();
@@ -430,7 +431,7 @@ export class AIChatController {
 
 	deleteSession = async () => {
 		if (!this.sessionId.value) return;
-		if (!(await confirm("Delete this chat? Its messages are removed; the page itself is untouched."))) return;
+		if (!(await confirm("The page stays as it is.", "Delete this chat?"))) return;
 		const intent = ++this.sessionIntentEpoch;
 		const pageId = this.pageId.value;
 		await createResource({ url: "builder.ai.api.delete_ai_session" })
@@ -834,17 +835,18 @@ export class AIChatController {
 		}
 	};
 
-	/** Running state for a turn the server started itself, after a confirmed action.
+	/** Running state for a turn the server started itself, after a confirmed action, or
+	 * one already running when the chat loads: `steps` are what it did so far.
 	 * Must run after loadSession, which would drop the placeholder. */
-	beginResumedTurn = () => {
-		const assistantMessage = buildLocalMessage("assistant", "", { status: "running" });
+	beginResumedTurn = (steps: AITurnStep[] = []) => {
+		const assistantMessage = buildLocalMessage("assistant", "", { status: "running", steps });
 		this.messages.value.push(assistantMessage);
 		this.turnCount++;
 		this.clearTurnTimers();
 		this.pendingAssistantId.value = assistantMessage.id;
 		this.previewBlocks.value = null;
 		this.summaryContent.value = "";
-		this.liveSteps.value = [];
+		this.liveSteps.value = [...steps];
 		this.dispatcher.reset();
 		this.isSubmitting.value = true;
 		this.scroll.follow();
@@ -1049,9 +1051,7 @@ export class AIChatController {
 		// a running turn is still writing the draft the snapshot would replace, and
 		// restoring reloads the page onto the active canvas, a component's while one is open
 		if (!snapshot || !this.sessionId.value || this.isSubmitting.value || !this.isEditingPage.value) return;
-		const confirmed = await confirm(
-			"Revert this AI edit? The page (blocks and scripts) returns to how it was just before this turn, and this message and everything after it are removed from the chat. Your live page won't change until you publish.",
-		);
+		const confirmed = await confirm("The page and the chat go back to before this message.", "Revert this edit?");
 		if (!confirmed) return;
 		// 1. Rewind the conversation server-side (delete this turn + everything after).
 		await createResource({ url: "builder.ai.api.revert_to_message" })
