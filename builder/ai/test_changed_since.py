@@ -62,7 +62,7 @@ class TestChangedSince(FrappeTestCase):
 
 	def test_an_approved_edit_to_another_page_is_not_taken_for_the_users(self):
 		self.turn("Hi.", page_id=self.other)
-		self.turn([("edit_page", {"page": self.other, "ops": '@csabout "Our story"'})], "Ready.")
+		self.turn([("edit_other_page", {"page": self.other, "ops": '@csabout "Our story"'})], "Ready.")
 		card = AISession.get(self.session_id).get_messages()[-1]
 		with patch("frappe.enqueue"):
 			confirm_pending_settings(card["id"], "apply")

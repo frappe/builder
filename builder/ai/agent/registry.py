@@ -29,6 +29,9 @@ from typing import TYPE_CHECKING, Any, Literal
 import frappe
 
 if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
+
+if TYPE_CHECKING:
 	# pending imports this module, so its PendingAction is for type checkers only
 	from builder.ai.agent.pending import PendingAction
 
@@ -45,7 +48,7 @@ class Tool:
 	# Signature: handler(ctx, args: dict) -> str | None
 	handler: Callable | None = None
 	# When set, this tool produces a streamed artifact of the given kind (e.g.
-	# "page_markup"). The loop runs `generator(ctx, args) -> list[dict]` instead of
+	# "page_markup"). The loop runs `generator(ctx, args) -> (result, ops)` instead of
 	# emitting a plain client op; the generator streams the artifact as content
 	# and returns the canonical client op(s) to apply. None = ordinary tool.
 	artifact: str | None = None
@@ -53,22 +56,32 @@ class Tool:
 	# A skill-bound tool is offered only once its skill is in the model's context:
 	# rarely used schemas stay off the rounds that never need them.
 	skill: str | None = None
-	# The step's line in the chat, (while running, once done), as in loop.TOOL_LABELS
+	# The step's line in the chat, (while running, once done). The fallback, the tool's name,
+	# speaks the tool API ("Get doctype schema"), not the user's words.
 	label: tuple[str, str] | None = None
+	# describe(ctx, args) -> (running, done) | None: the step's line when it depends on the
+	# call ("Read block: Hero"). None falls back to label. A handler whose result decides
+	# the line sets it with ctx.events.set_done_summary.
+	describe: Callable | None = None
 	# For a tool the user approves first: Bob's turn calls only this, and the handler runs on Apply.
 	# It returns a PendingAction to ask, a text for Bob, or None when no approval is needed.
 	needs_approval: Callable[[Any, dict], "PendingAction | str | None"] | None = None
 	# available(ctx) -> bool: whether the tool can work for this turn's user and model.
 	# One that can't is left out of the schemas, so the model never plans around it.
 	available: Callable | None = None
-	# A client tool that also changes another page, named in its `page` argument, on the server.
-	# A dashboard chat, with no page of its own, gets it for that.
-	any_page: bool = False
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs
 		if self.needs_approval and self.side != "terminal":
 			raise ValueError(f"{self.name} has needs_approval, so its side must be terminal")
+
+	def step_labels(self, ctx: "AgentRunner", args: dict) -> tuple[str, str]:
+		"""The step's line in the chat, while running and once done. Written for someone who
+		asked for a web page, not someone who knows the tool API."""
+		if self.describe and (labels := self.describe(ctx, args or {})):
+			return labels
+		readable = self.name.replace("_", " ").capitalize()
+		return self.label or (readable, readable)
 
 	def schema(self) -> dict:
 		return {
@@ -107,12 +120,13 @@ class ToolRegistry:
 			if tool.name not in hidden and (not tool.skill or tool.skill in (skills or ()))
 		]
 
-	def unavailable(self, ctx) -> frozenset[str]:
+	def unavailable(self, ctx: "AgentRunner") -> frozenset[str]:
 		return frozenset(
 			tool.name
 			for tool in self._tools.values()
 			if (tool.available and not tool.available(ctx))
-			or (tool.side == "client" and not tool.any_page and not ctx.page_id)
+			# a client tool changes the working page, and a dashboard chat starts with none
+			or (tool.side == "client" and not ctx.page_id)
 		)
 
 	def names(self) -> list[str]:

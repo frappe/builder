@@ -74,7 +74,9 @@ class TestDashboardChats(FrappeTestCase):
 		session_id, enqueue = self.send("make a blog collection")
 
 		self.assertFalse(frappe.db.get_value(AISession.DOCTYPE, session_id, "page"))
-		self.assertIsNone(enqueue.call_args.kwargs["page_id"])
+		self.assertEqual(
+			(enqueue.call_args.kwargs["page_id"], enqueue.call_args.kwargs["in_dashboard"]), (None, True)
+		)
 		self.assertEqual(api.get_ai_session()["session_id"], session_id)
 		self.assertIn(session_id, [row["name"] for row in api.list_page_ai_sessions()])
 

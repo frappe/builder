@@ -256,8 +256,9 @@ class TestClosingReply(FrappeTestCase):
 
 	def test_dropped_generation_lines_are_named_to_the_model(self):
 		from builder.ai.agent.loop import AgentRunner
+		from builder.ai.agent.tools.generate import dropped_lines_note
 
 		runner = AgentRunner("hi", model="m", api_key="k")
-		self.assertEqual(runner.dropped_lines_note(), "")
+		self.assertEqual(dropped_lines_note(runner), "")
 		runner.generation_errors = ["line 45: unexpected text at `Morning`"]
-		self.assertIn("DROPPED LINES: 1 line(s)", runner.dropped_lines_note())
+		self.assertIn("DROPPED LINES: 1 line(s)", dropped_lines_note(runner))

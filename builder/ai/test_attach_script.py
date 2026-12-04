@@ -3,7 +3,8 @@ from types import SimpleNamespace
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai.agent.loop import AgentRunner, activity_summary
+from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tools.scripts import (
 	apply_attach_page_script,
 	apply_detach_page_script,
@@ -105,8 +106,10 @@ class TestDetachPageScript(FrappeTestCase):
 
 	def test_reads_as_a_removal_in_the_chat(self):
 		self.assertEqual(
-			activity_summary("detach_page_script", {"script_name": "Hero Motion"}),
-			"Removed script: Hero Motion",
+			build_default_registry()
+			.get("detach_page_script")
+			.step_labels(None, {"script_name": "Hero Motion"}),
+			("Removing script: Hero Motion", "Removed script: Hero Motion"),
 		)
 		self.assertEqual(
 			AgentRunner.describe_operations([{"tool_name": "detach_page_script"}]), "Removed a script"

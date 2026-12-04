@@ -1,0 +1,171 @@
+"""What the chat sees of a turn: its realtime events, the timeline of steps saved
+with the reply, and the answer text streamed so far.
+
+Realtime event contract (consumed by the frontend). Every event name is
+suffixed with the CHANNEL — the page id for the in-editor chat, or "dashboard"
+for a chat with no page, e.g. `ai_chat_stream_<channel>`:
+
+    ai_chat_progress       {message}
+    ai_chat_stream         {chunk, kind?, replace?}  kind="page_blocks" {blocks} → live
+                                            canvas preview frame of a page still being
+                                            generated; kind="reasoning" → append to the
+                                            open thinking step; absent → append to the
+                                            live answer text. replace=True means this
+                                            chunk REPLACES the live answer (a guard
+                                            rewrote it, or a retry is re-sending).
+    ai_chat_tool_batch     {operations: [{tool_name, args}]}
+                           (generate_page args carry the expanded {blocks, data_script};
+                           add_block args carry block_json; the canvas applies those
+                           verbatim so both sides share block ids)
+    ai_chat_step           {id, kind: "thinking"|"tool"|"text", status: "running"|"done",
+                            summary?, text?, ms?, tool?}
+                           One entry of the turn's timeline; the same id is emitted
+                           twice (running then done), so upsert by id. A "text" step
+                           commits the narration the client has been streaming live
+                           and tells it to clear the live buffer for the next round.
+    ai_chat_clarify        {question, ui: [element]}   generic card the agent
+                           composed (present_ui); renderer skips unknown element
+                           kinds. Confirm-gated actions add {pending_action}.
+    ai_chat_complete       {message}
+    ai_chat_error          {message}
+
+All events also carry {page_id}. Clarify messages are persisted+committed
+before the event fires, so a session reload on receipt is race-free.
+"""
+
+import time
+
+import frappe
+
+from builder.ai.agent import next_steps
+
+EVENT_PREFIX = "ai_chat"
+# A chat with no page lives in the dashboard. Its events reach the user on this channel.
+DASHBOARD_CHANNEL = "dashboard"
+
+
+class TurnEvents:
+	def __init__(self, user: str, session_id: str | None, page_id: str | None, tags: dict | None = None):
+		self.user = user
+		self.session_id = session_id
+		# The page the chat is attached to, or None for a chat with no page. Its events go
+		# to that page's channel, else to the dashboard's.
+		self.page_id = page_id
+		self.channel = page_id or DASHBOARD_CHANNEL
+		# Fields every event carries, from the workspace (Workspace.event_tags).
+		self.tags = tags or {}
+		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
+		# on the final message: what the model thought about, the tools it ran, and the
+		# narration it wrote between rounds — in the order they happened.
+		self.steps: list[dict] = []
+		# step id -> monotonic start, so a step can be timed without the clock riding
+		# along into the emitted event and the persisted metadata.
+		self.step_starts: dict[int, float] = {}
+		# step id -> the past-tense label finish_step swaps in (see begin_activity).
+		self.step_done_summaries: dict[int, str] = {}
+		# The tool step running now, whose handler may report what the call did.
+		self.activity: dict | None = None
+		# What the chat is currently showing as the live answer: the text streamed
+		# since the last round was committed. finish_turn compares against it so a
+		# summary already on screen isn't said twice.
+		self.live_text = ""
+		# The part of live_text streamed so far: it stops short of next-step tags.
+		self.live_shown = ""
+
+	def emit(self, suffix: str, *, after_commit: bool = False, page_id: str | None = None, **kwargs):
+		# The channel is the page (in-editor chat) or, page-less, the dashboard. Fixed at
+		# construction, see self.channel. A canvas event names the page it changes instead
+		# (PageWorkspace.emit_to_canvas).
+		#
+		# after_commit=True for any event whose handler READS what this turn just wrote
+		# (a reload, a refetch, the final transcript): frappe holds the emit until the
+		# transaction lands and drops it on rollback, so the client can never fetch
+		# state that doesn't exist yet. Live narration (stream/progress) emits at once.
+		page_id = page_id or self.page_id
+		frappe.publish_realtime(
+			f"{EVENT_PREFIX}_{suffix}_{page_id or self.channel}",
+			{"page_id": page_id, "session_id": self.session_id, **kwargs, **self.tags},
+			user=self.user,
+			after_commit=after_commit,
+		)
+
+	# --- answer text --------------------------------------------------------
+
+	def stream_text(self, text: str) -> None:
+		"""Stream the model's words as it writes them, short of any next-step tags:
+		those become buttons under the reply, never text."""
+		self.live_text += text
+		shown = next_steps.visible(self.live_text)
+		if len(shown) > len(self.live_shown):
+			self.emit("stream", chunk=shown[len(self.live_shown) :])
+			self.live_shown = shown
+
+	def clear_text(self) -> None:
+		"""Take the streamed text off the screen, before a retry sends it again."""
+		if self.live_text:
+			self.live_text = self.live_shown = ""
+			self.emit("stream", chunk="", replace=True)
+
+	def add_narration(self, note: str) -> None:
+		"""Fix a round's narration in the timeline, so the next round streams afresh."""
+		self.live_text = self.live_shown = ""
+		self.add_step("text", status="done", text=note)
+
+	# --- timeline -----------------------------------------------------------
+
+	def add_step(self, kind: str, **fields) -> dict:
+		"""Append one timeline entry and stream it. Steps are upserted client-side by
+		id, so a running step is finished by re-emitting the same entry."""
+		step = {"id": len(self.steps), "kind": kind, **fields}
+		self.steps.append(step)
+		self.emit("step", **step)
+		return step
+
+	def finish_step(self, step: dict | None, started: float | None = None, **fields) -> None:
+		if step is None:
+			return
+		step["status"] = "done"
+		if started is not None:
+			step["ms"] = round((time.monotonic() - started) * 1000)
+		step.update(fields)
+		self.emit("step", **step)
+
+	@property
+	def tool_steps(self) -> list[dict]:
+		return [s for s in self.steps if s.get("kind") == "tool"]
+
+	@property
+	def timeline(self) -> list[dict]:
+		"""The steps worth keeping on the message. Empty narration steps exist only to
+		tell the client to drop what it streamed, and a thinking step with no reasoning
+		behind it is not worth replaying — on reload it would read as a stall."""
+		return [
+			s
+			for s in self.steps
+			if (s.get("kind") == "tool")
+			or (s.get("kind") == "text" and s.get("text"))
+			or (s.get("kind") == "thinking" and s.get("text"))
+		]
+
+	def begin_activity(self, tool_name: str, running: str, done: str) -> dict:
+		"""A running tool step, and the line finish_step swaps in when it ends."""
+		entry = self.add_step("tool", tool=tool_name, summary=running, status="running")
+		self.step_starts[entry["id"]] = time.monotonic()
+		self.step_done_summaries[entry["id"]] = done
+		self.activity = entry
+		return entry
+
+	def set_done_summary(self, summary: str) -> None:
+		"""For a handler whose result decides the step's line: "Prepared for About: …"."""
+		if self.activity:
+			self.step_done_summaries[self.activity["id"]] = summary
+
+	def end_activity(self, entry: dict | None) -> None:
+		if entry is None:
+			return
+		self.activity = None
+		self.finish_step(
+			entry,
+			started=self.step_starts.pop(entry["id"], None),
+			summary=self.step_done_summaries.pop(entry["id"], entry.get("summary")),
+		)

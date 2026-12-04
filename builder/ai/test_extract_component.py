@@ -16,8 +16,10 @@ class TestExtractComponent(FrappeTestCase):
 			"children": [{"blockId": "logo", "element": "p", "innerHTML": "Acme"}],
 		}
 		ctx = SimpleNamespace(
-			tree=SimpleNamespace(root={"blockId": "root", "element": "div", "children": [header]}),
-			queue_client_op=lambda op: events.append(op["tool_name"]),
+			workspace=SimpleNamespace(
+				root={"blockId": "root", "element": "div", "children": [header]},
+				queue_client_op=lambda op: events.append(op["tool_name"]),
+			),
 		)
 
 		with patch.object(frappe.db, "commit", side_effect=lambda: events.append("commit")):

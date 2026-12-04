@@ -41,7 +41,8 @@ def make_page(component):
 
 def make_ctx(page_id=None):
 	queued = []
-	return SimpleNamespace(page_id=page_id, queue_client_op=queued.append, queued=queued)
+	workspace = SimpleNamespace(queue_client_op=queued.append)
+	return SimpleNamespace(page_id=page_id, workspace=workspace, queued=queued)
 
 
 def definition(component_id: str) -> dict:
