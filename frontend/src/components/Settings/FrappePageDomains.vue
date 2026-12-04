@@ -6,7 +6,7 @@
 				<span class="font-medium text-ink-gray-8">{{ site.primary_domain }}</span>
 				.
 				<button
-					v-if="site.can_manage"
+					v-if="site.can_manage_domains"
 					type="button"
 					class="font-medium text-ink-gray-8 underline underline-offset-2 hover:text-ink-gray-9"
 					@click="useSubdomain">
@@ -14,7 +14,7 @@
 				</button>
 			</p>
 
-			<template v-if="site.can_manage">
+			<template v-if="site.can_manage_domains">
 				<div v-if="!site.domains?.length" class="text-p-sm text-ink-gray-5">
 					{{ __("No custom domains added yet.") }}
 				</div>
@@ -118,7 +118,7 @@
 				</form>
 			</template>
 			<p v-else class="text-p-sm text-ink-gray-5">
-				{{ __("Owners and admins can add custom domains to this site.") }}
+				{{ __("Your role cannot change the custom domains of this site.") }}
 			</p>
 		</div>
 	</FrappePagePane>

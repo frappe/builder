@@ -45,6 +45,8 @@ export type SiteDomain = {
 
 export type SiteSummary = SiteBrief & {
 	can_manage: boolean;
+	/** every member, an Editor too, manages custom domains; members and the address stay with Owner and Admin */
+	can_manage_domains: boolean;
 	primary_domain: string | null;
 	next_rename_on: string | null;
 	members: { members: SiteMember[]; invites?: SiteInvite[] };
