@@ -13,8 +13,16 @@ def run_create_page(ctx: "AgentRunner", args: dict) -> str:
 	return ctx.workspace.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
 
 
+def describe_create_page(ctx, args: dict) -> tuple[str, str] | None:
+	if title := args.get("title"):
+		return f"Proposing a new page: {title}", f"Proposed a new page: {title}"
+	return None
+
+
 create_page = Tool(
 	name="create_page",
+	describe=describe_create_page,
+	label=("Proposing a new page", "Proposed a new page"),
 	side="server",
 	handler=run_create_page,
 	description=(

@@ -7,7 +7,7 @@ import frappe
 from builder.ai import markup
 from builder.ai.agent.context import ContextProvider
 from builder.ai.agent.page_changes import page_row
-from builder.ai.agent.selectors import find_block, walk_blocks
+from builder.ai.agent.selectors import block_label, find_block, walk_blocks
 from builder.ai.session import AISession
 
 if TYPE_CHECKING:
@@ -96,8 +96,6 @@ class PageContext(ContextProvider):
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a
 		bare ref gives the model nothing to anchor the request's nouns to."""
-		from builder.ai.agent.events import block_label
-
 		if not turn.selected_block_ids:
 			return ""
 		root = self.workspace.root

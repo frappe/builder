@@ -39,129 +39,9 @@ import frappe
 
 from builder.ai.agent import next_steps
 from builder.ai.agent.page_changes import page_row
+from builder.ai.agent.selectors import block_label
 
 EVENT_PREFIX = "ai_chat"
-
-# Tools that already surface as their own card in the chat (clarify question, plan,
-# task group) — no activity line for them. An edit to another page writes its own step,
-# with what it changes.
-ACTIVITY_SILENT = frozenset({"present_ui", "edit_other_page"})
-
-# The DocTypes the agent reads to understand the site it's working in. These are
-# Frappe's internal names — "Read Builder Token" means nothing to someone who just
-# asked for a ramen page, so say what was actually looked at. A DocType that isn't
-# here belongs to the user's own data, where the name IS the friendly word (Event,
-# Product), so it passes through.
-BUILDER_DOCTYPE_LABELS = {
-	"Builder Token": "the design tokens",
-	"Builder Component": "the components",
-	"Builder Page": "the pages",
-	"Builder Client Script": "the page scripts",
-	"Builder Settings": "the site settings",
-	"Builder Variable": "the variables",
-}
-
-# Plain-English name for each tool, for tools whose line needs no arguments. The
-# derived fallback (tool_name.replace("_", " ")) leaks the vocabulary of the tool
-# API — "Get doctype schema", "Seed sample data" — which is ours, not the user's.
-# (while running, once done) — finish_step re-emits the step with the done voice.
-TOOL_LABELS = {
-	"generate_page": ("Building the page", "Built the page"),
-	"preview_page": ("Checking how it looks", "Checked how it looks"),
-	"search_images": ("Searching for photos", "Searched for photos"),
-	"extract_component": ("Making a reusable component", "Made a reusable component"),
-	"edit_component": ("Updating a shared component", "Updated a shared component"),
-	"write_page_data_script": ("Connecting the page to data", "Connected the page to data"),
-	"list_doctypes": ("Looking for existing data", "Looked for existing data"),
-	"run_python": ("Looking up site data", "Looked up site data"),
-	"read_url": ("Reading a web page", "Read a web page"),
-	"research": ("Researching online", "Researched online"),
-	"get_page_scripts": ("Reading the page scripts", "Read the page scripts"),
-	"attach_page_script": ("Attaching a shared script", "Attached a shared script"),
-	"set_page_settings": ("Updating page settings", "Updated page settings"),
-	"remember": ("Saving a note for next time", "Saved a note for next time"),
-	"seed_sample_data": ("Adding sample records", "Added sample records"),
-	"create_doctype": ("Creating a place to store data", "Created a place to store data"),
-	"connect_form": ("Connecting the form", "Connected the form"),
-	"edit_global_settings": ("Updating site settings", "Updated site settings"),
-	"set_home_page": ("Setting the home page", "Set the home page"),
-	"read_plugin": ("Reading the editor plugins", "Read the editor plugins"),
-	"read_editor_source": ("Reading the editor's code", "Read the editor's code"),
-	"create_page": ("Proposing a new page", "Proposed a new page"),
-}
-
-
-def block_label(block: dict) -> str:
-	return block.get("blockName") or f"<{block.get('element') or 'div'}>"
-
-
-def readable_doctype(doctype: str | None) -> str:
-	if not doctype:
-		return "records"
-	return BUILDER_DOCTYPE_LABELS.get(doctype) or f"{doctype} records"
-
-
-def activity_summary(
-	tool_name: str, args: dict, tree=None, done: bool = True, label: tuple[str, str] | None = None
-) -> str:
-	"""A short human line for the chat's timeline ("Read block: Hero"). Written for
-	someone who asked for a web page, not someone who knows the tool API. The voice
-	follows the step's status: running or done."""
-	args = args or {}
-
-	def resolved_label(ref: str | None) -> str:
-		block = tree.resolve(ref) if (tree and ref) else None
-		return block_label(block) if block else (ref or "")
-
-	def voice(running: str, finished: str) -> str:
-		return finished if done else running
-
-	if pair := label or TOOL_LABELS.get(tool_name):
-		return voice(*pair)
-	if tool_name == "publish_page":
-		count = len(args.get("pages") or [])
-		return f"{voice('Publishing', 'Published')} {f'{count} pages' if count > 1 else 'the page'}"
-	if tool_name == "create_page" and args.get("title"):
-		return f"{voice('Proposing', 'Proposed')} a new page: {args['title']}"
-	if tool_name == "read_skill" and args.get("name"):
-		return f"{voice('Reading', 'Read')} skill: {args['name'].replace('-', ' ').capitalize()}"
-	if tool_name == "read_page" and args.get("ref"):
-		return f"{voice('Reading', 'Read')} block: {resolved_label(args.get('ref'))}"
-	if tool_name == "read_page":
-		title = args.get("page_id") and frappe.db.get_value("Builder Page", args["page_id"], "page_title")
-		if title:
-			return f"{voice('Reading', 'Read')} page: {title}"
-		return voice("Reading another page", "Read another page")
-	if tool_name == "set_design_token":
-		# The tool's argument is token_name; reading `name` meant every token in the
-		# chat read "Set theme variable" no matter which one it was.
-		label = args.get("token_name") or args.get("id")
-		if label:
-			return f"{voice('Setting', 'Set')} token: {label}"
-		return voice("Setting a theme variable", "Set theme variable")
-	if tool_name == "set_page_script":
-		return f"{voice('Adding', 'Added')} script: {args.get('name') or ''}".rstrip(": ")
-	if tool_name == "update_script":
-		return f"{voice('Updating', 'Updated')} script: {args.get('script_name') or ''}".rstrip(": ")
-	if tool_name == "detach_page_script":
-		return f"{voice('Removing', 'Removed')} script: {args.get('script_name') or ''}".rstrip(": ")
-	if tool_name == "write_plugin":
-		label = args.get("label") or args.get("name")
-		return (
-			f"{voice('Building', 'Built')} plugin: {label}"
-			if label
-			else voice("Building a plugin", "Built a plugin")
-		)
-	if tool_name == "get_doctype_schema":
-		checking = voice("Checking", "Checked")
-		return (
-			f"{checking} the {args['doctype']} fields"
-			if args.get("doctype")
-			else f"{checking} the data fields"
-		)
-	if tool_name in ("get_document", "query_records"):
-		return f"{voice('Reading', 'Read')} {readable_doctype(args.get('doctype'))}"
-	return tool_name.replace("_", " ").capitalize()
 
 
 class TurnEvents:
@@ -284,21 +164,11 @@ class TurnEvents:
 			or (s.get("kind") == "thinking" and s.get("text"))
 		]
 
-	def begin_activity(
-		self, tool_name: str, args: dict, label: tuple[str, str] | None = None, tree=None
-	) -> dict | None:
-		"""A running tool step. `tree` names the blocks the call refers to."""
-		if tool_name in ACTIVITY_SILENT:
-			return None
-		entry = self.add_step(
-			"tool",
-			tool=tool_name,
-			summary=activity_summary(tool_name, args, tree, done=False, label=label),
-			status="running",
-		)
+	def begin_activity(self, tool_name: str, running: str, done: str) -> dict:
+		"""A running tool step, and the line finish_step swaps in when it ends."""
+		entry = self.add_step("tool", tool=tool_name, summary=running, status="running")
 		self.step_starts[entry["id"]] = time.monotonic()
-		# Resolved now, while args/tree still describe the call; finish_step swaps it in.
-		self.step_done_summaries[entry["id"]] = activity_summary(tool_name, args, tree, label=label)
+		self.step_done_summaries[entry["id"]] = done
 		return entry
 
 	def end_activity(self, entry: dict | None) -> None:

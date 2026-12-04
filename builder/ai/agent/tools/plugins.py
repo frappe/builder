@@ -179,8 +179,16 @@ It installs the plugin for everyone who edits this site and loads it into this u
 
 Before authoring or changing code, read_skill('editor-plugin') this turn, including on continuations. It documents the module/API, render functions, editor UI/theme, and publication requirements."""
 
+
+def describe_write_plugin(ctx, args: dict) -> tuple[str, str]:
+	if label := args.get("label") or args.get("name"):
+		return f"Building plugin: {label}", f"Built plugin: {label}"
+	return "Building a plugin", "Built a plugin"
+
+
 write_plugin_tool = Tool(
 	name="write_plugin",
+	describe=describe_write_plugin,
 	skill="editor-plugin",
 	side="server",
 	description=WRITE_PLUGIN_DESCRIPTION,
@@ -212,6 +220,7 @@ write_plugin_tool = Tool(
 
 read_plugin_tool = Tool(
 	name="read_plugin",
+	label=("Reading the editor plugins", "Read the editor plugins"),
 	side="server",
 	description=(
 		"List the editor plugins on this site, or, given a name, read the code of one you wrote. "
@@ -283,6 +292,7 @@ def read_module(root: Path, name: str) -> str:
 
 read_editor_source_tool = Tool(
 	name="read_editor_source",
+	label=("Reading the editor's code", "Read the editor's code"),
 	skill="editor-plugin",
 	side="server",
 	description=(

@@ -130,6 +130,7 @@ def refresh_open_page(ctx: "AgentRunner", synced_pages: list[str]) -> None:
 
 edit_component_tool = Tool(
 	name="edit_component",
+	label=("Updating a shared component", "Updated a shared component"),
 	skill="components",
 	side="server",
 	description=(
@@ -154,6 +155,7 @@ edit_component_tool = Tool(
 
 extract_component_tool = Tool(
 	name="extract_component",
+	label=("Making a reusable component", "Made a reusable component"),
 	side="server",
 	description=(
 		"Promote an already-built block (with all its children) into a reusable Builder Component — "

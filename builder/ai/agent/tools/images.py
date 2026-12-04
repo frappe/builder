@@ -146,6 +146,7 @@ def render_results(provider: str, results: list[dict]) -> str:
 
 search_images = Tool(
 	name="search_images",
+	label=("Searching for photos", "Searched for photos"),
 	side="server",
 	handler=run_search_images,
 	description=(

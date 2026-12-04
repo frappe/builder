@@ -12,7 +12,7 @@ import frappe
 from builder.ai import markup
 from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.registry import Tool
-from builder.ai.agent.selectors import design_digest, find_block, walk_blocks
+from builder.ai.agent.selectors import block_label, design_digest, find_block, walk_blocks
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
@@ -526,8 +526,21 @@ def render_scripts(page_id: str) -> str:
 	)
 
 
+def describe_read_page(ctx, args: dict) -> tuple[str, str]:
+	"""Names the block or page read: "Read block: Hero"."""
+	if ref := args.get("ref"):
+		tree = getattr(ctx.workspace, "tree", None)
+		block = tree.resolve(ref) if tree else None
+		name = block_label(block) if block else ref
+		return f"Reading block: {name}", f"Read block: {name}"
+	if title := args.get("page_id") and frappe.db.get_value("Builder Page", args["page_id"], "page_title"):
+		return f"Reading page: {title}", f"Read page: {title}"
+	return "Reading another page", "Read another page"
+
+
 read_page = Tool(
 	name="read_page",
+	describe=describe_read_page,
 	side="server",
 	handler=run_read_page,
 	description=(
