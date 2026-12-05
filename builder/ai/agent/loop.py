@@ -154,6 +154,7 @@ class AgentRunner:
 		user: str | None = None,
 		page_id: str | None = None,
 		open_page_id: str | None = None,
+		in_dashboard: bool = False,
 		next_builds: list[dict] | None = None,
 		session_id: str | None = None,
 		selected_block_ids: list[str] | None = None,
@@ -167,12 +168,16 @@ class AgentRunner:
 		self.model = model
 		self.api_key = api_key
 		self.user = user or frappe.session.user
-		self.workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
+		self.workspace = (
+			PageWorkspace(page_id, open_page_id, next_builds, in_dashboard)
+			if page_id or in_dashboard
+			else None
+		)
 		self.session_id = session_id
 		self.events = TurnEvents(
 			self.user,
 			session_id,
-			open_page_id or page_id,
+			self.workspace.open_page_id if self.workspace else None,
 			self.workspace.event_tags if self.workspace else None,
 		)
 		self.context_providers = (
@@ -381,7 +386,7 @@ class AgentRunner:
 
 	def build_skill_context(self) -> str:
 		"""Include the build guide when the model asks to inspect an empty page."""
-		if not self.workspace or (self.workspace.root and self.workspace.root.get("children")):
+		if not self.page_id or (self.workspace.root and self.workspace.root.get("children")):
 			return ""
 		return self.attach_skill("new-page", "For building on this empty page")
 

@@ -2,8 +2,8 @@
 with the reply, and the answer text streamed so far.
 
 Realtime event contract (consumed by the frontend). Every event name is
-suffixed with the CHANNEL — the page id for the in-editor chat, or the session
-id when page-less (dashboard chat + sub-agents), e.g. `ai_chat_stream_<channel>`:
+suffixed with the CHANNEL — the page id for the in-editor chat, or "dashboard"
+for a chat with no page, e.g. `ai_chat_stream_<channel>`:
 
     ai_chat_progress       {message}
     ai_chat_stream         {chunk, kind?, replace?}  kind="page_blocks" {blocks} → live
@@ -40,6 +40,8 @@ import frappe
 from builder.ai.agent import next_steps
 
 EVENT_PREFIX = "ai_chat"
+# A chat with no page lives in the dashboard. Its events reach the user on this channel.
+DASHBOARD_CHANNEL = "dashboard"
 
 
 class TurnEvents:
@@ -47,9 +49,9 @@ class TurnEvents:
 		self.user = user
 		self.session_id = session_id
 		# The page the chat is attached to, or None for a chat with no page. Its events go
-		# to that page's channel, else to the session's.
+		# to that page's channel, else to the dashboard's.
 		self.page_id = page_id
-		self.channel = page_id or session_id
+		self.channel = page_id or DASHBOARD_CHANNEL
 		# Fields every event carries, from the workspace (Workspace.event_tags).
 		self.tags = tags or {}
 		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
@@ -71,20 +73,17 @@ class TurnEvents:
 		self.live_shown = ""
 
 	def emit(self, suffix: str, *, after_commit: bool = False, page_id: str | None = None, **kwargs):
-		# The channel is the page (in-editor chat) or, page-less, the session (dashboard
-		# chat + sub-agent progress). Fixed at construction, see self.channel. A
-		# canvas event names the page it changes instead (PageWorkspace.emit_to_canvas).
+		# The channel is the page (in-editor chat) or, page-less, the dashboard. Fixed at
+		# construction, see self.channel. A canvas event names the page it changes instead
+		# (PageWorkspace.emit_to_canvas).
 		#
 		# after_commit=True for any event whose handler READS what this turn just wrote
 		# (a reload, a refetch, the final transcript): frappe holds the emit until the
 		# transaction lands and drops it on rollback, so the client can never fetch
 		# state that doesn't exist yet. Live narration (stream/progress) emits at once.
 		page_id = page_id or self.page_id
-		event = f"{EVENT_PREFIX}_{suffix}"
-		if channel := page_id or self.channel:
-			event = f"{event}_{channel}"
 		frappe.publish_realtime(
-			event,
+			f"{EVENT_PREFIX}_{suffix}_{page_id or self.channel}",
 			{"page_id": page_id, "session_id": self.session_id, **kwargs, **self.tags},
 			user=self.user,
 			after_commit=after_commit,

@@ -54,6 +54,74 @@ class TestLazySessions(FrappeTestCase):
 		self.assertEqual([(m["role"], m["content"]) for m in messages], [("user", "make it blue")])
 
 
+class TestDashboardChats(FrappeTestCase):
+	"""A chat with no page lives in the dashboard."""
+
+	def send(self, prompt: str, page_id: str | None = None, session_id: str | None = None):
+		with (
+			patch.object(api.ModelRegistry, "get_default", return_value="test/model"),
+			patch.object(api.ModelRegistry, "is_known_model", return_value=True),
+			patch.object(api, "resolve_api_key", return_value="key"),
+			patch.object(api.frappe, "enqueue") as enqueue,
+		):
+			result = api.run(prompt, page_id, model="test/model", session_id=session_id)
+		return result["session_id"], enqueue
+
+	def make_page(self) -> str:
+		return frappe.get_doc({"doctype": "Builder Page", "page_title": "Any Page"}).insert().name
+
+	def test_a_dashboard_message_starts_a_chat_with_no_page(self):
+		session_id, enqueue = self.send("make a blog collection")
+
+		self.assertFalse(frappe.db.get_value(AISession.DOCTYPE, session_id, "page"))
+		self.assertEqual(
+			(enqueue.call_args.kwargs["page_id"], enqueue.call_args.kwargs["in_dashboard"]), (None, True)
+		)
+		self.assertEqual(api.get_ai_session()["session_id"], session_id)
+		self.assertIn(session_id, [row["name"] for row in api.list_page_ai_sessions()])
+
+	def test_dashboard_and_page_chats_stay_apart(self):
+		page = self.make_page()
+		on_page = AISession.create({"page": page})
+		in_dashboard = AISession.create({"page": None})
+
+		self.assertNotIn(on_page.name, [row["name"] for row in api.list_page_ai_sessions()])
+		self.assertNotIn(in_dashboard.name, [row["name"] for row in api.list_page_ai_sessions(page)])
+		self.assertFalse(AISession.can_open(on_page.name, None))
+		self.assertFalse(AISession.can_open(in_dashboard.name, page))
+
+	def test_a_chat_that_worked_on_a_page_goes_on_there(self):
+		page = self.make_page()
+		chat = AISession.create({"page": None})
+		chat.add_pages(page)
+
+		self.send("make it blue", page, chat.name)
+
+		self.assertEqual(frappe.db.get_value(AISession.DOCTYPE, chat.name, "page"), page)
+		with self.assertRaises(frappe.ValidationError):
+			self.send("and the next one", None, chat.name)
+
+	def test_another_users_chat_never_opens(self):
+		chat = AISession.create({"page": None})
+		frappe.db.set_value(AISession.DOCTYPE, chat.name, "session_user", "Guest")
+
+		self.assertFalse(AISession.can_open(chat.name, None))
+		self.assertNotIn(chat.name, [row["name"] for row in api.list_page_ai_sessions()])
+
+	def test_a_decided_card_resumes_the_dashboard_chat(self):
+		chat = AISession.create({"page": None}, "test/model")
+
+		with (
+			patch.object(api.ModelRegistry, "get_default", return_value="test/model"),
+			patch.object(api, "resolve_api_key", return_value="key"),
+			patch.object(api.frappe, "enqueue") as enqueue,
+		):
+			self.assertTrue(api.resume_after_action(chat.name, "Deleted 3 entries."))
+
+		job = enqueue.call_args.kwargs
+		self.assertEqual((job["page_id"], job["in_dashboard"]), (None, True))
+
+
 class TestPluginsWritten(FrappeTestCase):
 	def setUp(self):
 		self.page = frappe.get_doc(

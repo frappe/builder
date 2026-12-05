@@ -25,9 +25,8 @@ class ContextProvider:
 
 class AgentContext(ContextProvider):
 	def text(self, turn: "AgentRunner") -> str:
-		"""Instructions installed apps give for the open page, through the builder_agent_context hook."""
-		if not turn.page_id:
-			return ""
+		"""Instructions installed apps give through the builder_agent_context hook: for the turn's
+		page, or with None for a chat with no page."""
 		texts = (
 			frappe.get_attr(method)(turn.page_id) for method in frappe.get_hooks("builder_agent_context")
 		)

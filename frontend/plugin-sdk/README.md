@@ -69,6 +69,7 @@ export default {
 | `blockController`, `Block`                                                                      | The selected blocks, and the block tree                                            |
 | `lucideIcon(name)`                                                                              | Any lucide icon, as a component for an `icon` field                                |
 | `insertBlock(options)`, `startBlockDrag(event, options)`                                        | Put a new block on the page, on click or by dragging it onto the canvas            |
+| `AIChatPanel`                                                                                   | Bob's chat panel, for a plugin's own view. See [The chat panel](#the-chat-panel)   |
 | `StylePropertyControl`, `AttributePropertyControl`, `BasePropertyControl`                       | The controls of the property panel, for a plugin's section                     |
 | `OptionToggle`, `ColorInput`, `RangeInput`                                                      | The widgets those controls draw instead of a text input                            |
 
@@ -79,6 +80,30 @@ The `context` gives:
 | `name`, `label`, `version`                             | The installed plugin                                                         |
 | `state.get()`, `state.set(values)`, `state.unset(key)` | Values stored for the user who opens the editor. `set` merges at the top level. |
 | `setOpenHandler(handler)`                              | What the Open button in the plugin's details page runs                       |
+
+### The chat panel
+
+`AIChatPanel` is Bob's chat, without a page. Put it in a view of the plugin, such as a dashboard item:
+
+```vue
+<AIChatPanel :suggestions="[{ label: 'List the drafts', prompt: 'List the drafts.' }]">
+	<template #actions>
+		<Button variant="ghost" size="sm" icon="lucide-x" tooltip="Close" @click="isOpen = false" />
+	</template>
+</AIChatPanel>
+```
+
+| Prop or slot  | What it gives                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------- |
+| `suggestions` | What an empty chat offers. A click puts the suggestion's `prompt` in the composer.          |
+| `placeholder` | The composer's placeholder                                                                  |
+| `#actions`    | Buttons at the end of the panel's header                                                    |
+
+The panel fills its container, which needs a height and a width of 300 pixels or more. The user's chats are the same in every plugin, and apart from the chats on each page. The user needs write permission on Builder Page.
+
+Bob knows the plugin's subject through the app that ships it. The app's `builder_agent_tools` hook gives Bob tools. Its `builder_agent_context` hook gives Bob text, and gets `None` for a chat without a page. To change a page, Bob takes it as the turn's working page.
+
+In the editor, use the Chat tab, which is on the open page: `useBuilderStore().leftPanelActiveTab = "Chat"`.
 
 ### Every other module
 

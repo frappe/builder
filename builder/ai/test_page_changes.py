@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai import llm
+from builder.ai import llm, locks
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
@@ -250,6 +250,89 @@ class TestPageChangesInATurn(FrappeTestCase):
 		results = [m["content"] for m in self.model.messages if m["role"] == "tool"]
 		self.assertIn("Change it with edit_page", results[0])
 		self.assertNotIn("kind", self.messages()[-1]["metadata"])
+
+	def test_a_saved_draft_tells_open_views_of_the_page(self):
+		from builder.ai.page_writer import save_draft_blocks
+
+		with patch("frappe.publish_realtime") as publish:
+			save_draft_blocks(self.other, load_page_root(self.other))
+
+		self.assertEqual(publish.call_args.args[0], "list_update")
+		self.assertEqual(publish.call_args.args[1]["name"], self.other)
+
+	def chat_in_dashboard(self):
+		self.session_id = AISession.create({"page": None}).name
+		self.open_page = None
+
+	def run_dashboard_turn(self, *rounds):
+		return self.run_turn(*rounds, in_dashboard=True)
+
+	def test_a_dashboard_chat_changes_a_page_through_the_card(self):
+		self.chat_in_dashboard()
+
+		self.run_dashboard_turn(
+			[("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready."
+		)
+
+		self.assertEqual(texts(self.other)["abouthead2"], "About us")
+		card = self.messages()[-1]
+		self.assertEqual(card["metadata"]["kind"], "page_changes")
+		self.assertEqual(card["metadata"]["payload"]["pages"][0]["page_id"], self.other)
+
+	def test_a_dashboard_chat_works_on_the_page_it_names(self):
+		self.chat_in_dashboard()
+
+		self.run_dashboard_turn(
+			[("work_on_page", {"page": self.other})],
+			[("edit_page", {"ops": '@abouthead2 "Our story"'})],
+			"Done.",
+		)
+
+		self.assertEqual(texts(self.other)["abouthead2"], "Our story")
+		reply = self.messages()[-1]["metadata"]
+		self.assertEqual((reply["workingPage"]["page_id"], reply["pageId"]), (self.other, self.other))
+		self.assertIn("revertSnapshot", reply)
+		self.assertTrue(AISession.can_open(self.session_id, self.other))
+		# the chat hears its events in the dashboard, and the page's editors hear the edits
+		channels = {event.rsplit("_", 1)[1] for event, _ in self.events if event.startswith("ai_chat_")}
+		self.assertEqual(channels, {"dashboard", self.other})
+
+	def test_a_dashboard_turn_works_on_one_page(self):
+		runner = AgentRunner(
+			"x", "m", "k", session_id=AISession.create({"page": None}).name, in_dashboard=True
+		)
+		self.addCleanup(lambda: runner.workspace.close(runner))
+
+		context = runner.workspace.take(runner, self.other)
+		second = runner.workspace.take(runner, self.open_page)
+
+		self.assertIn(f"id {self.other}", context)
+		self.assertIn("dashboard", context)
+		self.assertNotIn("generate_page", runner.unavailable_tools)
+		self.assertIn("FAILED", second)
+		self.assertEqual(runner.page_id, self.other)
+
+	def test_the_next_dashboard_turn_hears_of_the_last_working_page(self):
+		self.chat_in_dashboard()
+		self.run_dashboard_turn([("work_on_page", {"page": self.other})], "Read it.")
+
+		runner = AgentRunner("x", "m", "k", session_id=self.session_id, in_dashboard=True)
+		context = PageContext(runner.workspace).text(runner)
+
+		self.assertIn(f"work_on_page('{self.other}')", context)
+
+	def test_a_page_approved_in_the_dashboard_builds_there(self):
+		self.chat_in_dashboard()
+		runner = AgentRunner("build", "m", "k", page_id=self.other, in_dashboard=True)
+
+		self.assertTrue(runner.workspace.off_screen)
+		self.assertEqual(
+			(runner.events.channel, runner.workspace.build_page["page_id"]), ("dashboard", self.other)
+		)
+		self.assertIn(
+			"A new page the user approved. The user is in the dashboard",
+			PageContext(runner.workspace).open_page_text(runner),
+		)
 
 	def test_the_editors_changed_blocks_land_on_the_reply_not_the_card(self):
 		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")

@@ -74,6 +74,15 @@ def render_selected_context(
 	return "\n\n".join(parts)
 
 
+DASHBOARD_CONTEXT = (
+	"No page is open: the user chats from the Builder dashboard, so there is no canvas and no "
+	"selected block. read_page reads any page, create_page proposes a new one, and "
+	"edit_other_page proposes changes to one. To change an existing page directly, call "
+	"work_on_page with it: it becomes this turn's working page, and every page tool works on it "
+	"as in the editor, generate_page for an empty page included. Its edits apply at once, and "
+	"the user can revert the turn. One page per turn. Do not ask the user to open the page."
+)
+
 PAGE_CHANGED = (
 	"This page has changed outside this chat since your last turn on it. Where your earlier "
 	"replies describe it differently, go by the page as it is now, and keep those changes "
@@ -83,15 +92,31 @@ PAGE_CHANGED = (
 
 class PageContext(ContextProvider):
 	"""What the model reads about the turn's page: which page it is, whether it changed
-	since this chat's last turn on it, and its block tree from the workspace."""
+	since this chat's last turn on it, and its block tree from the workspace. In a dashboard
+	chat with no page yet, how to take one."""
 
 	def __init__(self, workspace: "PageWorkspace"):
 		self.workspace = workspace
-		self.page_id = workspace.page_id
+
+	@property
+	def page_id(self) -> str | None:
+		return self.workspace.page_id
 
 	def text(self, turn: "AgentRunner") -> str:
+		if not self.page_id:
+			return DASHBOARD_CONTEXT + self.last_page_text(turn)
 		parts = (self.open_page_text(turn), self.changed_text(turn), self.tree_text(turn))
 		return "\n\n".join(part for part in parts if part)
+
+	def last_page_text(self, turn: "AgentRunner") -> str:
+		"""A dashboard turn starts with no page, and a follow-up most often means the last one."""
+		page = AISession.last_working_page(turn.session_id)
+		if not page:
+			return ""
+		return (
+			f" Last turn you worked on '{page['title']}' ({page['route']}). To go on with it, "
+			f"call work_on_page('{page['page_id']}')."
+		)
 
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a
@@ -126,8 +151,8 @@ class PageContext(ContextProvider):
 		if self.workspace.off_screen:
 			return (
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
-				f"{state}. A new page the user approved. They have '{page_row(self.workspace.open_page_id)['title']}' "
-				"open in the editor, where this chat is, so they follow your progress here, not on a "
+				f"{state}. {'A new page the user approved. ' if self.workspace.build_page else ''}"
+				f"{self.chat_place()} where this chat is, so they follow your progress here, not on a "
 				"canvas. Everything this turn applies to the working page except edit_other_page."
 			)
 		context = (
@@ -139,6 +164,12 @@ class PageContext(ContextProvider):
 				f"describe seeing is the {turn.canvas_theme}-mode rendering."
 			)
 		return context
+
+	def chat_place(self) -> str:
+		"""Where the user is while the turn works on a page that is not on their canvas."""
+		if self.workspace.in_dashboard:
+			return "The user is in the dashboard,"
+		return f"They have '{page_row(self.workspace.open_page_id)['title']}' open in the editor,"
 
 	def changed_text(self, turn: "AgentRunner") -> str:
 		"""The replayed replies describe the page as this chat last left it; without this,

@@ -1,5 +1,5 @@
 /** The unified `ai_chat_*` realtime event family. Each event name is suffixed
- * with the page id by the backend (see builder/ai/agent/loop.py). */
+ * with the page id, or "dashboard" for a chat with no page, by the backend (see builder/ai/agent/loop.py). */
 
 type Handler = (data: any) => void;
 

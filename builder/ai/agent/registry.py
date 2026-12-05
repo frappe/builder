@@ -122,7 +122,11 @@ class ToolRegistry:
 
 	def unavailable(self, ctx: "AgentRunner") -> frozenset[str]:
 		return frozenset(
-			tool.name for tool in self._tools.values() if tool.available and not tool.available(ctx)
+			tool.name
+			for tool in self._tools.values()
+			if (tool.available and not tool.available(ctx))
+			# a client tool changes the working page, and a dashboard chat starts with none
+			or (tool.side == "client" and not ctx.page_id)
 		)
 
 	def names(self) -> list[str]:
