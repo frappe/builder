@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import chunk, heading, make_page
 
@@ -48,7 +49,9 @@ class TestNextStepsInATurn(FrappeTestCase):
 				self.streamed.append(message)
 
 		reply = iter([chunk(content=piece) for piece in pieces] + [chunk(finish_reason="stop")])
-		runner = AgentRunner("tidy the page", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"tidy the page", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", lambda *a, **k: reply),
 			patch("frappe.publish_realtime", record),
