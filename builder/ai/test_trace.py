@@ -1,8 +1,14 @@
+import copy
 import json
+from unittest.mock import patch
 
+import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from builder.ai.agent.loop import AgentRunner
+from builder.ai import llm
+from builder.ai.agent.loop import CUT_OFF_CALL, AgentRunner
+from builder.ai.session import AISession
+from builder.ai.test_page_changes import chunk, heading, make_page, texts, tool_call
 
 
 class TestTraceRedaction(FrappeTestCase):
@@ -40,3 +46,39 @@ class TestOutOfRoom(FrappeTestCase):
 
 		runner.finish_reasons = ["length"]
 		self.assertFalse(runner.ran_out_of_room("Here is what I changed."))
+
+
+class TestCutOffCall(FrappeTestCase):
+	def setUp(self):
+		tag = frappe.generate_hash(length=6)
+		plans = [heading("cuthead1", "Starter"), heading("cuthead2", "Pro"), heading("cuthead3", "Team")]
+		self.page = make_page("Plans", f"cut-off-{tag}", plans)
+		self.session_id = AISession.create({"page": self.page}).name
+		self.sent = []
+
+	def complete(self, *args, **kwargs):
+		self.sent.append(copy.deepcopy(args[1]))
+		if len(self.sent) > 1:
+			return iter([chunk(content="Done.", finish_reason="stop")])
+		whole = tool_call("edit_page", {"ops": '@cuthead1 "Starter: $9"'}, 0)
+		cut = tool_call("edit_page", {"ops": '@cuthead2 "Pro: $29"\n@cuthead3 "Team: $99"'}, 1)
+		# stopped at a line end: json_repair closes it into a shorter script that still runs
+		cut.function.arguments = cut.function.arguments[: cut.function.arguments.index("@cuthead3")]
+		return iter([chunk(tool_calls=[whole, cut], finish_reason="length")])
+
+	def test_holds_back_the_call_the_output_limit_cut_off(self):
+		runner = AgentRunner("set the prices", "m", "k", page_id=self.page, session_id=self.session_id)
+		with (
+			patch.object(llm, "complete_with_tools", self.complete),
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+			patch.object(frappe.db, "commit"),
+		):
+			runner.run()
+
+		self.assertEqual(texts(self.page), {"cuthead1": "Starter: $9", "cuthead2": "Pro", "cuthead3": "Team"})
+		results = [m["content"] for m in self.sent[1] if m.get("role") == "tool"]
+		self.assertEqual(results, ["Applied 1 op(s).", CUT_OFF_CALL])
+		cut = next(m for m in self.sent[1] if m.get("tool_calls"))["tool_calls"][1]
+		# sent back as JSON a provider can read, not as the arguments cut off mid-string
+		self.assertIn("@cuthead2", json.loads(cut["function"]["arguments"])["ops"])
