@@ -61,7 +61,7 @@ class TestTurnEventsInATurn(FrappeTestCase):
 		tag = frappe.generate_hash(length=6)
 		page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
 		session_id = AISession.create({"page": page}).name
-		runner = AgentRunner("read it", "m", "k", page_id=page, session_id=session_id)
+		runner = AgentRunner("read it", "m", "k", workspace=PageWorkspace(page), session_id=session_id)
 		with (
 			patch.object(
 				llm, "complete_with_tools", ScriptedModel([("read_page", {"ref": "@tehead1"})], "Done.")

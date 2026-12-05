@@ -166,11 +166,16 @@ class ScenarioRun:
 	def send(self, session, page, text: str):
 		from builder.ai import llm
 		from builder.ai.agent.loop import AgentRunner
+		from builder.ai.agent.page.workspace import PageWorkspace
 
 		session.append_message("user", text, message_type="chat", task_type="agent")
 		frappe.db.commit()  # nosemgrep
 		runner = AgentRunner(
-			text, self.model, llm.resolve_api_key(self.model), page_id=page.name, session_id=session.name
+			text,
+			self.model,
+			llm.resolve_api_key(self.model),
+			workspace=PageWorkspace(page.name),
+			session_id=session.name,
 		)
 		runner.run()
 		frappe.db.commit()  # nosemgrep
