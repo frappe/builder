@@ -74,6 +74,16 @@ def render_selected_context(
 	return "\n\n".join(parts)
 
 
+# A site whose first page Bob builds has no home page yet, so its address shows none of its pages, which a new user
+# rarely knows. He says so once, on the turn that builds that page, as a next step they can take or leave.
+HOME_PAGE_NUDGE = (
+	"This is the site's first page, and the site has no home page yet, so its address (/) shows none of its pages. "
+	"If this turn builds this page and it can be the site's front page (not a page the user named as an inner one, "
+	"like About or Contact), end your summary with one short sentence: it shows at the site's address once it is "
+	"the home page and published. Make <next>Make this my home page</next> your first next step. That is the whole "
+	"nudge: no set_home_page card unless the user asks, and nothing about it on later turns."
+)
+
 PAGE_CHANGED = (
 	"This page has changed outside this chat since your last turn on it. Where your earlier "
 	"replies describe it differently, go by the page as it is now, and keep those changes "
@@ -90,7 +100,12 @@ class PageContext(ContextProvider):
 		self.page_id = workspace.page_id
 
 	def text(self, turn: "AgentRunner") -> str:
-		parts = (self.open_page_text(turn), self.changed_text(turn), self.tree_text(turn))
+		parts = (
+			self.open_page_text(turn),
+			self.changed_text(turn),
+			self.tree_text(turn),
+			self.home_page_text(turn),
+		)
 		return "\n\n".join(part for part in parts if part)
 
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
@@ -165,3 +180,23 @@ class PageContext(ContextProvider):
 			"can use the page API at runtime without reading this page's blocks.\n\n"
 			+ render_selected_context(root, turn.selected_block_ids)
 		)
+
+	def home_page_text(self, turn: "AgentRunner") -> str:
+		"""The home-page nudge, on an empty open page that is the site's only page while no home page is set. It
+		doesn't repeat: once built the page has content, and a second page means it is no longer the first."""
+		root = self.workspace.root
+		if self.workspace.off_screen or (root and root.get("children")):
+			return ""
+		if not turn.registry.get("set_home_page") or site_has_home_page():
+			return ""
+		if frappe.db.exists("Builder Page", {"is_template": 0, "name": ("!=", self.page_id)}):
+			return ""
+		return HOME_PAGE_NUDGE
+
+
+def site_has_home_page() -> bool:
+	# Builder's setting wins, and Frappe falls back to Website Settings' own
+	return bool(
+		frappe.db.get_single_value("Builder Settings", "home_page")
+		or frappe.db.get_single_value("Website Settings", "home_page")
+	)
