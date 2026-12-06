@@ -29,7 +29,8 @@ id when page-less (dashboard chat + sub-agents), e.g. `ai_chat_stream_<channel>`
     ai_chat_complete       {message}
     ai_chat_error          {message}
 
-All events also carry {page_id}. Clarify messages are persisted+committed
+All events also carry {session_id} and the workspace's tags (Workspace.event_tags),
+such as {page_id} for a page chat. Clarify messages are persisted+committed
 before the event fires, so a session reload on receipt is race-free.
 """
 
@@ -43,13 +44,11 @@ EVENT_PREFIX = "ai_chat"
 
 
 class TurnEvents:
-	def __init__(self, user: str, session_id: str | None, page_id: str | None, tags: dict | None = None):
+	def __init__(self, user: str, session_id: str | None, channel: str | None, tags: dict | None = None):
 		self.user = user
 		self.session_id = session_id
-		# The page the chat is attached to, or None for a chat with no page. Its events go
-		# to that page's channel, else to the session's.
-		self.page_id = page_id
-		self.channel = page_id or session_id
+		# From the workspace (Workspace.channel), else the session's.
+		self.channel = channel or session_id
 		# Fields every event carries, from the workspace (Workspace.event_tags).
 		self.tags = tags or {}
 		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
@@ -70,22 +69,20 @@ class TurnEvents:
 		# The part of live_text streamed so far: it stops short of next-step tags.
 		self.live_shown = ""
 
-	def emit(self, suffix: str, *, after_commit: bool = False, page_id: str | None = None, **kwargs):
-		# The channel is the page (in-editor chat) or, page-less, the session (dashboard
-		# chat + sub-agent progress). Fixed at construction, see self.channel. A
-		# canvas event names the page it changes instead (PageWorkspace.emit_to_canvas).
+	def emit(self, suffix: str, *, after_commit: bool = False, channel: str | None = None, **kwargs):
+		# `channel` sends one event elsewhere, such as a canvas event to the page it
+		# changes (PageWorkspace.emit_to_canvas). kwargs override the tags.
 		#
 		# after_commit=True for any event whose handler READS what this turn just wrote
 		# (a reload, a refetch, the final transcript): frappe holds the emit until the
 		# transaction lands and drops it on rollback, so the client can never fetch
 		# state that doesn't exist yet. Live narration (stream/progress) emits at once.
-		page_id = page_id or self.page_id
 		event = f"{EVENT_PREFIX}_{suffix}"
-		if channel := page_id or self.channel:
+		if channel := channel or self.channel:
 			event = f"{event}_{channel}"
 		frappe.publish_realtime(
 			event,
-			{"page_id": page_id, "session_id": self.session_id, **kwargs, **self.tags},
+			{"session_id": self.session_id, **self.tags, **kwargs},
 			user=self.user,
 			after_commit=after_commit,
 		)

@@ -29,7 +29,7 @@ from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
-from builder.ai.agent.workspace import Card, TurnBlocked
+from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
@@ -152,9 +152,7 @@ class AgentRunner:
 		api_key: str,
 		*,
 		user: str | None = None,
-		page_id: str | None = None,
-		open_page_id: str | None = None,
-		next_builds: list[dict] | None = None,
+		workspace: Workspace | None = None,
 		session_id: str | None = None,
 		selected_block_ids: list[str] | None = None,
 		images: list[dict] | None = None,
@@ -167,13 +165,13 @@ class AgentRunner:
 		self.model = model
 		self.api_key = api_key
 		self.user = user or frappe.session.user
-		self.workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
+		self.workspace = workspace
 		self.session_id = session_id
 		self.events = TurnEvents(
 			self.user,
 			session_id,
-			open_page_id or page_id,
-			self.workspace.event_tags if self.workspace else None,
+			workspace.channel if workspace else None,
+			workspace.event_tags if workspace else None,
 		)
 		self.context_providers = (
 			(PageContext(self.workspace), *CONTEXT_PROVIDERS) if self.workspace else CONTEXT_PROVIDERS
@@ -1191,11 +1189,21 @@ class AgentRunner:
 		return tool.handler(self, op["args"])
 
 
-def run_agent_job(prompt: str, model: str, **kwargs):
+def run_agent_job(
+	prompt: str,
+	model: str,
+	*,
+	page_id: str | None = None,
+	open_page_id: str | None = None,
+	next_builds: list[dict] | None = None,
+	**kwargs,
+):
 	# Resolved here so the key never sits in Redis; jobs queued by older code still pass one.
 	kwargs.pop("api_key", None)
 	# ...and jobs queued before a turn could carry several images pass one, by its old names.
 	if image := kwargs.pop("image_url", None):
 		kwargs["images"] = [{"data": image, "url": kwargs.get("image_file_url") or ""}]
 	kwargs.pop("image_file_url", None)
-	AgentRunner(prompt, model, llm.resolve_api_key(model), **kwargs).run()
+	# The queue carries ids. The workspace reads the database, so the job builds it.
+	workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
+	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

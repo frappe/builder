@@ -6,6 +6,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from builder.ai.agent.page.context import FULL_CONTEXT_LIMIT, PageContext
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tools.query import (
 	MAX_PAGE_READS_PER_TURN,
 	layout_scaffold,
@@ -69,7 +70,7 @@ class TestReadPage(FrappeTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("edit this", model="m", api_key="k", page_id=self.page.name)
+		runner = AgentRunner("edit this", model="m", api_key="k", workspace=PageWorkspace(self.page.name))
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "element": "div", "children": [{"blockId": "live", "innerHTML": "Updated"}]}
 		)
@@ -85,7 +86,7 @@ class TestReadPage(FrappeTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("edit this", model="m", api_key="k", page_id=self.page.name)
+		runner = AgentRunner("edit this", model="m", api_key="k", workspace=PageWorkspace(self.page.name))
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "children": [{"blockId": "k3x9abcde", "element": "h2", "innerHTML": "Hi"}]}
 		)
@@ -202,7 +203,7 @@ class TestOpenPageContext(FrappeTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name)
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page.name))
 
 		out = PageContext(runner.workspace).open_page_text(runner)
 
@@ -217,7 +218,7 @@ class TestOpenPageContext(FrappeTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("page-x"))
 		runner.workspace.tree = WorkingTree(root)
 		return runner
 
@@ -261,7 +262,9 @@ class TestOpenPageContext(FrappeTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name, canvas_theme="dark")
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(page.name), canvas_theme="dark"
+		)
 
 		self.assertIn(
 			"viewing it in dark mode in the editor", PageContext(runner.workspace).open_page_text(runner)
