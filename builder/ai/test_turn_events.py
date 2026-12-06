@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
@@ -132,3 +133,33 @@ class TestStepLabels(FrappeTestCase):
 
 		unnamed = [t.name for t in as_steps if not (t.label or t.describe)]
 		self.assertEqual(unnamed, [])
+
+	def test_a_page_read_names_the_page_however_the_model_named_it(self):
+		tag = frappe.generate_hash(length=6)
+		open_page = make_page("Landing", f"sl-landing-{tag}", [])
+		other = make_page("Contact", f"sl-contact-{tag}", [])
+		ctx = SimpleNamespace(page_id=open_page, workspace=None)
+		read_page = build_default_registry().get("read_page")
+
+		lines = {
+			repr(args): read_page.step_labels(ctx, args)[1]
+			for args in [
+				{},
+				{"page_id": open_page},
+				{"page_id": other},
+				{"page_id": f"sl-contact-{tag}"},
+				{"page_id": "Contact"},
+			]
+		}
+
+		self.assertEqual(
+			list(lines.values()),
+			[
+				"Read the page",
+				"Read the page",
+				"Read page: Contact",
+				"Read page: Contact",
+				"Read page: Contact",
+			],
+			lines,
+		)

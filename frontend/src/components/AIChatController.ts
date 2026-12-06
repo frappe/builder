@@ -1051,7 +1051,10 @@ export class AIChatController {
 		// a running turn is still writing the draft the snapshot would replace, and
 		// restoring reloads the page onto the active canvas, a component's while one is open
 		if (!snapshot || !this.sessionId.value || this.isSubmitting.value || !this.isEditingPage.value) return;
-		const confirmed = await confirm("The page and the chat go back to before this message.", "Revert this edit?");
+		const confirmed = await confirm(
+			"The page and the chat go back to before this message.",
+			"Revert this edit?",
+		);
 		if (!confirmed) return;
 		// 1. Rewind the conversation server-side (delete this turn + everything after).
 		await createResource({ url: "builder.ai.api.revert_to_message" })
