@@ -22,7 +22,8 @@ class TestTurnEvents(FrappeTestCase):
 		return patch("frappe.publish_realtime", lambda event, message, **kw: self.sent.append(message))
 
 	def test_every_event_carries_the_workspace_tags(self):
-		events = TurnEvents("Administrator", None, "page-open", {"build_page": {"page_id": "page-built"}})
+		tags = {"page_id": "page-open", "build_page": {"page_id": "page-built"}}
+		events = TurnEvents("Administrator", None, "page-open", tags)
 		with self.record():
 			events.emit("progress", message="Building")
 
@@ -30,11 +31,22 @@ class TestTurnEvents(FrappeTestCase):
 		self.assertEqual(self.sent[0]["page_id"], "page-open")
 
 	def test_a_turn_on_the_open_page_names_no_page(self):
-		events = TurnEvents("Administrator", None, "page-open", PageWorkspace("page-open").event_tags)
+		workspace = PageWorkspace("page-open")
+		events = TurnEvents("Administrator", None, workspace.channel, workspace.event_tags)
 		with self.record():
 			events.emit("progress", message="Thinking")
 
 		self.assertNotIn("build_page", self.sent[0])
+		self.assertEqual(self.sent[0]["page_id"], "page-open")
+
+	def test_a_chat_with_no_page_uses_the_session_channel(self):
+		events = TurnEvents("Administrator", "session-1", None)
+		with patch("frappe.publish_realtime") as publish:
+			events.emit("progress", message="Thinking")
+
+		event, message = publish.call_args.args
+		self.assertEqual(event, "ai_chat_progress_session-1")
+		self.assertNotIn("page_id", message)
 
 	def test_a_handler_reports_what_its_call_did(self):
 		events = TurnEvents("Administrator", None, "page-open")
@@ -73,8 +85,13 @@ class TestTurnEventsInATurn(FrappeTestCase):
 		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
 		self.session_id = AISession.create({"page": self.page}).name
 
+	def runner(self) -> AgentRunner:
+		return AgentRunner(
+			"read it", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+		)
+
 	def turn(self, *rounds) -> AgentRunner:
-		runner = AgentRunner("read it", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = self.runner()
 		with (
 			patch.object(llm, "complete_with_tools", ScriptedModel(*rounds)),
 			patch("frappe.publish_realtime"),
@@ -111,7 +128,7 @@ class TestTurnEventsInATurn(FrappeTestCase):
 				seen.append(get_ai_session(self.page, session_id=self.session_id))
 			return model(*args, **kwargs)
 
-		runner = AgentRunner("read it", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = self.runner()
 		with (
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),

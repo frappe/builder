@@ -5,6 +5,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root, save_draft_blocks
 from builder.ai.session import AISession
@@ -29,7 +30,9 @@ class TestChangedSince(FrappeTestCase):
 			sent.append(messages[-3]["content"])
 			return model()
 
-		runner = AgentRunner("go", "m", "k", page_id=page_id or self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_id or self.page), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
