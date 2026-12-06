@@ -97,6 +97,16 @@ OUT_OF_ROOM_NUDGE = (
 	"Act now: keep the planning short and make the change in smaller edits, a section at a time."
 )
 
+# A site whose first page Bob builds has no home page yet, so its address shows none of its pages, which a new user
+# rarely knows. He says so once, on the turn that builds that page, as a next step they can take or leave.
+HOME_PAGE_NUDGE = (
+	"This is the site's first page, and the site has no home page yet, so its address (/) shows none of its pages. "
+	"If this turn builds this page and it can be the site's front page (not a page the user named as an inner one, "
+	"like About or Contact), end your summary with one short sentence: it shows at the site's address once it is "
+	"the home page and published. Make <next>Make this my home page</next> your first next step. That is the whole "
+	"nudge: no set_home_page card unless the user asks, and nothing about it on later turns."
+)
+
 # A streaming round is retried on transient failure (litellm can't fall back mid-stream).
 # Backoff is STREAM_BACKOFF_BASE * 2**attempt → ~1s, 2s before the final give-up.
 STREAM_MAX_ATTEMPTS = 3
@@ -317,6 +327,14 @@ TOOL_LABELS = {
 	"read_editor_source": ("Reading the editor's code", "Read the editor's code"),
 	"create_page": ("Proposing a new page", "Proposed a new page"),
 }
+
+
+def site_has_home_page() -> bool:
+	# Builder's setting wins, and Frappe falls back to Website Settings' own
+	return bool(
+		frappe.db.get_single_value("Builder Settings", "home_page")
+		or frappe.db.get_single_value("Website Settings", "home_page")
+	)
 
 
 def block_label(block: dict) -> str:
@@ -802,6 +820,18 @@ class AgentRunner:
 			return ""
 		return self.attach_skill("new-page", "For building on this empty page")
 
+	def build_home_page_context(self) -> str:
+		"""The home-page nudge, on an empty open page that is the site's only page while no home page is set. It
+		doesn't repeat: once built the page has content, and a second page means it is no longer the first."""
+		root = self.page_root()
+		if self.off_screen or not self.page_id or (root and root.get("children")):
+			return ""
+		if not self.registry.get("set_home_page") or site_has_home_page():
+			return ""
+		if frappe.db.exists("Builder Page", {"is_template": 0, "name": ("!=", self.page_id)}):
+			return ""
+		return HOME_PAGE_NUDGE
+
 	def build_carried_skill_context(self) -> str:
 		"""The personal-site interview asks one card per turn and skills reset every turn,
 		so a turn answering its card gets the skill back."""
@@ -869,6 +899,7 @@ class AgentRunner:
 			self.build_withheld_context(),
 			self.build_agent_context(),
 			self.build_initial_page_context(),
+			self.build_home_page_context(),
 			self.build_carried_skill_context(),
 			self.build_memory_context(),
 			self.build_plugins_context(),
