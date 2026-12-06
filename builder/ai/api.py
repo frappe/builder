@@ -584,8 +584,8 @@ def get_ai_session(page_id: str, model: str | None = None, session_id: str | Non
 		"last_task_type": session.last_task_type,
 		"messages": session.get_messages(),
 		"is_running": is_running,
-		# the running turn's steps so far, for a chat that reloads mid-turn
-		"live_steps": AISession.live_steps(session.name) if is_running else [],
+		# the running turn's steps and text so far, for a chat that reloads mid-turn
+		"live_turn": AISession.live_turn(session.name) if is_running else {},
 	}
 
 
@@ -597,7 +597,7 @@ def blank_session(page_id: str, model: str | None) -> dict:
 		"last_task_type": None,
 		"messages": [],
 		"is_running": False,
-		"live_steps": [],
+		"live_turn": {},
 	}
 
 

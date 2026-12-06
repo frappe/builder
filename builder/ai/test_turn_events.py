@@ -120,9 +120,72 @@ class TestTurnEventsInATurn(FrappeTestCase):
 			runner.run()
 
 		self.assertTrue(seen[0]["is_running"])
-		self.assertEqual([s.get("summary") for s in seen[0]["live_steps"]], ["Read block: <h1>"])
-		self.assertEqual(get_ai_session(self.page, session_id=self.session_id)["live_steps"], [])
-		self.assertEqual(AISession.live_steps(self.session_id), [])
+		self.assertEqual([s.get("summary") for s in seen[0]["live_turn"]["steps"]], ["Read block: <h1>"])
+		self.assertEqual(get_ai_session(self.page, session_id=self.session_id)["live_turn"], {})
+		self.assertEqual(AISession.live_turn(self.session_id), {})
+
+
+class TestLiveTurn(FrappeTestCase):
+	"""What a chat that reloads mid-turn reads: saved at most every LIVE_SAVE_SECONDS."""
+
+	def setUp(self):
+		self.session_id = frappe.generate_hash(length=10)
+		self.addCleanup(frappe.cache.delete_value, AISession.live_turn_key(self.session_id))
+		self.now = 100.0
+		clock = patch("builder.ai.agent.events.time.monotonic", lambda: self.now)
+		clock.start()
+		self.addCleanup(clock.stop)
+		self.sent = []
+		publish = patch("frappe.publish_realtime", lambda event, message, **kw: self.sent.append(message))
+		publish.start()
+		self.addCleanup(publish.stop)
+		self.events = TurnEvents("Administrator", self.session_id, "page-open")
+
+	def saved(self) -> dict:
+		return AISession.live_turn(self.session_id)
+
+	def test_streamed_text_is_saved_at_most_twice_a_second(self):
+		self.events.stream_text("I updated")
+		self.assertEqual(self.saved()["text"], "I updated")
+
+		self.now += 0.2
+		self.events.stream_text(" the hero")
+		self.assertEqual(self.saved()["text"], "I updated")
+
+		self.now += 0.4
+		self.events.stream_text(" heading")
+		self.assertEqual(self.saved()["text"], "I updated the hero heading")
+
+	def test_a_save_sends_the_whole_text_to_fill_a_reloaded_chat(self):
+		self.events.stream_text("I updated")
+		self.now += 0.2
+		self.events.stream_text(" the hero")
+		self.now += 0.4
+		self.events.stream_text(" heading")
+
+		streamed = [(m["chunk"], m.get("replace")) for m in self.sent]
+		self.assertEqual(
+			streamed,
+			[("I updated", True), (" the hero", None), ("I updated the hero heading", True)],
+		)
+
+	def test_a_rounds_narration_replaces_its_streamed_text(self):
+		self.events.stream_text("Reading the page first")
+		self.events.add_narration("Reading the page first")
+
+		self.assertEqual(self.saved()["text"], "")
+		self.assertEqual([s["text"] for s in self.saved()["steps"]], ["Reading the page first"])
+
+	def test_reasoning_so_far_is_saved_on_its_thinking_step(self):
+		thinking = self.events.add_step("thinking", status="running")
+		self.now += 0.2
+		self.events.stream_reasoning(thinking, "Look at")
+		self.assertEqual(self.saved()["steps"], [])
+
+		self.now += 0.4
+		self.events.stream_reasoning(thinking, " the hero")
+		self.assertEqual([s["text"] for s in self.saved()["steps"]], ["Look at the hero"])
+		self.assertEqual(self.sent[-1]["text"], "Look at the hero")
 
 
 class TestStepLabels(FrappeTestCase):

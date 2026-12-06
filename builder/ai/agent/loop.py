@@ -550,8 +550,7 @@ class AgentRunner:
 				content = getattr(delta, "content", None)
 				tool_calls = getattr(delta, "tool_calls", None)
 				if reasoning := getattr(delta, "reasoning_content", None):
-					thinking["text"] = (thinking.get("text") or "") + reasoning
-					self.events.emit("stream", chunk=reasoning, kind="reasoning")
+					self.events.stream_reasoning(thinking, reasoning)
 				if thinking_since is not None and (content or tool_calls):
 					self.events.finish_step(thinking, started=thinking_since)
 					thinking_since = None

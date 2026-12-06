@@ -424,24 +424,24 @@ class AISession:
 
 	@classmethod
 	def end_run(cls, session_id: str, token: str | None) -> None:
-		frappe.cache.delete_value(cls.live_steps_key(session_id))
+		frappe.cache.delete_value(cls.live_turn_key(session_id))
 		locks.release(locks.session_key(session_id), token)
 
-	# --- live steps (the running turn's timeline, for a chat that reloads) ---
+	# --- the live turn (the running turn so far, for a chat that reloads) ---
 
 	@staticmethod
-	def live_steps_key(session_id: str) -> str:
-		return f"builder_ai_live_steps:{session_id}"
+	def live_turn_key(session_id: str) -> str:
+		return f"builder_ai_live_turn:{session_id}"
 
 	@classmethod
-	def save_live_steps(cls, session_id: str, steps: list[dict]) -> None:
-		frappe.cache.set_value(cls.live_steps_key(session_id), steps, expires_in_sec=locks.SESSION_LOCK_TTL)
+	def save_live_turn(cls, session_id: str, turn: dict) -> None:
+		frappe.cache.set_value(cls.live_turn_key(session_id), turn, expires_in_sec=locks.SESSION_LOCK_TTL)
 
 	@classmethod
-	def live_steps(cls, session_id: str) -> list[dict]:
-		"""The running turn's steps so far. Written by the job and read by a web request,
-		so skip the per-request local cache."""
-		return frappe.cache.get_value(cls.live_steps_key(session_id), use_local_cache=False) or []
+	def live_turn(cls, session_id: str) -> dict:
+		"""The running turn so far: {"steps": [...], "text": "..."}. Written by the job and
+		read by a web request, so skip the per-request local cache."""
+		return frappe.cache.get_value(cls.live_turn_key(session_id), use_local_cache=False) or {}
 
 	@classmethod
 	def is_session_running(cls, session_id: str) -> bool:

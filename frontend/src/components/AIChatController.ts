@@ -7,7 +7,7 @@ import { contextUsageOf } from "@/components/ai/contextUsage";
 import { ChatAttachments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
-import type { AIProvider, AITurnStep, ChatMessage } from "@/components/ai/types";
+import type { AILiveTurn, AIProvider, AITurnStep, ChatMessage } from "@/components/ai/types";
 import { buildLocalMessage } from "@/components/ai/blockFields";
 import type BuilderCanvas from "@/components/BuilderCanvas.vue";
 import useBuilderStore from "@/stores/builderStore";
@@ -378,7 +378,7 @@ export class AIChatController {
 				page_id?: string;
 				messages: ChatMessage[];
 				is_running?: boolean;
-				live_steps?: AITurnStep[];
+				live_turn?: AILiveTurn;
 			};
 			// a chat being opened starts at its latest; a refresh keeps the reader's place
 			const opened = session.session_id !== this.sessionId.value;
@@ -387,7 +387,7 @@ export class AIChatController {
 				(m) => ({ ...m, role: m.role === "user" ? "user" : "assistant" }) as ChatMessage,
 			);
 			// a turn running from another page reports there, so this one can't follow it
-			if (session.is_running && session.page_id === pageId) this.beginResumedTurn(session.live_steps);
+			if (session.is_running && session.page_id === pageId) this.beginResumedTurn(session.live_turn);
 			if (opened) this.scroll.toLatest();
 			else this.scroll.follow();
 			this.loadSessions();
@@ -836,16 +836,16 @@ export class AIChatController {
 	};
 
 	/** Running state for a turn the server started itself, after a confirmed action, or
-	 * one already running when the chat loads: `steps` are what it did so far.
+	 * one already running when the chat loads: `steps` and `text` are what it did and wrote so far.
 	 * Must run after loadSession, which would drop the placeholder. */
-	beginResumedTurn = (steps: AITurnStep[] = []) => {
-		const assistantMessage = buildLocalMessage("assistant", "", { status: "running", steps });
+	beginResumedTurn = ({ steps = [], text = "" }: AILiveTurn = {}) => {
+		const assistantMessage = buildLocalMessage("assistant", text, { status: "running", steps });
 		this.messages.value.push(assistantMessage);
 		this.turnCount++;
 		this.clearTurnTimers();
 		this.pendingAssistantId.value = assistantMessage.id;
 		this.previewBlocks.value = null;
-		this.summaryContent.value = "";
+		this.summaryContent.value = text;
 		this.liveSteps.value = [...steps];
 		this.dispatcher.reset();
 		this.isSubmitting.value = true;
