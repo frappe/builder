@@ -170,7 +170,7 @@ class AgentRunner:
 		self.events = TurnEvents(
 			self.user,
 			session_id,
-			workspace.open_page_id if workspace else None,
+			workspace.channel if workspace else None,
 			workspace.event_tags if workspace else None,
 		)
 		self.context_providers = (

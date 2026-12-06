@@ -24,8 +24,8 @@ class Card:
 
 
 class Workspace:
-	# The page whose editor shows the chat. The turn's events go to that page's channel.
-	open_page_id: str | None = None
+	# Where the turn's events go. None sends them to the session's channel.
+	channel: str | None = None
 
 	@property
 	def event_tags(self) -> dict:
