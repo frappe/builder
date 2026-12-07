@@ -1,6 +1,8 @@
 from frappe.tests.utils import FrappeTestCase
 
+from builder.ai.agent.context import CarriedSkillContext
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.prompts import Prompts
@@ -14,7 +16,7 @@ def offered(skills=None) -> set[str]:
 
 def runner_on(root) -> AgentRunner:
 	runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
-	runner.tree = WorkingTree(root)
+	runner.workspace.tree = WorkingTree(root)
 	return runner
 
 
@@ -42,7 +44,7 @@ class TestSkillBoundTools(FrappeTestCase):
 		}
 		runner = runner_on({"blockId": "root", "element": "div", "children": [instance]})
 
-		out = runner.build_initial_page_context()
+		out = PageContext(runner.workspace).tree_text(runner)
 
 		self.assertIn("components skill in full", out)
 		self.assertIn("components", runner.attached_skills)
@@ -64,20 +66,20 @@ class TestSkillsAcrossTurns(FrappeTestCase):
 	def test_an_answer_to_an_interview_card_gets_its_skill_back(self):
 		runner = self.runner_after("clarification", ["new-page", "personal-site"])
 
-		self.assertIn("personal-site skill in full", runner.build_carried_skill_context())
+		self.assertIn("personal-site skill in full", CarriedSkillContext().text(runner))
 
 	def test_it_comes_back_with_new_page_on_a_page_with_content_too(self):
 		heading = {"blockId": "h1", "element": "h1", "innerHTML": "Hi", "children": []}
-		out = self.runner_after(
-			"clarification", ["new-page", "personal-site"], [heading]
-		).build_carried_skill_context()
+		out = CarriedSkillContext().text(
+			self.runner_after("clarification", ["new-page", "personal-site"], [heading])
+		)
 
 		self.assertIn("personal-site skill in full", out)
 		self.assertIn("new-page skill in full", out)
 
 	def test_only_a_card_carries_it(self):
-		self.assertEqual(self.runner_after("chat", ["personal-site"]).build_carried_skill_context(), "")
-		self.assertEqual(self.runner_after("clarification", ["new-page"]).build_carried_skill_context(), "")
+		self.assertEqual(CarriedSkillContext().text(self.runner_after("chat", ["personal-site"])), "")
+		self.assertEqual(CarriedSkillContext().text(self.runner_after("clarification", ["new-page"])), "")
 
 
 class TestSkillIndex(FrappeTestCase):

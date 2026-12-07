@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -44,12 +46,7 @@ class CardCtx(Ctx):
 		super().__init__()
 		self.session_id = AISession.create({"page": None})._doc.name
 		self.web_sources = []
-
-	def timeline(self):
-		return []
-
-	def emit(self, *args, **kwargs):
-		pass
+		self.events = SimpleNamespace(timeline=[], emit=lambda *args, **kwargs: None)
 
 
 class TestCreamTiles(FrappeTestCase):

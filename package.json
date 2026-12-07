@@ -20,10 +20,10 @@
     "resolutions": {
         "lint-staged": "^15.2.10",
         "baseline-browser-mapping": "^2.10.24",
-        "prosemirror-model": "1.25.7",
-        "prosemirror-view": "1.41.8",
+        "prosemirror-model": "1.25.13",
+        "prosemirror-view": "1.42.9",
         "prosemirror-state": "1.4.4",
-        "prosemirror-transform": "1.12.0",
+        "prosemirror-transform": "1.12.7",
         "prosemirror-tables": "1.8.5",
         "ws": "^8.21.0",
         "qs": "^6.15.2",

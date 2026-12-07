@@ -236,7 +236,7 @@ class TestRefusal(FrappeTestCase):
 			patch("frappe.publish_realtime"),
 			self.assertRaises(llm.Refused),
 		):
-			generate_page_markup(runner, {"brief": "A pricing page"})
+			generate_page_markup(runner, {"brief": "A pricing page"}, {"id": 0, "kind": "tool"})
 		self.assertEqual(texts(self.page)["head1"], "Welcome")
 
 
@@ -264,7 +264,7 @@ class TestPageGenerationThinking(FrappeTestCase):
 			patch.object(llm, "complete", return_value=iter(stream)),
 			patch("frappe.publish_realtime", lambda event, message, **kw: events.append((event, message))),
 		):
-			generate_page_markup(runner, {"brief": "A page for a bakery"})
+			generate_page_markup(runner, {"brief": "A page for a bakery"}, {"id": 0, "kind": "tool"})
 		return runner, events
 
 	def test_the_plan_streams_into_a_thinking_step_that_ends_when_the_page_starts(self):
@@ -275,17 +275,17 @@ class TestPageGenerationThinking(FrappeTestCase):
 				chunk(content='section\n  h1 "Crumb"\n', finish_reason="stop"),
 			]
 		)
-		[step] = [s for s in runner.steps if s["kind"] == "thinking"]
+		[step] = [s for s in runner.events.steps if s["kind"] == "thinking"]
 		self.assertEqual(step["text"], "A warm hero, then three breads.")
 		self.assertEqual(step["status"], "done")
 		streamed = "".join(m["chunk"] for _, m in events if m.get("kind") == "reasoning")
 		self.assertEqual(streamed, step["text"])
-		self.assertIn(step, runner.timeline())
+		self.assertIn(step, runner.events.timeline)
 
 	def test_a_model_that_shows_no_thinking_leaves_no_thinking_on_the_message(self):
 		runner, _ = self.generate([chunk(content='section\n  h1 "Crumb"\n', finish_reason="stop")])
-		self.assertFalse([s for s in runner.timeline() if s["kind"] == "thinking"])
-		self.assertTrue(all(s["status"] == "done" for s in runner.steps if s["kind"] == "thinking"))
+		self.assertFalse([s for s in runner.events.timeline if s["kind"] == "thinking"])
+		self.assertTrue(all(s["status"] == "done" for s in runner.events.steps if s["kind"] == "thinking"))
 
 
 class TestAnthropicSiteKey(FrappeTestCase):

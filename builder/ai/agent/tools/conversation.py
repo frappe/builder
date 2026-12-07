@@ -14,6 +14,7 @@ offered (options, plan sections, buttons) without any per-card special-casing.
 
 import json
 import re
+from typing import TYPE_CHECKING
 
 import frappe
 
@@ -21,6 +22,9 @@ from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.sketches import Sketch
 from builder.ai.session import AISession
 from builder.ai.stock_look import unseen_creams
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 ELEMENT_KINDS = frozenset(
 	{
@@ -53,7 +57,7 @@ STOCK_TILES = (
 )
 
 
-def run_present_ui(ctx, args: dict) -> str | None:
+def run_present_ui(ctx: "AgentRunner", args: dict) -> str | None:
 	text = (args.get("text") or "").strip()
 	# mockup markup comes off before the size cap and the checks; it renders last
 	sketches = Sketch.take(args.get("ui"))
@@ -87,7 +91,7 @@ def run_present_ui(ctx, args: dict) -> str | None:
 	Sketch.render_into(ui, sketches)
 	content = render_ui_text(text, ui) + Sketch.replay(ui, sketches)
 	metadata = {"status": "ui", "text": text, "ui": ui}
-	if timeline := ctx.timeline():
+	if timeline := ctx.events.timeline:
 		metadata["steps"] = timeline  # research done before asking survives a reload
 	if ctx.web_sources:
 		metadata["sources"] = ctx.web_sources
@@ -103,7 +107,7 @@ def run_present_ui(ctx, args: dict) -> str | None:
 		task_type="agent",
 		metadata=metadata,
 	)
-	ctx.emit("clarify", question=text, ui=ui, after_commit=True)
+	ctx.events.emit("clarify", question=text, ui=ui, after_commit=True)
 
 
 def sanitize_ui(raw) -> list[dict]:

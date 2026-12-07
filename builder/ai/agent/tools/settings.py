@@ -11,6 +11,7 @@ the approval.
 
 import re
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import frappe
@@ -24,6 +25,9 @@ from builder.ai.agent.tools.query import resolve_page_reference
 from builder.ai.public_files import publish_attachments
 from builder.ai.stock_look import unseen_creams
 from builder.utils import refuse_unsafe_write
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 PAGE_SETTING_FIELDS = {
 	"page_title",
@@ -40,7 +44,7 @@ PAGE_SETTING_FIELDS = {
 # --- page + theme (server, auto) ----------------------------------------
 
 
-def set_page_settings(ctx, args: dict) -> str:
+def set_page_settings(ctx: "AgentRunner", args: dict) -> str:
 	if not ctx.page_id:
 		return "No page in context."
 	updates = {f: args[f] for f in PAGE_SETTING_FIELDS if f in args and args[f] is not None}
@@ -90,17 +94,18 @@ def dynamic_route_note(doc) -> str:
 	)
 
 
-def emit_refetch(ctx, *resources: str) -> None:
+def emit_refetch(ctx: "AgentRunner", *resources: str) -> None:
 	"""Tell any open editor to refetch state this tool changed OUTSIDE the block
 	ops it mirrors (theme variables, evaluated page data, page doc fields) — the
 	canvas loads these once at editor start and would otherwise show stale state
 	until a manual refresh."""
-	if ctx is not None and hasattr(ctx, "emit"):
+	# None when a card's Apply runs the tool, with no turn
+	if events := getattr(ctx, "events", None):
 		# after_commit: the client re-READS these rows, so the emit must not outrun
 		# the round's commit (AgentRunner.checkpoint).
-		ctx.emit("refetch", resources=list(resources), after_commit=True)
-		if getattr(ctx, "off_screen", False):
-			ctx.emit_to_page("refetch", resources=list(resources), after_commit=True)
+		events.emit("refetch", resources=list(resources), after_commit=True)
+		if getattr(ctx.workspace, "off_screen", False):
+			ctx.workspace.emit_to_canvas(ctx, "refetch", resources=list(resources), after_commit=True)
 
 
 def clean_variable_id(raw: str) -> str:
@@ -117,7 +122,7 @@ STOCK_GROUND = (
 )
 
 
-def set_design_token(ctx, args: dict) -> str:
+def set_design_token(ctx: "AgentRunner", args: dict) -> str:
 	"""Create or update a site theme token (Builder Token). The CSS handle is
 	var(--<doc name>); token_name is only the human label. An explicit `id`
 	becomes the doc name, so the caller knows the handle before creating it. The
@@ -176,15 +181,16 @@ def set_design_token(ctx, args: dict) -> str:
 # --- sensitive (terminal, confirm-gated) --------------------------------
 
 
-def request_set_home_page(ctx, args: dict) -> PendingAction:
+def request_set_home_page(ctx: "AgentRunner", args: dict) -> PendingAction:
 	route = (args.get("route") or "").strip()
 	return PendingAction(f"Set the site home page to '{route}'?", {"route": route})
 
 
-def publish_pages(ctx, args: dict) -> str:
-	staged = getattr(ctx, "page_changes", None)
+def publish_pages(ctx: "AgentRunner", args: dict) -> str:
+	staged = getattr(ctx.workspace, "page_changes", None)
 	held = {edit.page["page_id"] for edit in staged.staged()} if staged else set()
-	own_locks = {key for key, _token in getattr(ctx, "held_locks", None) or []}
+	lock = ctx.workspace.lock if ctx.workspace else None
+	own_locks = {lock[0]} if lock else set()
 	results = [publish_one(ref, held, own_locks) for ref in args.get("pages") or [ctx.page_id or ""]]
 	if any(page_id == ctx.page_id for page_id, _ in results):
 		emit_refetch(ctx, "page")
@@ -250,7 +256,7 @@ def pages_sharing(ref: str, page_id: str) -> str:
 	return ", ".join(f"{r.name}: {r.page_title}, {'live' if r.published else 'draft'}" for r in rows)
 
 
-def request_edit_global_settings(ctx, args: dict) -> PendingAction:
+def request_edit_global_settings(ctx: "AgentRunner", args: dict) -> PendingAction:
 	payload = {f: args[f] for f in pending.GLOBAL_SETTING_FIELDS if f in args and args[f] is not None}
 	summary = f"Update site-wide settings ({', '.join(payload) or 'none'})? These load on EVERY page."
 	return PendingAction(summary, payload)
@@ -258,6 +264,7 @@ def request_edit_global_settings(ctx, args: dict) -> PendingAction:
 
 set_page_settings_tool = Tool(
 	name="set_page_settings",
+	label=("Updating page settings", "Updated page settings"),
 	side="server",
 	description="Update the current page's SEO/meta and page-level settings (title, URL route, meta description, meta image, canonical URL, language, custom head/body HTML, disable indexing). Applies immediately.",
 	parameters={
@@ -286,8 +293,17 @@ set_page_settings_tool = Tool(
 	handler=set_page_settings,
 )
 
+
+def describe_set_design_token(ctx, args: dict) -> tuple[str, str]:
+	# The argument is token_name: reading `name` made every token read "Set theme variable".
+	if token := args.get("token_name") or args.get("id"):
+		return f"Setting token: {token}", f"Set token: {token}"
+	return "Setting a theme variable", "Set theme variable"
+
+
 set_design_token_tool = Tool(
 	name="set_design_token",
+	describe=describe_set_design_token,
 	side="server",
 	description=(
 		"Create or update a design token (Builder Token) — the site's design system. "
@@ -325,6 +341,7 @@ set_design_token_tool = Tool(
 
 set_home_page_tool = Tool(
 	name="set_home_page",
+	label=("Setting the home page", "Set the home page"),
 	side="terminal",
 	description="Propose making a route the site's home page (served at /). SENSITIVE — ends your turn and asks the user to confirm before changing the global setting.",
 	parameters={
@@ -336,8 +353,16 @@ set_home_page_tool = Tool(
 	needs_approval=request_set_home_page,
 )
 
+
+def describe_publish_page(ctx, args: dict) -> tuple[str, str]:
+	count = len(args.get("pages") or [])
+	what = f"{count} pages" if count > 1 else "the page"
+	return f"Publishing {what}", f"Published {what}"
+
+
 publish_page_tool = Tool(
 	name="publish_page",
+	describe=describe_publish_page,
 	side="server",
 	description=(
 		"Publish pages, as the editor's Publish button does: each page's current draft goes live at its "
@@ -374,6 +399,7 @@ publish_page_tool = Tool(
 
 edit_global_settings_tool = Tool(
 	name="edit_global_settings",
+	label=("Updating site settings", "Updated site settings"),
 	side="terminal",
 	description="Propose site-wide code that loads on EVERY page: global script (JS), style (CSS), head_html, body_html. SENSITIVE — ends your turn and asks the user to confirm before applying.",
 	parameters={

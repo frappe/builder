@@ -44,10 +44,12 @@ class TestRequestConfirmation(FrappeTestCase):
 		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
 		ctx = SimpleNamespace(
 			session_id=session.name,
-			timeline=lambda: [{"id": 0, "kind": "tool", "tool": "generate_page", "status": "done"}],
+			events=SimpleNamespace(
+				timeline=[{"id": 0, "kind": "tool", "tool": "generate_page", "status": "done"}],
+				emit=lambda *args, **kwargs: None,
+			),
 			trace=[{"round": 0, "tools": [{"name": "generate_page", "args": "{}"}], "text": ""}],
 			loop_model="openrouter/test-model",
-			emit=lambda *args, **kwargs: None,
 		)
 
 		pending.request_confirmation(ctx, "create_doctype", "Create it?", {"name": "X", "fields": [1]})
@@ -215,7 +217,7 @@ class TestToolsThatNeedApproval(FrappeTestCase):
 		)
 		registry = ToolRegistry()
 		registry.register(tool)
-		self.turn = SimpleNamespace(registry=registry, page_changes=None, skill_missing=lambda tool: None)
+		self.turn = SimpleNamespace(registry=registry, workspace=None, skill_missing=lambda tool: None)
 		patcher = patch.object(pending, "build_default_registry", return_value=registry)
 		patcher.start()
 		self.addCleanup(patcher.stop)

@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import traceback
+from typing import TYPE_CHECKING
 
 import frappe
 from frappe.utils.safe_exec import SERVER_SCRIPT_FILE_PREFIX
@@ -25,6 +26,9 @@ from builder.ai.agent.tools.scripts import LIVE_NOTE
 from builder.ai.public_files import publish_attachments
 from builder.utils import refuse_unsafe_write
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
+
 logger = frappe.logger("builder.ai.agent.data")
 logger.setLevel(logging.INFO)
 
@@ -34,7 +38,7 @@ STRUCTURAL_FIELDTYPES = {"Section Break", "Column Break", "Tab Break", "HTML"}
 # --- reads (server, auto) -----------------------------------------------
 
 
-def list_doctypes(ctx, args: dict) -> str:
+def list_doctypes(ctx: "AgentRunner", args: dict) -> str:
 	filters: dict = {"istable": 0}
 	if args.get("module"):
 		filters["module"] = args["module"]
@@ -53,7 +57,7 @@ def list_doctypes(ctx, args: dict) -> str:
 	return json.dumps([dict(r) for r in rows])
 
 
-def get_doctype_schema(ctx, args: dict) -> str:
+def get_doctype_schema(ctx: "AgentRunner", args: dict) -> str:
 	dt = (args.get("doctype") or "").strip()
 	if not dt or not frappe.db.exists("DocType", dt):
 		return json.dumps({"error": f"DocType '{dt}' not found"})
@@ -66,7 +70,7 @@ def get_doctype_schema(ctx, args: dict) -> str:
 	return json.dumps({"doctype": dt, "fields": fields})
 
 
-def query_records(ctx, args: dict) -> str:
+def query_records(ctx: "AgentRunner", args: dict) -> str:
 	dt = (args.get("doctype") or "").strip()
 	if not dt or not frappe.db.exists("DocType", dt):
 		return json.dumps({"error": f"DocType '{dt}' not found"})
@@ -93,7 +97,7 @@ def query_records(ctx, args: dict) -> str:
 	)
 
 
-def get_document(ctx, args: dict) -> str:
+def get_document(ctx: "AgentRunner", args: dict) -> str:
 	"""Read one document's current field values — including SINGLE settings doctypes
 	(Website Settings, Builder Settings) where no name is needed. The generic reader:
 	answer 'what is X' about any setting/record with this instead of a getter-per-field."""
@@ -325,7 +329,7 @@ class DataScriptTrial:
 		)
 
 
-def write_page_data_script(ctx, args: dict) -> str:
+def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Save the server-side Python that populates `data` for the current page (e.g.
 	`data.events = frappe.db.get_all("Event", ...)`). Runs sandboxed at render time;
 	bind blocks/repeaters to the keys it sets."""
@@ -381,7 +385,7 @@ def write_page_data_script(ctx, args: dict) -> str:
 # --- writes (terminal, confirm-gated) -----------------------------------
 
 
-def request_create_doctype(ctx, args: dict) -> str | PendingAction:
+def request_create_doctype(ctx: "AgentRunner", args: dict) -> str | PendingAction:
 	"""Returning a string DECLINES the proposal (no confirm card) and feeds the
 	reason back to the model — e.g. proposing 'Event', a built-in Frappe doctype."""
 	name = (args.get("name") or "").strip()
@@ -400,7 +404,7 @@ def request_create_doctype(ctx, args: dict) -> str | PendingAction:
 	return PendingAction(summary, {"name": name, "fields": fields})
 
 
-def request_seed_sample_data(ctx, args: dict) -> str | PendingAction:
+def request_seed_sample_data(ctx: "AgentRunner", args: dict) -> str | PendingAction:
 	doctype = (args.get("doctype") or "").strip()
 	rows = [r for r in (args.get("rows") or []) if isinstance(r, dict)]
 	if not doctype or not frappe.db.exists("DocType", doctype):
@@ -443,6 +447,7 @@ FIELD_SCHEMA = {
 
 list_doctypes_tool = Tool(
 	name="list_doctypes",
+	label=("Looking for existing data", "Looked for existing data"),
 	skill="forms-and-data",
 	side="server",
 	description="List DocTypes in the site (the data model). Filter by module, custom-only, or a name search. Use this to discover what data already exists before building data-driven pages.",
@@ -459,8 +464,15 @@ list_doctypes_tool = Tool(
 	handler=list_doctypes,
 )
 
+
+def describe_get_doctype_schema(ctx, args: dict) -> tuple[str, str]:
+	what = f"the {args['doctype']} fields" if args.get("doctype") else "the data fields"
+	return f"Checking {what}", f"Checked {what}"
+
+
 get_doctype_schema_tool = Tool(
 	name="get_doctype_schema",
+	describe=describe_get_doctype_schema,
 	skill="forms-and-data",
 	side="server",
 	description="Return a DocType's fields (name, type, options). Call before writing a page data script or seeding data so you use real field names.",
@@ -472,8 +484,33 @@ get_doctype_schema_tool = Tool(
 	handler=get_doctype_schema,
 )
 
+# The DocTypes the agent reads to understand the site. "Read Builder Token" means nothing to
+# someone who asked for a ramen page. Any other DocType is the user's own data, where the
+# name IS the friendly word (Event, Product), so it passes through.
+BUILDER_DOCTYPE_LABELS = {
+	"Builder Token": "the design tokens",
+	"Builder Component": "the components",
+	"Builder Page": "the pages",
+	"Builder Client Script": "the page scripts",
+	"Builder Settings": "the site settings",
+	"Builder Variable": "the variables",
+}
+
+
+def readable_doctype(doctype: str | None) -> str:
+	if not doctype:
+		return "records"
+	return BUILDER_DOCTYPE_LABELS.get(doctype) or f"{doctype} records"
+
+
+def describe_record_read(ctx, args: dict) -> tuple[str, str]:
+	what = readable_doctype(args.get("doctype"))
+	return f"Reading {what}", f"Read {what}"
+
+
 query_records_tool = Tool(
 	name="query_records",
+	describe=describe_record_read,
 	side="server",
 	description=(
 		"Fetch records from a DocType (like frappe.get_all) to see real data. Provide fields "
@@ -505,6 +542,7 @@ query_records_tool = Tool(
 
 get_document_tool = Tool(
 	name="get_document",
+	describe=describe_record_read,
 	side="server",
 	description=(
 		"Read the CURRENT values of any document or Single settings doctype — the generic way "
@@ -533,6 +571,7 @@ get_document_tool = Tool(
 
 write_page_data_script_tool = Tool(
 	name="write_page_data_script",
+	label=("Connecting the page to data", "Connected the page to data"),
 	skill="forms-and-data",
 	side="server",
 	description=(
@@ -562,6 +601,7 @@ write_page_data_script_tool = Tool(
 
 create_doctype_tool = Tool(
 	name="create_doctype",
+	label=("Creating a place to store data", "Created a place to store data"),
 	skill="forms-and-data",
 	side="terminal",
 	description=(
@@ -585,6 +625,7 @@ create_doctype_tool = Tool(
 
 seed_sample_data_tool = Tool(
 	name="seed_sample_data",
+	label=("Adding sample records", "Added sample records"),
 	skill="forms-and-data",
 	side="terminal",
 	description=(

@@ -10,11 +10,15 @@ feeds the result back so the model can read existing code before editing it.
 
 import json
 import logging
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
 from builder.ai.public_files import publish_attachments
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 logger = frappe.logger("builder.ai.agent.scripts")
 logger.setLevel(logging.INFO)
@@ -46,7 +50,7 @@ def page_scripts(page_id: str, script_type: str | None = None) -> list[dict]:
 	return [{"script_name": s.name, "script_type": s.script_type, "script": s.script} for s in scripts]
 
 
-def fetch_page_scripts(ctx, args: dict) -> str:
+def fetch_page_scripts(ctx: "AgentRunner", args: dict) -> str:
 	"""Return the scripts attached to ctx.page_id as a JSON string."""
 	if not ctx.page_id:
 		return json.dumps([])
@@ -57,7 +61,7 @@ def fetch_page_scripts(ctx, args: dict) -> str:
 		return json.dumps([])
 
 
-def apply_set_page_script(ctx, args: dict) -> str:
+def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's set_page_script apply (toolDispatch.ts): create
 	the Builder Client Script (model's descriptive name when free) and attach it."""
 	from builder.ai.agent.tree import validate_script
@@ -87,7 +91,7 @@ def apply_set_page_script(ctx, args: dict) -> str:
 	return f"Created {script_type} script '{doc.name}' and attached it to the page.{LIVE_NOTE}"
 
 
-def apply_attach_page_script(ctx, args: dict) -> str:
+def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's attach_page_script apply: link an EXISTING
 	Builder Client Script doc to this page. Shared on purpose — one doc drives
 	every page attached to it, so the site's behaviour stays editable in one place."""
@@ -115,7 +119,7 @@ def apply_attach_page_script(ctx, args: dict) -> str:
 	)
 
 
-def apply_update_script(ctx, args: dict) -> str:
+def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's update_script apply. Only a script attached to
 	the open page: the turn's revert snapshot covers no other."""
 	from builder.ai.agent.tree import validate_script
@@ -141,7 +145,7 @@ def apply_update_script(ctx, args: dict) -> str:
 	return f"Updated script '{name}'.{LIVE_NOTE}"
 
 
-def apply_detach_page_script(ctx, args: dict) -> str:
+def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Unlink a script from the open page, like the editor's Remove: the doc stays, so
 	other pages using it keep working and the turn's revert can link it back."""
 	name = (args.get("script_name") or "").strip()
@@ -158,8 +162,14 @@ def apply_detach_page_script(ctx, args: dict) -> str:
 	return f"Removed script '{name}' from this page; the script itself is kept.{LIVE_NOTE}"
 
 
+def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
+	suffix = f": {name}" if name else ""
+	return f"{running} script{suffix}", f"{done} script{suffix}"
+
+
 set_page_script = Tool(
 	name="set_page_script",
+	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="client",
 	handler=apply_set_page_script,  # used by HEADLESS turns only; the editor applies client-side
 	description=(
@@ -196,6 +206,7 @@ set_page_script = Tool(
 
 attach_page_script = Tool(
 	name="attach_page_script",
+	label=("Attaching a shared script", "Attached a shared script"),
 	side="client",
 	handler=apply_attach_page_script,  # the loop applies script ops server-side
 	description=(
@@ -224,6 +235,7 @@ attach_page_script = Tool(
 
 update_script = Tool(
 	name="update_script",
+	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="client",
 	handler=apply_update_script,  # the loop applies script ops server-side
 	description=(
@@ -257,6 +269,7 @@ update_script = Tool(
 
 detach_page_script = Tool(
 	name="detach_page_script",
+	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="client",
 	handler=apply_detach_page_script,  # the loop applies script ops server-side
 	description=(
@@ -279,6 +292,7 @@ detach_page_script = Tool(
 
 get_page_scripts = Tool(
 	name="get_page_scripts",
+	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",
 	description=(
 		"Fetch the JavaScript and/or CSS scripts attached to this page. "

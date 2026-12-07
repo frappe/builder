@@ -1,11 +1,16 @@
 """read_skill: a skill's full guide, on demand (see builder/ai/skills)."""
 
+from typing import TYPE_CHECKING
+
 from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.registry import Tool
 from builder.ai.skills import Skills
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
-def run_read_skill(ctx, args: dict) -> str:
+
+def run_read_skill(ctx: "AgentRunner", args: dict) -> str:
 	name = (args.get("name") or "").strip()
 	if name in ctx.attached_skills:
 		return f"The {name} skill is already in your context this turn."
@@ -15,8 +20,16 @@ def run_read_skill(ctx, args: dict) -> str:
 	return f"FAILED: no skill '{name}'. Skills: {', '.join(Skills.names())}."
 
 
+def describe_read_skill(ctx, args: dict) -> tuple[str, str] | None:
+	if name := args.get("name"):
+		skill = name.replace("-", " ").capitalize()
+		return f"Reading skill: {skill}", f"Read skill: {skill}"
+	return None
+
+
 read_skill = Tool(
 	name="read_skill",
+	describe=describe_read_skill,
 	side="server",
 	handler=run_read_skill,
 	description=(

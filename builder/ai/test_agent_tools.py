@@ -6,11 +6,12 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from builder.ai.agent.context import WithheldContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.registry import build_default_registry
-from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.tools.query import run_read_page
 from builder.ai.agent.tools.skills import run_read_skill
+from builder.ai.agent.tree import WorkingTree
 from builder.ai.stock_look import LOCAL_FACES, FontDraw
 from builder.builder.tests.hosting_hooks import hosting_hooks, no_say, page_tools, preview_tools
 
@@ -72,7 +73,7 @@ class TestAgentToolsHook(FrappeTestCase):
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
 			runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 
-		context = runner.build_withheld_context()
+		context = WithheldContext().text(runner)
 		withheld = context.splitlines()[0]
 
 		for name in ("search_images", "set_page_script", "connect_form", "run_python"):
@@ -86,7 +87,7 @@ class TestAgentToolsHook(FrappeTestCase):
 		with hosting_hooks(builder_allowed_agent_tools=[no_say]):
 			runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 
-		self.assertEqual(runner.build_withheld_context(), "")
+		self.assertEqual(WithheldContext().text(runner), "")
 
 	def test_a_run_kept_off_the_web_is_offered_no_font_draw(self):
 		"""The draw's faces load from Google Fonts, and frappe.page's own site loads no font from outside"""

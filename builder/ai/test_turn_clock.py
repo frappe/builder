@@ -161,10 +161,8 @@ class TestOutOfTimeTurn(FrappeTestCase):
 
 		self.runner.attached_skills.add("new-page")
 		with patch.object(AgentRunner, "require_skill", return_value=None):
-			generator = MagicMock()
-			tool = self.runner.registry.get("generate_page")
-			with patch.object(tool, "generator", generator):
+			with patch("builder.ai.agent.tools.generate.generate_page_markup") as generate:
 				saved = self.run_turn(build)
 
-		generator.assert_not_called()
+		generate.assert_not_called()
 		self.assert_ended_with_an_offer_to_continue(saved)

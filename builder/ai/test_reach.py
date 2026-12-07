@@ -10,6 +10,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from builder.ai import page_writer
 from builder.ai.agent import reach
+from builder.ai.agent.context import WithheldContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.tree import WorkingTree
 from builder.builder.tests.hosting_hooks import hosting_hooks, page_tools, search_tools, without_save_hooks
@@ -55,8 +56,8 @@ class TestReach(FrappeTestCase):
 	def context(self, page_id: str, *hooks) -> str:
 		with hosting_hooks(builder_allowed_agent_tools=list(hooks or [page_tools])):
 			runner = AgentRunner("rename the brand", model="m", api_key="k", page_id=page_id)
-		runner.tree = WorkingTree(page_writer.load_page_root(page_id))
-		return runner.build_withheld_context()
+		runner.workspace.tree = WorkingTree(page_writer.load_page_root(page_id))
+		return WithheldContext().text(runner)
 
 	def test_he_hears_how_many_pages_and_live_pages_each_component_is_on(self):
 		with patch.object(reach, "MAX_PAGES", 10_000):

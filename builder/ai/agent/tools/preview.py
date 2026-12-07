@@ -10,11 +10,15 @@ reachable — a missing Chromium must never fail the turn."""
 import base64
 import html
 import logging
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.registry import Tool
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 logger = frappe.logger("builder.ai.agent.preview")
 logger.setLevel(logging.INFO)
@@ -240,7 +244,7 @@ def refresh_page_thumbnail(page) -> None:
 	)
 
 
-def attach_to_model(ctx, page, image: bytes, variant: str) -> tuple[int, bool]:
+def attach_to_model(ctx: "AgentRunner", page, image: bytes, variant: str) -> tuple[int, bool]:
 	"""Attach the page as a run of readable screenfuls, top to bottom. Returns
 	(tiles attached, whether they cover the whole page)."""
 	try:
@@ -264,7 +268,7 @@ def attach_to_model(ctx, page, image: bytes, variant: str) -> tuple[int, bool]:
 	return attached, complete and attached == len(tiles)
 
 
-def run_preview_page(ctx, args: dict) -> str:
+def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 	from builder.ai.agent.tools.query import resolve_page_reference
 
 	page_id = ctx.page_id
@@ -362,6 +366,7 @@ def run_preview_page(ctx, args: dict) -> str:
 
 preview_page = Tool(
 	name="preview_page",
+	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
 	handler=run_preview_page,
 	description=(
@@ -465,7 +470,7 @@ def render_block_images(sources: dict[str, str], web: bool = True) -> list[dict]
 	return attachments
 
 
-def attach_block_images(ctx, block: dict) -> str:
+def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
 	"""Render an image block's picture, and its dark-mode variant, for the model to
 	look at. Goes through the page renderer, so SVG, data: and remote images work
 	too. Returns a line for the read_page result saying what was attached."""

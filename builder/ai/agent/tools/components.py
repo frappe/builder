@@ -7,21 +7,25 @@ lives in ONE place every page embeds. `edit_component` changes that one place an
 syncs every page that embeds it."""
 
 import copy
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
 from builder.utils import compact_json
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
-def run_extract_component(ctx, args: dict) -> str:
+
+def run_extract_component(ctx: "AgentRunner", args: dict) -> str:
 	from builder.ai.agent.tree import WorkingTree
 
 	block_id = (args.get("block_id") or "").strip()
 	name = (args.get("component_name") or "").strip()
 	if not block_id or not name:
 		return "FAILED: pass block_id (the block's ref) and component_name."
-	root = ctx.tree.root if (getattr(ctx, "tree", None) and ctx.tree.root) else None
+	root = ctx.workspace.root if ctx.workspace else None
 	if not isinstance(root, dict):
 		return "FAILED: no page is open."
 	tree = copy.deepcopy(root)
@@ -58,7 +62,7 @@ def run_extract_component(ctx, args: dict) -> str:
 	# instance, and keeps "Component Missing" for good if the row isn't committed yet.
 	# Nothing after this may raise: the loop's savepoint is gone.
 	frappe.db.commit()  # nosemgrep
-	ctx.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": tree}})
+	ctx.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": tree}})
 	return (
 		f"Extracted '{name}' as Builder Component {component_id}; the block is now an instance of it. "
 		f"Embed it on any page as a block `div use({component_id})`; its inner blocks are no longer "
@@ -87,7 +91,7 @@ def create_component_doc(name: str, block: dict) -> str:
 	return component_id
 
 
-def run_edit_component(ctx, args: dict) -> str:
+def run_edit_component(ctx: "AgentRunner", args: dict) -> str:
 	"""Apply a markup edit script to a Builder Component's own definition, save it and
 	sync every page that embeds it."""
 	from builder.ai.agent.edits import EditScript
@@ -115,17 +119,18 @@ def run_edit_component(ctx, args: dict) -> str:
 	return f"Saved component {component_id} and synced {len(pages)} page(s) that embed it, published ones included.\n{report}"
 
 
-def refresh_open_page(ctx, synced_pages: list[str]) -> None:
+def refresh_open_page(ctx: "AgentRunner", synced_pages: list[str]) -> None:
 	"""The sync rewrote the open page in the database; point the working tree and canvas at it."""
 	from builder.ai.page_writer import load_page_root
 
 	page_id = getattr(ctx, "page_id", None)
 	if page_id in synced_pages and (root := load_page_root(page_id)):
-		ctx.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
+		ctx.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
 
 
 edit_component_tool = Tool(
 	name="edit_component",
+	label=("Updating a shared component", "Updated a shared component"),
 	skill="components",
 	side="server",
 	description=(
@@ -150,6 +155,7 @@ edit_component_tool = Tool(
 
 extract_component_tool = Tool(
 	name="extract_component",
+	label=("Making a reusable component", "Made a reusable component"),
 	side="server",
 	description=(
 		"Promote an already-built block (with all its children) into a reusable Builder Component — "

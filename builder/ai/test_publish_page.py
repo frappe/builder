@@ -95,8 +95,8 @@ class TestPublishPage(FrappeTestCase):
 		self.assertFalse(locks.held(locks.page_key(other)))
 
 	def test_the_turns_own_page_goes_live_under_the_lock_the_turn_holds(self):
-		self.assertEqual(self.runner.load_page(self.page_id), "")
-		self.addCleanup(lambda: [locks.release(*held) for held in self.runner.held_locks])
+		self.runner.workspace.open(self.runner)
+		self.addCleanup(self.runner.workspace.close, self.runner)
 
 		with host_save_hooks():
 			out = self.publish()
