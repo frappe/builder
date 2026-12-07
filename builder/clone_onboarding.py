@@ -12,7 +12,9 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils.caching import redis_cache
 from frappe.utils.password import remove_encrypted_password
+from requests.exceptions import RequestException
 
 from builder.public_fetch import public_session
 from builder.utils import is_mounted
@@ -30,13 +32,50 @@ LOOKS = {"clean_up", "as_is", "redesign"}
 FINISHED = {"Done", "Failed", "Expired"}
 
 
+def supports_cloning() -> bool:
+	return bool(is_mounted() or get_cloud_settings().get("enabled"))
+
+
+def service_url() -> str:
+	return (frappe.conf.get("builder_clone_service_url") or SERVICE_URL).rstrip("/")
+
+
+def service_is_live(base_url: str) -> bool:
+	"""Moveday's public countries lookup exercises its app and database without starting a clone."""
+	try:
+		with public_session() as session:
+			response = session.get(
+				f"{base_url}/api/method/moveday.api.countries", timeout=2, allow_redirects=False
+			)
+			if response.status_code != 200:
+				return False
+			data = response.json()
+	except (RequestException, ValueError, OSError, frappe.PermissionError):
+		return False
+	message = data.get("message") if isinstance(data, dict) else None
+	return isinstance(message, dict) and isinstance(message.get("countries"), list)
+
+
+@redis_cache(ttl=15)
+def recent_service_health(base_url: str) -> bool:
+	return service_is_live(base_url)
+
+
+@frappe.whitelist(methods=["POST"])
+def clone_available() -> bool:
+	only_site_managers()
+	return supports_cloning() and recent_service_health(service_url())
+
+
 @frappe.whitelist(methods=["POST"])
 def start_clone(url: str, look: str = "clean_up") -> dict | None:
 	only_site_managers()
-	if not (is_mounted() or get_cloud_settings().get("enabled")):
+	if not supports_cloning():
 		frappe.throw(_("Cloning a website is available on Frappe Cloud sites."))
 	if look not in LOOKS:
 		frappe.throw(_("Pick how the copy should look."))
+	if not service_is_live(service_url()):
+		frappe.throw(_("The clone service is unavailable. Try again later or start another way."))
 	nonce = frappe.generate_hash(length=32)
 	frappe.cache.set_value(nonce_key(nonce), 1, expires_in_sec=NONCE_SECONDS)
 	payload = {
@@ -124,7 +163,7 @@ def disable_clone_user():
 
 
 def call_service(endpoint: str, payload: dict, http: str = "POST") -> dict:
-	url = f"{frappe.conf.get('builder_clone_service_url') or SERVICE_URL}/api/method/moveday.api.{endpoint}"
+	url = f"{service_url()}/api/method/moveday.api.{endpoint}"
 	session = public_session()
 	if http == "GET":
 		response = session.get(url, params=payload, timeout=30)

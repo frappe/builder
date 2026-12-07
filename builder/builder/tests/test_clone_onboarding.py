@@ -11,18 +11,21 @@ from builder.clone_onboarding import (
 	CLONE_USER,
 	STATE_KEY,
 	call_service,
+	clone_available,
 	clone_status,
 	clone_user_keys,
 	confirm_clone_request,
 	design_for,
 	disable_clone_user,
 	nonce_key,
+	service_is_live,
 	start_clone,
 )
 
 CLOUD = "builder.clone_onboarding.get_cloud_settings"
 SERVICE = "builder.clone_onboarding.call_service"
 SESSION = "builder.clone_onboarding.public_session"
+HEALTH = "builder.clone_onboarding.service_is_live"
 
 
 class CloneTestCase(FrappeTestCase):
@@ -52,7 +55,11 @@ class TestStartClone(CloneTestCase):
 			confirmed.append(confirm_clone_request(payload["nonce"]))
 			return {"move": "m1", "token": "t1"}
 
-		with patch(CLOUD, return_value={"enabled": True}), patch(SERVICE, side_effect=service) as called:
+		with (
+			patch(CLOUD, return_value={"enabled": True}),
+			patch(HEALTH, return_value=True),
+			patch(SERVICE, side_effect=service) as called,
+		):
 			view = start_clone("example.com", "redesign")
 		payload = called.call_args_list[0].args[1]
 		self.assertEqual(view["status"], "Queued")
@@ -64,6 +71,53 @@ class TestStartClone(CloneTestCase):
 
 	def test_other_looks_go_through_as_they_are(self):
 		self.assertEqual(design_for("as_is"), {"mode": "as_is"})
+
+	def test_offline_before_nonce_or_credentials(self):
+		with (
+			patch(CLOUD, return_value={"enabled": True}),
+			patch(HEALTH, return_value=False),
+			patch("builder.clone_onboarding.clone_user_keys") as keys,
+			patch("builder.clone_onboarding.nonce_key") as nonce,
+		):
+			self.assertRaisesRegex(frappe.ValidationError, "unavailable", start_clone, "example.com")
+		keys.assert_not_called()
+		nonce.assert_not_called()
+
+
+class TestServiceHealth(FrappeTestCase):
+	def test_probes_the_clone_app_without_credentials_or_redirects(self):
+		with patch(SESSION) as make_session:
+			get = make_session.return_value.__enter__.return_value.get
+			get.return_value.status_code = 200
+			get.return_value.json.return_value = {"message": {"countries": ["India"]}}
+			self.assertTrue(service_is_live("https://clone.example"))
+			get.assert_called_once_with(
+				"https://clone.example/api/method/moveday.api.countries", timeout=2, allow_redirects=False
+			)
+
+	def test_unavailable_or_unexpected_responses_hide_the_option(self):
+		with patch(SESSION) as make_session:
+			get = make_session.return_value.__enter__.return_value.get
+			for status, data in [
+				(503, {}),
+				(302, {}),
+				(200, {"message": "pong"}),
+				(200, []),
+				(200, {"message": {"countries": None}}),
+			]:
+				with self.subTest(status=status, data=data):
+					get.return_value.status_code = status
+					get.return_value.json.return_value = data
+					self.assertFalse(service_is_live("https://clone.example"))
+			get.return_value.json.side_effect = ValueError("not JSON")
+			self.assertFalse(service_is_live("https://clone.example"))
+			get.side_effect = TimeoutError()
+			self.assertFalse(service_is_live("https://clone.example"))
+
+	def test_ineligible_site_does_not_probe(self):
+		with patch(CLOUD, return_value={"enabled": False}), patch(HEALTH) as probe:
+			self.assertFalse(clone_available())
+		probe.assert_not_called()
 
 
 class TestCloneStatus(CloneTestCase):
