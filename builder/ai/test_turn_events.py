@@ -81,6 +81,9 @@ class TestTurnEvents(UnitTestCase):
 
 class TestTurnEventsInATurn(IntegrationTestCase):
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
 		self.session_id = AISession.create({"page": self.page}).name

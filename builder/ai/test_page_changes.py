@@ -181,10 +181,13 @@ class TestPageChanges(IntegrationTestCase):
 
 
 class TestPageChangesInATurn(IntegrationTestCase):
-	"""A turn checkpoints (commits) as it goes, so its pages outlive the test: every
-	route is unique to the run."""
+	"""A turn commits every round (AgentRunner.checkpoint). The commit is patched out so the
+	class rollback removes what the turns write; until then rows stay, so routes are unique."""
 
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		self.tag = frappe.generate_hash(length=6)
 		self.open_page = make_page("Home", f"mpt-home-{self.tag}", [heading("homehead2", "Welcome")])
 		self.other = make_page("About", f"mpt-about-{self.tag}", [heading("abouthead2", "About us")])
