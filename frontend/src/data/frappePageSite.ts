@@ -55,6 +55,7 @@ export type SiteSummary = SiteBrief & {
 
 export type EditorSession = {
 	user: string;
+	persona_survey_done?: boolean;
 	full_name: string;
 	content_domain: string;
 	dev_mode: boolean;
@@ -73,9 +74,11 @@ const state = reactive({
 let loading: Promise<void> | null = null;
 
 function load(): Promise<void> {
-	loading ??= controlCall<EditorSession & { csrf_token: string }>(api("editor_session"), {
-		subdomain: fp.site_subdomain,
-	})
+	loading ??= controlCall<EditorSession & { csrf_token: string }>(
+		api("editor_session"),
+		{ subdomain: fp.site_subdomain },
+		{ signal: AbortSignal.timeout(5000) },
+	)
 		.then(({ csrf_token, ...session }) => {
 			setControlCSRFToken(csrf_token);
 			Object.assign(state, { session, error: "", signedOut: false });
@@ -86,6 +89,18 @@ function load(): Promise<void> {
 		})
 		.finally(() => (loading = null));
 	return loading;
+}
+
+export async function accountPersonaDone(): Promise<boolean | undefined> {
+	if (!isMounted) return;
+	if (!state.session) await load();
+	if (state.session && state.session.user === fp.user) return state.session.persona_survey_done;
+}
+
+export async function completeAccountPersona() {
+	if ((await accountPersonaDone()) !== false) return;
+	if (state.session) state.session.persona_survey_done = true;
+	await controlCall(api("complete_persona_survey"), {}, { post: true, signal: AbortSignal.timeout(5000) });
 }
 
 export function errorText(error: unknown) {

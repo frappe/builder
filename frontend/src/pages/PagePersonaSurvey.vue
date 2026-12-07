@@ -1,6 +1,9 @@
 <template>
+	<div v-if="step === 'checking'" class="flex h-screen items-center justify-center">
+		<LoadingIndicator class="size-4 text-ink-gray-6" />
+	</div>
 	<!-- template picker: full page, reached from the start step -->
-	<div v-if="step === 'templates'" class="flex h-screen flex-col bg-surface-base">
+	<div v-else-if="step === 'templates'" class="flex h-screen flex-col bg-surface-base">
 		<div class="mx-auto w-full max-w-3xl px-8 pt-16">
 			<div class="relative">
 				<Button variant="ghost" class="absolute -left-11 top-0.5" :label="__('Back')" @click="goBack">
@@ -77,7 +80,7 @@
 					size="md"
 					class="w-full"
 					:label="__('Next')"
-					:disabled="!answers[activeQuestion.key]"
+					:disabled="!answers[activeQuestion.key] || submitting"
 					@click="goNext" />
 			</template>
 			<PasswordStep v-else-if="step === 'password'" @done="finishPassword" />
@@ -122,10 +125,11 @@
 
 		<Button
 			v-if="activeQuestion"
+			:disabled="submitting"
 			variant="ghost"
 			:label="__('Skip for now')"
 			class="fixed bottom-8"
-			@click="skip" />
+			@click="finishQuestions(true)" />
 	</div>
 </template>
 
@@ -142,12 +146,13 @@ import StartDescriptionCard from "@/components/Onboarding/StartDescriptionCard.v
 import TemplateGallery from "@/components/Templates/TemplateGallery.vue";
 import { type AIStartOffer, useAIStart } from "@/composables/useAIStart";
 import { useDashboardState } from "@/composables/useDashboardState";
+import { completeAccountPersona } from "@/data/frappePageSite";
 import { type CloneLook, serverMessage, useSiteClone } from "@/composables/useSiteClone";
 import router, { sessionUser } from "@/router";
 import useBuilderStore from "@/stores/builderStore";
 import { getUserInfo } from "@/usersInfo";
 import { isMounted } from "@/utils/frappePage";
-import { markPersonaSurveyDone, submitPersonaSurvey } from "@/utils/personaSurvey";
+import { accountSurveyStep, markPersonaSurveyDone, submitPersonaSurvey } from "@/utils/personaSurvey";
 import { PromptStart, type PromptStartOutcome, type StartNotice } from "@/utils/promptStart";
 import { Button, call, LoadingIndicator, Textarea, toast } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
@@ -214,14 +219,21 @@ const otherText = reactive<Record<QuestionKey, string>>({
 });
 
 type CloneStep = "clone-address" | "clone-look" | "clone-progress";
-type Step = QuestionKey | "password" | "starting" | "start" | "describe" | CloneStep | "templates";
+type Step =
+	QuestionKey | "checking" | "password" | "starting" | "start" | "describe" | CloneStep | "templates";
 const questionKeys = questions.map((q) => q.key);
 // frappe.page: a site created from a description opens with Bob building from it. The questions wait for the user's
 // next visit to the dashboard: they already said what they want, and came here to watch it built.
 const promptStart = new PromptStart();
 // Frappe Cloud v2: a first user signed in without a password sets one before anything else
 const step = ref<Step>(
-	window.is_password_needed ? "password" : promptStart.pending ? "starting" : questionKeys[0]
+	window.is_password_needed
+		? "password"
+		: promptStart.pending
+			? "starting"
+			: isMounted && !devForceShow
+				? "checking"
+				: questionKeys[0],
 );
 const history = ref<Step[]>([]);
 const activeQuestion = computed(() => questions.find((q) => q.key === step.value));
@@ -350,8 +362,6 @@ function goNext() {
 	// leaving the questions means they're done: persist + capture now, so any way out
 	// of the start step (clone, template, blank, or closing the tab) won't re-trigger the survey
 	finishQuestions();
-	if (siteHasPages.value) return router.replace({ name: "home" });
-	goTo("start");
 }
 
 function finishPassword() {
@@ -359,23 +369,25 @@ function finishPassword() {
 	step.value = questionKeys[0];
 }
 
-function skip() {
-	finishQuestions(true);
-	if (siteHasPages.value) return router.replace({ name: "home" });
-	history.value = [];
-	step.value = "start";
-}
-
 // On frappe.page the questions can come after the site has pages (Bob built one from its description, then the
 // user opened the dashboard): there is nothing left to start, so they end on the dashboard.
-const siteHasPages = ref(false);
-function checkSiteHasPages() {
-	if (!isMounted) return;
-	call<number>("frappe.client.get_count", { doctype: "Builder Page", filters: { is_template: 0 } })
-		.then((count) => (siteHasPages.value = count > 0))
-		.catch(() => {});
+function hasPages() {
+	return (
+		isMounted &&
+		call<number>("frappe.client.get_count", { doctype: "Builder Page", filters: { is_template: 0 } })
+			.then((count) => count > 0)
+			.catch(() => false)
+	);
 }
-if (!promptStart.pending) checkSiteHasPages();
+let siteHasPages = !promptStart.pending && hasPages();
+
+async function openQuestionsOrStart() {
+	step.value = "checking";
+	const next = devForceShow ? "questions" : await accountSurveyStep(siteHasPages);
+	if (next === "home") return router.replace({ name: "home" });
+	step.value = next === "questions" ? questionKeys[0] : next;
+}
+if (step.value === "checking") openQuestionsOrStart();
 
 if (promptStart.pending) startFromDescription();
 
@@ -398,9 +410,9 @@ function settle(outcome: PromptStartOutcome) {
 	// the other tab has Bob; this one asks the questions it owes now (home would only send it back here)
 	if (outcome.kind === "elsewhere") {
 		toast.info(__("Bob is building your site in another tab."));
-		checkSiteHasPages();
+		siteHasPages = hasPages();
 		history.value = [];
-		step.value = questionKeys[0];
+		openQuestionsOrStart();
 		return;
 	}
 	startNotice.value = outcome.kind === "failed" ? failedNotice(outcome.error) : unavailableNotice();
@@ -499,10 +511,10 @@ function retryClone() {
 	step.value = "clone-address";
 }
 
-let submitted = false;
-function finishQuestions(skipped = false) {
-	if (submitted) return;
-	submitted = true;
+const submitting = ref(false);
+async function finishQuestions(skipped = false) {
+	if (submitting.value) return;
+	submitting.value = true;
 	const category = answers.use_case && useCaseToCategory[answers.use_case];
 	if (category) templateCategoryFilter.value = category;
 	markPersonaSurveyDone();
@@ -518,5 +530,13 @@ function finishQuestions(skipped = false) {
 	};
 	if (devForceShow) console.log("[persona-survey] capture", props);
 	submitPersonaSurvey(props);
+	if (isMounted && !devForceShow) {
+		await completeAccountPersona().catch(() =>
+			toast.error(__("Couldn't save your survey preference. You may be asked again on another site.")),
+		);
+	}
+	if (await siteHasPages) return router.replace({ name: "home" });
+	history.value = [];
+	step.value = "start";
 }
 </script>

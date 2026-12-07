@@ -122,13 +122,13 @@ export const setControlCSRFToken = (token: string) => (controlCSRFToken = token)
 export async function controlCall<T = any>(
 	method: string,
 	args: Record<string, string | number | boolean | null | undefined> = {},
-	{ post = false }: { post?: boolean } = {},
+	{ post = false, signal }: { post?: boolean; signal?: AbortSignal } = {},
 ): Promise<T> {
 	if (!isMounted || !fp.appFetch) throw new ControlError("Not on frappe.page", 0);
 	if (!METHOD_PATH.test(method)) throw new ControlError(`Bad method ${method}`, 0);
 	let url = `/api/method/${method}`;
 	const headers: Record<string, string> = { Accept: "application/json" };
-	const init: RequestInit = { credentials: "same-origin", headers };
+	const init: RequestInit = { credentials: "same-origin", headers, signal };
 	if (post) {
 		init.method = "POST";
 		headers["Content-Type"] = "application/json";

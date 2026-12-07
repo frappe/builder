@@ -1,4 +1,5 @@
 import { builderSettings } from "@/data/builderSettings";
+import { accountPersonaDone } from "@/data/frappePageSite";
 import { isMounted } from "@/utils/frappePage";
 import { useTelemetry } from "@framework/ui/telemetry";
 import { until } from "@vueuse/core";
@@ -34,15 +35,32 @@ export async function personaSurveyRedirect(
 	const forced = to.query.persona_survey === "test";
 	if (!isCloudSite() && !forced) return;
 	if (!user || user === "Guest") return;
-	if (!forced && !window.is_password_needed && (await isPersonaSurveyDone())) return;
+	if (!forced && !window.is_password_needed && (await onboardingDone())) return;
 	return { name: "persona-survey", query: forced ? { persona_survey: "test" } : {} };
 }
 
 // The survey's own address, on a site that has taken it, opens the dashboard: entering it by hand never asks
 // again. ?persona_survey=test still shows it.
-export async function finishedSurveyRedirect(to: RouteLocationNormalized): Promise<RouteLocationRaw | undefined> {
-	if (to.query.persona_survey === "test") return;
-	if (await isPersonaSurveyDone()) return { name: "home" };
+export async function finishedSurveyRedirect(
+	to: RouteLocationNormalized,
+): Promise<RouteLocationRaw | undefined> {
+	if (to.query.persona_survey === "test" || window.is_password_needed) return;
+	if (await onboardingDone()) return { name: "home" };
+}
+
+async function onboardingDone() {
+	return (await isPersonaSurveyDone()) && (!isMounted || (await accountPersonaDone()) !== false);
+}
+
+export async function accountSurveyStep(hasPages: boolean | Promise<boolean>) {
+	const done = await accountPersonaDone();
+	if (done === false) return "questions";
+	const alreadyStarted = window.persona_survey_done || (await hasPages);
+	if (!window.persona_survey_done) {
+		if (done) markPersonaSurveyDone();
+		else window.persona_survey_done = true;
+	}
+	return alreadyStarted ? "home" : "start";
 }
 
 // Leaving the questions settles the survey, so the guard lets the user through from now on.
