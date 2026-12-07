@@ -2,7 +2,7 @@ import base64
 import json
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.artifact import read_site_image
 from builder.ai.attachments import AttachedImage, TurnImages
@@ -28,7 +28,7 @@ def user_row(*urls: str, legacy: bool = False) -> dict:
 	return {"role": "user", "content": "hi", "metadata_json": json.dumps(meta)}
 
 
-class TestAttachedImages(FrappeTestCase):
+class TestAttachedImages(IntegrationTestCase):
 	def session(self) -> AISession:
 		return AISession(frappe.new_doc("Builder AI Session"))
 

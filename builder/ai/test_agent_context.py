@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.context import AgentContext, ContextProvider
 from builder.ai.agent.loop import AgentRunner
@@ -21,7 +21,7 @@ def hooks(hook, *args, **kwargs):
 	return []
 
 
-class TestAgentContext(FrappeTestCase):
+class TestAgentContext(UnitTestCase):
 	def test_apps_add_instructions_for_the_open_page(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("page-x"))
 		with patch("frappe.get_hooks", side_effect=hooks):
@@ -41,7 +41,7 @@ class Fixed(ContextProvider):
 		return self.value
 
 
-class TestContextProviders(FrappeTestCase):
+class TestContextProviders(UnitTestCase):
 	def test_the_context_joins_each_providers_text_in_order(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.loop_model = "m"

@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
@@ -14,7 +14,7 @@ from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 CHANGED = "This page has changed outside this chat"
 
 
-class TestChangedSince(FrappeTestCase):
+class TestChangedSince(IntegrationTestCase):
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"cs-home-{tag}", [heading("cshead", "Welcome")])
