@@ -270,15 +270,9 @@ class BuilderPage(WebsiteGenerator):
 			)
 
 	def on_update(self):
-		if self.has_value_changed("route"):
-			if self.route and (":" in self.route or "<" in self.route):
-				self.db_set("dynamic_route", 1)
-			else:
-				self.db_set("dynamic_route", 0)
-
+		# checked before db_set, which makes a new page look unchanged
 		if (
-			self.has_value_changed("dynamic_route")
-			or self.has_value_changed("route")
+			self.has_value_changed("route")
 			or self.has_value_changed("published")
 			or self.has_value_changed("published_at")
 			or self.has_value_changed("staging")
@@ -286,6 +280,12 @@ class BuilderPage(WebsiteGenerator):
 			or self.has_value_changed("blocks")
 		):
 			self.clear_route_cache()
+
+		if self.has_value_changed("route"):
+			if self.route and (":" in self.route or "<" in self.route):
+				self.db_set("dynamic_route", 1)
+			else:
+				self.db_set("dynamic_route", 0)
 
 		if self.has_value_changed("published") and not self.published and not self.is_new():
 			capture("builder_page_unpublished", "builder", properties={"page": self.name})
@@ -368,6 +368,8 @@ class BuilderPage(WebsiteGenerator):
 				delete_standard_dependency_if_unreferenced(doctype, identifier, app, delete_files)
 
 	def on_trash(self):
+		self.clear_route_cache()
+
 		for session in frappe.get_all("Builder AI Session", filters={"page": self.name}, pluck="name"):
 			# another user's chat on this page goes too, whoever deletes the page
 			frappe.delete_doc("Builder AI Session", session, ignore_missing=True, ignore_permissions=True)
