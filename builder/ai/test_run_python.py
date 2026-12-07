@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.python import run_python
 
@@ -11,7 +11,7 @@ def run(script, page_id="the-open-page"):
 	return run_python(SimpleNamespace(page_id=page_id), {"script": script})
 
 
-class TestRunPython(FrappeTestCase):
+class TestRunPython(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		# CI sites run with server scripts off, and the gate reads

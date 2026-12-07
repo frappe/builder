@@ -3,7 +3,7 @@
 
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder.tests.plugin_fixtures import (
 	drop_installations,
@@ -30,7 +30,7 @@ def listed(name):
 	return next((row for row in get_installations() if row["name"] == name), None)
 
 
-class TestInstallations(FrappeTestCase):
+class TestInstallations(IntegrationTestCase):
 	"""The listing the Plugins panel and the editor read."""
 
 	def setUp(self):
@@ -56,7 +56,7 @@ class TestInstallations(FrappeTestCase):
 		self.assertEqual(listed(PLUGIN)["name"], PLUGIN)
 
 
-class TestEnableAndDisable(FrappeTestCase):
+class TestEnableAndDisable(IntegrationTestCase):
 	def setUp(self):
 		drop_installations(PLUGIN)
 		self.addCleanup(frappe.set_user, "Administrator")
@@ -92,7 +92,7 @@ class TestEnableAndDisable(FrappeTestCase):
 			set_plugin_enabled(PLUGIN, False)
 
 
-class TestUninstall(FrappeTestCase):
+class TestUninstall(IntegrationTestCase):
 	def setUp(self):
 		drop_installations(PLUGIN)
 		self.addCleanup(frappe.set_user, "Administrator")

@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
 from builder.ai.agent.loop import run_agent_job
@@ -18,7 +18,7 @@ def chat_session() -> tuple[str, str]:
 	return page, session.insert().name
 
 
-class TestAgentJobs(FrappeTestCase):
+class TestAgentJobs(IntegrationTestCase):
 	def setUp(self):
 		# these queue more turns than a site may have in flight, and no job ever ends them
 		self.enterContext(patch.object(TurnQueue, "limit", return_value=1000))

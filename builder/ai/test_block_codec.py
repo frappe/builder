@@ -1,5 +1,5 @@
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.block_codec import BlockCodec
 
@@ -17,7 +17,7 @@ def block(**overrides):
 	}
 
 
-class TestCompress(FrappeTestCase):
+class TestCompress(UnitTestCase):
 	def test_renames_the_editor_fields(self):
 		out = BlockCodec.compress(block())
 
@@ -91,12 +91,12 @@ class TestCompress(FrappeTestCase):
 		self.assertEqual(BlockCodec.compress({"element": "p", "children": None}), {"el": "p"})
 
 
-class TestStripFences(FrappeTestCase):
+class TestStripFences(UnitTestCase):
 	def test_strips_a_fence(self):
 		self.assertEqual(BlockCodec.strip_fences("```\nsection\n```"), "section")
 
 
-class TestHelpers(FrappeTestCase):
+class TestHelpers(UnitTestCase):
 	def test_truncates_a_long_value(self):
 		out = BlockCodec.truncate_for_log("x" * 20, limit=10)
 

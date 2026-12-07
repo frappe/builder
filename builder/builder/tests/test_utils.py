@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request
 
 from builder.builder.tests.hosting_hooks import hosting_hooks, isolate, no_say, refuse
@@ -37,7 +37,7 @@ from builder.utils import (
 )
 
 
-class TestBuilderUtils(FrappeTestCase):
+class TestBuilderUtils(IntegrationTestCase):
 	def test_camel_case_to_kebab_case(self):
 		test_cases = {
 			"backgroundColor": "background-color",
@@ -642,7 +642,7 @@ class TestBuilderUtils(FrappeTestCase):
 		add_index.assert_not_called()
 
 
-class TestHostingAppHooks(FrappeTestCase):
+class TestHostingAppHooks(IntegrationTestCase):
 	"""What a hosting app such as frappe.page decides through Builder's hooks; without one, nothing changes"""
 
 	def setUp(self):

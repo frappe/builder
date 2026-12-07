@@ -1,14 +1,14 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
 from builder.ai.session import AISession
 from builder.utils import Block
 
 
-class TestLazySessions(FrappeTestCase):
+class TestLazySessions(IntegrationTestCase):
 	def setUp(self):
 		self.page = frappe.get_doc(
 			{
@@ -54,7 +54,7 @@ class TestLazySessions(FrappeTestCase):
 		self.assertEqual([(m["role"], m["content"]) for m in messages], [("user", "make it blue")])
 
 
-class TestPluginsWritten(FrappeTestCase):
+class TestPluginsWritten(IntegrationTestCase):
 	def setUp(self):
 		self.page = frappe.get_doc(
 			{
@@ -82,7 +82,7 @@ class TestPluginsWritten(FrappeTestCase):
 		self.assertEqual(AISession.plugins_written(None), [])
 
 
-class TestMessageContent(FrappeTestCase):
+class TestMessageContent(IntegrationTestCase):
 	def test_keeps_markup_in_messages_as_written(self):
 		page = frappe.get_doc(
 			{
@@ -102,7 +102,7 @@ class TestMessageContent(FrappeTestCase):
 		self.assertEqual(contents, [f"swap in this icon {svg}", reply])
 
 
-class TestReadSourcesInHistory(FrappeTestCase):
+class TestReadSourcesInHistory(IntegrationTestCase):
 	def test_a_later_turn_sees_the_addresses_an_earlier_one_read(self):
 		page = frappe.get_doc(
 			{

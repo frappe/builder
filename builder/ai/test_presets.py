@@ -4,7 +4,7 @@ from importlib import import_module
 from unittest.mock import Mock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 from frappe.utils.password import get_decrypted_password
 
 import builder.ai
@@ -29,7 +29,7 @@ def site_config(cached: dict, files: dict | None = None):
 		yield read_files
 
 
-class TestMigrateWithoutLitellm(FrappeTestCase):
+class TestMigrateWithoutLitellm(UnitTestCase):
 	def test_the_model_upgrade_patch_loads_when_litellm_cannot(self):
 		with fresh_import_without_litellm(
 			"builder.builder.patches.upgrade_ai_models", "builder.ai.presets", "builder.ai.llm"
@@ -56,7 +56,7 @@ def fresh_import_without_litellm(*modules: str):
 		yield
 
 
-class TestSiteProvider(FrappeTestCase):
+class TestSiteProvider(IntegrationTestCase):
 	def setUp(self):
 		# a site with a real key already has the row: the class rollback brings it back
 		names = frappe.get_all("Builder AI Provider", filters={"from_site_config": 1}, pluck="name")
@@ -182,7 +182,7 @@ class TestSiteProvider(FrappeTestCase):
 			self.assertTrue(ai_setup_state()["configured"])
 
 
-class TestSiteAICredits(FrappeTestCase):
+class TestSiteAICredits(UnitTestCase):
 	def test_the_balance_is_read_with_the_site_config_key(self):
 		from builder.ai.api import get_site_ai_credits
 
@@ -225,7 +225,7 @@ def ensure_member() -> None:
 		).insert(ignore_permissions=True)
 
 
-class TestSiteProviderIsLocked(FrappeTestCase):
+class TestSiteProviderIsLocked(IntegrationTestCase):
 	"""Site config owns the Frappe provider: a member (or a script) can't change, switch off, remove or
 	impersonate it, and an edited row still sends the key only to the gateway site config names."""
 
@@ -326,7 +326,7 @@ class TestSiteProviderIsLocked(FrappeTestCase):
 		)
 
 
-class TestTheFrappeNameIsKept(FrappeTestCase):
+class TestTheFrappeNameIsKept(IntegrationTestCase):
 	"""No other row can take the Frappe provider's name or route prefix, and one that took either before
 	they were kept moves aside, so a site's config key can always be connected."""
 
@@ -394,7 +394,7 @@ class TestTheFrappeNameIsKept(FrappeTestCase):
 		)
 
 
-class TestDefaultModel(FrappeTestCase):
+class TestDefaultModel(IntegrationTestCase):
 	"""The gateway model a host prefers becomes the default, unless the site picked one of its own."""
 
 	LISTED = ("openai/gpt-6.1-sol-mini", "openai/gpt-6.1-sol", "openai/gpt-6.1-luna")

@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 from rq.timeouts import JobTimeoutException
 
 from builder.ai import llm
@@ -27,7 +27,7 @@ def timeout_wrapped_by_the_provider() -> APIConnectionError:
 		return wrapped
 
 
-class TestTurnClock(FrappeTestCase):
+class TestTurnClock(UnitTestCase):
 	def test_a_round_starts_only_while_the_longest_one_so_far_still_fits(self):
 		turn = TurnClock(600)
 		with patch.object(clock.time, "monotonic", return_value=turn.deadline - 600):
@@ -52,7 +52,7 @@ class TestTurnClock(FrappeTestCase):
 			self.assertRaises(OutOfTime, turn.start_generation)
 
 
-class TestJobTimeout(FrappeTestCase):
+class TestJobTimeout(UnitTestCase):
 	def test_the_jobs_timeout_is_known_however_the_provider_wraps_it(self):
 		self.assertTrue(llm.is_job_timeout(timeout_wrapped_by_the_provider()))
 		self.assertFalse(llm.is_job_timeout(APIConnectionError("connection reset")))
@@ -72,7 +72,7 @@ class TestJobTimeout(FrappeTestCase):
 			self.assertGreaterEqual(effort.turn_budget, 25 * 60)
 
 
-class TestOutOfTimeTurn(FrappeTestCase):
+class TestOutOfTimeTurn(IntegrationTestCase):
 	"""A turn that runs out of time keeps what it did and says how to go on, instead of
 	being killed with the chat left working."""
 

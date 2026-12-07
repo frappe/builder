@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from frappe.utils.password import check_password, update_password
 
 from builder.account_onboarding import is_password_needed, set_password
@@ -10,7 +10,7 @@ USER = "cloud-signup@example.com"
 PASSWORD = "Builder-onboarding-42!"
 
 
-class TestAccountOnboarding(FrappeTestCase):
+class TestAccountOnboarding(IntegrationTestCase):
 	def setUp(self):
 		if not frappe.db.exists("User", USER):
 			user = frappe.new_doc("User")

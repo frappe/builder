@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder.tests.plugin_fixtures import drop_installations, make_installation
 from builder.plugins.constants import ENTRY_FILE, PROTOCOL_VERSION
@@ -35,7 +35,7 @@ def package(version: str) -> ValidatedPackage:
 	return ValidatedPackage(manifest=manifest, files={"main.js": f"// {version}".encode()})
 
 
-class TestPluginUpdates(FrappeTestCase):
+class TestPluginUpdates(IntegrationTestCase):
 	def setUp(self):
 		drop_installations(PLUGIN)
 		self.row = make_installation(PLUGIN, hub_url=HUB, install_state="Ready", enabled=0)

@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder.component_versions import ensure_component_version, resolve_component
 from builder.builder.doctype.builder_component.builder_component import get_component_data
@@ -46,7 +46,7 @@ def rendered_title(component_id: str, blocks: str) -> str:
 	return frappe.parse_json(resolved["block"])["children"][0]["innerHTML"]
 
 
-class TestBuilderComponent(FrappeTestCase):
+class TestBuilderComponent(IntegrationTestCase):
 	def test_sync_repins_pages_to_the_latest_version(self):
 		component = make_component("Old")
 		page = make_page(component)

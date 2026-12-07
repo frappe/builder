@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.tools.conversation import run_present_ui
 from builder.ai.agent.tools.settings import set_design_token
@@ -15,7 +15,7 @@ class Ctx:
 		self.stock_grounds = set()
 
 
-class TestCreamGround(FrappeTestCase):
+class TestCreamGround(IntegrationTestCase):
 	def test_tells_the_stock_cream_from_other_light_grounds(self):
 		for cream in ("#F4F0E8", "#F1E9DB", "#F3F0E6", "#f5efe6", "#E9D8C1"):
 			self.assertTrue(is_cream(cream), cream)
@@ -49,7 +49,7 @@ class CardCtx(Ctx):
 		self.events = SimpleNamespace(timeline=[], emit=lambda *args, **kwargs: None)
 
 
-class TestCreamTiles(FrappeTestCase):
+class TestCreamTiles(IntegrationTestCase):
 	def test_a_card_with_a_cream_tile_is_turned_back_once_then_shown(self):
 		ctx = CardCtx()
 		options = [
@@ -79,7 +79,7 @@ class TestCreamTiles(FrappeTestCase):
 		self.assertEqual([option["colors"] for option in card["options"]], [["#272B25"], []])
 
 
-class TestFontDraw(FrappeTestCase):
+class TestFontDraw(UnitTestCase):
 	def test_a_chat_draws_the_same_faces_every_turn(self):
 		first, again, other = (
 			FontDraw("chat-a").sample(),

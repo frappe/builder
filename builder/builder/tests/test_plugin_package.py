@@ -6,7 +6,7 @@ import json
 import zipfile
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.plugins.package import validate_package
 
@@ -44,7 +44,7 @@ def build(**extra: bytes) -> dict[str, bytes]:
 	return {**files, **extra}
 
 
-class TestPluginPackage(FrappeTestCase):
+class TestPluginPackage(IntegrationTestCase):
 	def test_accepts_chunks_and_assets(self):
 		package = validate_package(make_package(build(), folders=("chunks", "assets")), NAME, VERSION)
 

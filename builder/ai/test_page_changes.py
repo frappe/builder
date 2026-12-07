@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.edits import EditScript
@@ -71,7 +71,7 @@ class ScriptedModel:
 		return iter([chunk(tool_calls=calls, finish_reason="tool_calls")])
 
 
-class TestPageChanges(FrappeTestCase):
+class TestPageChanges(IntegrationTestCase):
 	def setUp(self):
 		self.open_page = make_page("Home", "mp-home", [heading("homehead1", "Welcome")], folder="")
 		self.other = make_page(
@@ -179,7 +179,7 @@ class TestPageChanges(FrappeTestCase):
 		self.assertIn("taken meanwhile", results[0]["detail"])
 
 
-class TestPageChangesInATurn(FrappeTestCase):
+class TestPageChangesInATurn(IntegrationTestCase):
 	"""A turn checkpoints (commits) as it goes, so its pages outlive the test: every
 	route is unique to the run."""
 

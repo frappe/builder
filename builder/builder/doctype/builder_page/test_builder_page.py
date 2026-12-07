@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.desk.form.load import getdoc
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request
 from frappe.website.serve import get_response, get_response_content
 
@@ -80,7 +80,7 @@ def insert_page(route, heading):
 	).insert()
 
 
-class TestBuilderPage(FrappeTestCase):
+class TestBuilderPage(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.page = frappe.get_doc(
@@ -2651,7 +2651,7 @@ def insert_published_page(route, heading, **values):
 	).insert()
 
 
-class TestPagesAHostingAppRefuses(FrappeTestCase):
+class TestPagesAHostingAppRefuses(IntegrationTestCase):
 	"""frappe.page only compiles its own site's pages, so none may answer a visitor raw
 	(builder_can_serve_page). Frappe's DocumentPage is the hosting app's to gate."""
 
