@@ -88,6 +88,7 @@ import builderProjectFolder from "@/data/builderProjectFolder";
 import { existingFolder, notifyPagesChanged } from "@/utils/pageActions";
 import { templateGroups } from "@/data/webPage";
 import router from "@/router";
+import { isMounted as isFrappePage } from "@/utils/frappePage";
 import useBuilderStore from "@/stores/builderStore";
 import usePageStore from "@/stores/pageStore";
 import { TemplateGroup, TemplatePageSummary } from "@/types/template";
@@ -241,7 +242,8 @@ const importAll = () => {
 			builderProjectFolder.reload();
 			notifyPagesChanged();
 			builderStore.activeFolder = folder;
-			builderStore.leftPanelActiveTab = "Layers";
+			builderStore.leftPanelActiveTab =
+				isFrappePage && router.currentRoute.value.name === "persona-survey" ? "Chat" : "Layers";
 			router.push({ name: "builder", params: { pageId: pages[0] }, force: true });
 			pageStore.setPage(pages[0]);
 		});

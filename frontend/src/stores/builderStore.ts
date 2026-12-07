@@ -4,6 +4,7 @@ import type { AISetupState, AITurnRequest } from "@/components/ai/types";
 import { builderSettings } from "@/data/builderSettings";
 import { BuilderSettings } from "@/types/doctypes";
 import { editorDemo } from "@/utils/editorDemo";
+import { isMounted } from "@/utils/frappePage";
 import RealTimeHandler from "@/utils/realtimeHandler";
 import { breakpointsTailwind, useBreakpoints, useDark, useStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
@@ -38,7 +39,9 @@ const useBuilderStore = defineStore("builderStore", {
 			scriptEditorHeight: 300,
 			optionsPanelWidth: 57,
 		},
-		leftPanelActiveTab: <LeftSidebarTabOption>(isCloudV2Site ? "Chat" : "Layers"),
+		leftPanelActiveTab: <LeftSidebarTabOption>(
+			(isCloudV2Site || (isMounted && !editorDemo) ? "Chat" : "Layers")
+		),
 		showRightPanel: <boolean>true,
 		showLeftPanel: <boolean>true,
 		showVersionHistory: <boolean>false,

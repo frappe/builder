@@ -100,13 +100,20 @@
 					copyable />
 				<StartChoice :can-clone="canClone" :ai-start="startChoiceOffer" @choose="choose" />
 			</template>
-			<DescribeSiteStep
-				v-else-if="step === 'describe'"
-				v-model="siteDescription"
-				:use-case="answers.use_case"
-				:starting="describeStarting"
-				:error="describeError"
-				@start="startDescribing" />
+			<template v-else-if="step === 'describe'">
+				<DescribeSiteStep
+					v-model="siteDescription"
+					:use-case="answers.use_case"
+					:starting="describeStarting"
+					:error="describeError"
+					@start="startDescribing" />
+				<Button
+					v-if="!canGoBack"
+					variant="ghost"
+					:disabled="describeStarting"
+					:label="__('Start another way')"
+					@click="goTo('start')" />
+			</template>
 			<CloneAddressStep
 				v-else-if="step === 'clone-address'"
 				v-model="cloneAddress"
@@ -297,7 +304,7 @@ const screen = computed(() => {
 		};
 	if (step.value === "describe")
 		return {
-			heading: __("What's your website about?"),
+			heading: __("What would you like Bob to build?"),
 			subtitle: __(
 				"A sentence or two is enough. Bob, Builder's AI, builds your first page from it while you watch.",
 			),
@@ -385,7 +392,16 @@ async function openQuestionsOrStart() {
 	step.value = "checking";
 	const next = devForceShow ? "questions" : await accountSurveyStep(siteHasPages);
 	if (next === "home") return router.replace({ name: "home" });
-	step.value = next === "questions" ? questionKeys[0] : next;
+	if (next === "questions") step.value = questionKeys[0];
+	else await openNewSiteStart();
+}
+
+async function openNewSiteStart() {
+	step.value = "checking";
+	step.value =
+		isMounted && !devForceShow && !promptStart.pending && (await aiStartLoaded).state === "ready"
+			? "describe"
+			: "start";
 }
 if (step.value === "checking") openQuestionsOrStart();
 
@@ -537,6 +553,6 @@ async function finishQuestions(skipped = false) {
 	}
 	if (await siteHasPages) return router.replace({ name: "home" });
 	history.value = [];
-	step.value = "start";
+	await openNewSiteStart();
 }
 </script>
