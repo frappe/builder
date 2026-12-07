@@ -1,5 +1,5 @@
-/** The unified `ai_chat_*` realtime event family. Each event name is suffixed
- * with the page id, or "dashboard" for a chat with no page, by the backend (see builder/ai/agent/loop.py). */
+/** The unified `ai_chat_*` realtime event family. Each event name is suffixed with the
+ * chat's home, such as "page:<id>" or "dashboard" (see builder/ai/agent/events.py). */
 
 type Handler = (data: any) => void;
 

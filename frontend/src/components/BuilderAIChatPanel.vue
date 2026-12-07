@@ -22,7 +22,7 @@
 							variant="ghost"
 							size="sm"
 							icon="lucide-history"
-							:tooltip="onPage ? 'Chats on this page' : 'Your chats'"
+							tooltip="Your chats"
 							:disabled="isSubmitting" />
 					</Dropdown>
 				</template>
@@ -564,9 +564,17 @@ const props = defineProps<{
 	/** What an empty chat offers. The label shows, and a click puts the prompt in the composer. */
 	suggestions?: Suggestion[];
 	placeholder?: string;
+	/** Where the chat lives off the editor, as "<kind>:<name>". The panel opens its last chat. */
+	home?: string;
+	/** What the user's screen shows, sent with each message. The home's workspace tells Bob about it. */
+	context?: () => Record<string, unknown>;
 }>();
 
-const chat = new AIChatController(props.onPage);
+const chat = new AIChatController(
+	props.onPage,
+	() => props.home || "dashboard",
+	() => props.context?.(),
+);
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;

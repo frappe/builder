@@ -4,18 +4,15 @@ from unittest.mock import patch
 from frappe.tests.utils import FrappeTestCase
 
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
+from builder.ai.session import page_home
 
 
 def turn(model="openrouter/test-model", page_id="page-x"):
 	"""A turn on a page, or with no page, a dashboard turn."""
-	return SimpleNamespace(
-		loop_model=model,
-		model=model,
-		api_key="key",
-		page_id=page_id,
-		workspace=SimpleNamespace(in_dashboard=page_id is None),
-	)
+	workspace = PageWorkspace(page_home(page_id) if page_id else "dashboard")
+	return SimpleNamespace(loop_model=model, model=model, api_key="key", page_id=page_id, workspace=workspace)
 
 
 def offered(ctx, skills=("forms-and-data",)):

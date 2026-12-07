@@ -10,7 +10,7 @@ from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner, CancelledError
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.api import get_ai_session
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
 
@@ -31,7 +31,7 @@ class TestTurnEvents(FrappeTestCase):
 		self.assertEqual(self.sent[0]["page_id"], "page-open")
 
 	def test_a_turn_on_the_open_page_names_no_page(self):
-		workspace = PageWorkspace("page-open")
+		workspace = PageWorkspace(page_home("page-open"))
 		events = TurnEvents("Administrator", None, workspace.channel, workspace.event_tags)
 		with self.record():
 			events.emit("progress", message="Thinking")
@@ -83,11 +83,11 @@ class TestTurnEventsInATurn(FrappeTestCase):
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 
 	def runner(self) -> AgentRunner:
 		return AgentRunner(
-			"read it", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+			"read it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
 		)
 
 	def turn(self, *rounds) -> AgentRunner:
@@ -125,7 +125,7 @@ class TestTurnEventsInATurn(FrappeTestCase):
 		def complete(*args, **kwargs):
 			# the second model call comes after the read step: the user reloads here
 			if model.rounds == ["Done."]:
-				seen.append(get_ai_session(self.page, session_id=self.session_id))
+				seen.append(get_ai_session(page_home(self.page), session_id=self.session_id))
 			return model(*args, **kwargs)
 
 		runner = self.runner()
@@ -138,7 +138,7 @@ class TestTurnEventsInATurn(FrappeTestCase):
 
 		self.assertTrue(seen[0]["is_running"])
 		self.assertEqual([s.get("summary") for s in seen[0]["live_turn"]["steps"]], ["Read block: <h1>"])
-		self.assertEqual(get_ai_session(self.page, session_id=self.session_id)["live_turn"], {})
+		self.assertEqual(get_ai_session(page_home(self.page), session_id=self.session_id)["live_turn"], {})
 		self.assertEqual(AISession.live_turn(self.session_id), {})
 
 

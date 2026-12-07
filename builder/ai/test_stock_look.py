@@ -44,7 +44,7 @@ class TestCreamGround(FrappeTestCase):
 class CardCtx(Ctx):
 	def __init__(self):
 		super().__init__()
-		self.session_id = AISession.create({"page": None})._doc.name
+		self.session_id = AISession.create({"home": "dashboard"})._doc.name
 		self.web_sources = []
 		self.events = SimpleNamespace(timeline=[], emit=lambda *args, **kwargs: None)
 

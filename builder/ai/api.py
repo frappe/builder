@@ -5,6 +5,7 @@ everything (generation, editing, scripts, clarification). The remaining
 endpoints are flow-agnostic session/model helpers.
 """
 
+import json
 import logging
 
 import frappe
@@ -14,23 +15,27 @@ from frappe.utils.telemetry import capture
 from builder.ai.agent.loop import run_agent_job
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import page_row
+from builder.ai.agent.workspace import get_workspace_class
 from builder.ai.attachments import TurnImages
 from builder.ai.discovery import Discovery
 from builder.ai.llm import Effort, resolve_api_key, settings_api_key
 from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
 from builder.ai.presets import get_credits_url, get_site_ai_key
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home, page_of
 from builder.utils import has_page_write
 
 logger = frappe.logger("builder.ai.api")
 logger.setLevel(logging.INFO)
+
+# The chat panel's screen context goes into the context of every turn of the chat.
+MAX_CONTEXT_CHARS = 4000
 
 
 @frappe.whitelist()
 @has_page_write()
 def run(
 	prompt: str,
-	page_id: str | None = None,
+	home: str,
 	model: str | None = None,
 	session_id: str | None = None,
 	selected_block_ids: list | None = None,
@@ -39,14 +44,24 @@ def run(
 	display_text: str | None = None,
 	canvas_theme: str | None = None,
 	effort: str | None = None,
+	context: dict | None = None,
 ):
-	"""Single entry point: run the agent for one user turn of a chat, in the editor or,
-	with no `page_id`, in the dashboard.
+	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
+	"page:<id>" in the editor or "dashboard". `context` is what the panel says about the
+	user's screen, for the home's workspace.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
 	accepted ops to the canvas.
 	"""
-	logger.info(f"run: page_id={page_id}, model={model}, session_id={session_id}")
+	logger.info(f"run: home={home}, model={model}, session_id={session_id}")
+	get_workspace_class(home)
+	if context and len(json.dumps(context)) > MAX_CONTEXT_CHARS:
+		frappe.throw(
+			_("The chat panel's context is too large. Keep it under {0} characters of JSON.").format(
+				MAX_CONTEXT_CHARS
+			)
+		)
+	page_id = page_of(home)
 
 	attached = TurnImages.from_request(images)
 	canvas_theme = canvas_theme if canvas_theme in ("light", "dark") else None
@@ -61,19 +76,19 @@ def run(
 	attached.save()
 
 	if not session_id:
-		session_id = AISession.create({"page": page_id or None}, model).name
+		session_id = AISession.create({"home": home}, model).name
 
 	if session_id:
-		session = AISession.get(session_id, page_id=page_id)
-		if session.page and not page_id:
-			frappe.throw(_("This chat went on from a page. Open that page to continue it."))
-		session.move_to(page_id)
+		session = AISession.get(session_id)
+		session.move_to(home)
 		# each message keeps the page it was sent from, since a chat goes on across pages
 		msg_meta: dict = {"selectedBlockContext": selected_block_context or []}
 		if page_id:
 			msg_meta["page"] = page_row(page_id)
 		if canvas_theme:
 			msg_meta["canvasTheme"] = canvas_theme
+		if context:
+			msg_meta["context"] = context
 		if thinking.level:
 			msg_meta["effort"] = thinking.level
 		if attached:
@@ -107,8 +122,8 @@ def run(
 		prompt=prompt,
 		model=resolved_model,
 		user=frappe.session.user,
-		page_id=page_id,
-		in_dashboard=not page_id,
+		home=home,
+		context=context,
 		session_id=session_id,
 		enqueue_after_commit=True,
 		selected_block_ids=selected_block_ids,
@@ -187,9 +202,7 @@ def confirm_page_changes(msg, meta: dict, skip: list | None = None) -> dict:
 		frappe.throw(_("Bob is still working. Apply this once the current reply is done."))
 	outcome, pages = apply_page_changes(meta.get("payload") or {}, skip)
 	AISession.answer_card(msg.name, "action_applied", {**meta, "results": pages})
-	# the pages it changed list this chat, so opening one of them carries on here
 	changed = [p["page_id"] for p in pages if p["status"] in ("created", "changed")]
-	AISession(frappe.get_doc(AISession.DOCTYPE, msg.session)).add_pages(*changed)
 	# how the card left each page, so the next turn there tells the user's later edits from these
 	AISession.try_append_message(
 		msg.session,
@@ -198,7 +211,7 @@ def confirm_page_changes(msg, meta: dict, skip: list | None = None) -> dict:
 		message_type="status",
 		metadata={
 			"card": msg.name,
-			"pageMarks": {page_id: PageWorkspace(page_id).saved_mark for page_id in changed},
+			"pageMarks": {page_id: PageWorkspace(page_home(page_id)).saved_mark for page_id in changed},
 		},
 	)
 	created = [p for p in pages if p["status"] == "created"]
@@ -239,10 +252,9 @@ def queue_page_build(session_id: str, builds: list[dict], user: str | None = Non
 
 def continue_session(session_id: str, prompt: str, page_id: str | None = None, **job) -> bool:
 	"""Queue a turn the server starts itself, on the session's model and effort. The
-	chat stays on the session's page, or in the dashboard; `page_id` is the page that
-	turn works on."""
+	chat stays at its home; `page_id` is the page that turn builds."""
 	try:
-		open_page, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["page", "selected_model"])
+		home, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["home", "selected_model"])
 		resolved_model = ModelRegistry.get_default(model or "openrouter")
 		# A job that can't find its key fails out of sight, so check before queueing it.
 		resolve_api_key(resolved_model)
@@ -255,9 +267,9 @@ def continue_session(session_id: str, prompt: str, page_id: str | None = None, *
 			prompt=prompt,
 			model=resolved_model,
 			user=job.pop("user", None) or frappe.session.user,
-			page_id=page_id or open_page,
-			open_page_id=open_page,
-			in_dashboard=not open_page,
+			home=home,
+			context=turn.get("context"),
+			page_id=page_id,
 			session_id=session_id,
 			canvas_theme=turn.get("canvasTheme"),
 			effort=thinking.level,
@@ -299,7 +311,7 @@ def cancel(session_id: str):
 	next stream chunk. The loop closes the LLM stream — Anthropic / OpenRouter
 	stop billing for further tokens once the connection drops."""
 	from builder.ai import locks
-	from builder.ai.agent.events import DASHBOARD_CHANNEL, EVENT_PREFIX
+	from builder.ai.agent.events import EVENT_PREFIX
 
 	if not session_id:
 		return {"status": "ok"}
@@ -309,7 +321,7 @@ def cancel(session_id: str):
 	# (the run crashed, timed out, or never started), tell the panel directly —
 	# otherwise "Cancelling…" spins forever.
 	if not locks.held(locks.session_key(session_id)):
-		channel = frappe.db.get_value("Builder AI Session", session_id, "page") or DASHBOARD_CHANNEL
+		channel = frappe.db.get_value(AISession.DOCTYPE, session_id, "home")
 		frappe.publish_realtime(
 			f"{EVENT_PREFIX}_error_{channel}",
 			{"session_id": session_id, "message": "That run is no longer active."},
@@ -569,24 +581,24 @@ def finish_codex_login(redirect_url: str):
 
 @frappe.whitelist()
 @has_page_write()
-def get_ai_session(page_id: str | None = None, model: str | None = None, session_id: str | None = None):
-	"""One page can hold several parallel chat sessions. With `session_id` this loads
-	that specific session; without it, the page's most recently used one. Reading
-	never creates a session: a page nobody has chatted on gets a blank one, and
-	`run` creates the session with the chat's first message. With no `page_id` these are
-	the user's chats in the dashboard."""
+def get_ai_session(home: str, model: str | None = None, session_id: str | None = None):
+	"""With `session_id` this loads that chat, from any home: chats are global. Without
+	it, the most recently used chat that lives at the home. Reading never creates a
+	session: a home with no chat gets a blank one, and `run` creates the session with the
+	chat's first message."""
+	page_id = page_of(home)
 	if page_id and not frappe.db.exists("Builder Page", page_id):
-		return blank_session(page_id, model)
+		return blank_session(home, model)
 
-	if not (session_id and AISession.can_open(session_id, page_id)):
-		session_id = AISession.last_used(AISession.on_page(page_id))
+	if not (session_id and AISession.can_open(session_id)):
+		session_id = AISession.last_used({"home": home, "session_user": frappe.session.user})
 	if not session_id:
-		return blank_session(page_id, model)
-	session = AISession.get(session_id, page_id=page_id)
+		return blank_session(home, model)
+	session = AISession.get(session_id)
 	is_running = AISession.is_session_running(session.name)
 	return {
 		"session_id": session.name,
-		"page_id": session.page,
+		"home": session.home,
 		"selected_model": session.selected_model,
 		"last_task_type": session.last_task_type,
 		"messages": session.get_messages(),
@@ -596,10 +608,10 @@ def get_ai_session(page_id: str | None = None, model: str | None = None, session
 	}
 
 
-def blank_session(page_id: str | None, model: str | None) -> dict:
+def blank_session(home: str, model: str | None) -> dict:
 	return {
 		"session_id": "",
-		"page_id": page_id,
+		"home": home,
 		"selected_model": model or "",
 		"last_task_type": None,
 		"messages": [],
@@ -610,12 +622,11 @@ def blank_session(page_id: str | None, model: str | None) -> dict:
 
 @frappe.whitelist()
 @has_page_write()
-def list_page_ai_sessions(page_id: str | None = None, limit: int = 20):
-	"""The current user's chat sessions on this page, or in the dashboard with none. Powers
-	the session switcher."""
+def list_ai_sessions(limit: int = 20):
+	"""The current user's chats, from every home. Powers the session switcher."""
 	rows = frappe.get_all(
 		AISession.DOCTYPE,
-		filters={**AISession.on_page(page_id), "status": "Active"},
+		filters={"session_user": frappe.session.user, "status": "Active"},
 		fields=["name", "title", "last_interaction_on"],
 		order_by="last_interaction_on desc",
 		limit=min(int(limit), 50),

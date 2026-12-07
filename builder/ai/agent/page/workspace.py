@@ -1,7 +1,8 @@
 """The page a turn works on and changes: its working tree, the page lock, the Revert
 snapshot, and the client ops the model applies to it. Edits to other pages and new
 pages wait for the user's OK on a card at the end of the turn (page_changes.py).
-A dashboard chat starts with no page, and can take one to work on (take)."""
+A chat at another home, such as the dashboard or a plugin's screen, starts with no page
+and can take one to work on (take). A plugin's workspace subclasses this one to keep that."""
 
 from typing import TYPE_CHECKING
 
@@ -9,11 +10,10 @@ import frappe
 
 from builder.ai import locks
 from builder.ai.agent.edits import EditScript
-from builder.ai.agent.events import DASHBOARD_CHANNEL
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home, page_of
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 if TYPE_CHECKING:
@@ -41,15 +41,16 @@ SNAPSHOT_TOOLS = frozenset(
 class PageWorkspace(Workspace):
 	def __init__(
 		self,
-		page_id: str | None,
-		open_page_id: str | None = None,
+		home: str,
+		context: dict | None = None,
+		page_id: str | None = None,
 		next_builds: list[dict] | None = None,
-		in_dashboard: bool = False,
 	):
-		self.page_id = page_id
-		# The page open in the user's editor, where the chat lives. It differs from page_id
-		# while Bob builds a page the user approved, and in a dashboard chat, which has none.
-		self.open_page_id = None if in_dashboard else open_page_id or page_id
+		super().__init__(home, context)
+		# The page open in the user's editor, where the chat lives, or None for a chat at
+		# another home. The turn works on it, unless it builds a page the user approved.
+		self.open_page_id = page_of(home)
+		self.page_id = page_id or self.open_page_id
 		# The page an off-screen turn builds: every event names it, so the chat can show the
 		# whole turn as one line about that page.
 		self.build_page = page_row(page_id) if page_id and self.off_screen else None
@@ -78,12 +79,14 @@ class PageWorkspace(Workspace):
 		return self.page_id != self.open_page_id
 
 	@property
-	def in_dashboard(self) -> bool:
-		return not self.open_page_id
+	def context_providers(self) -> tuple:
+		from builder.ai.agent.page.context import PageContext
 
-	@property
-	def channel(self) -> str:
-		return self.open_page_id or DASHBOARD_CHANNEL
+		return (PageContext(self), *super().context_providers)
+
+	def is_available(self, tool: "Tool") -> bool:
+		# a client tool changes the working page, and a chat off the editor starts with none
+		return tool.side != "client" or bool(self.page_id)
 
 	@property
 	def event_tags(self) -> dict:
@@ -93,7 +96,7 @@ class PageWorkspace(Workspace):
 	def emit_to_canvas(self, turn: "AgentRunner", suffix: str, **kwargs) -> None:
 		"""Canvas events reach the editor of the page they change, which is not the chat's
 		while Bob builds a page off screen: the user's canvas never shows it."""
-		turn.events.emit(suffix, channel=self.page_id, page_id=self.page_id, **kwargs)
+		turn.events.emit(suffix, channel=page_home(self.page_id), page_id=self.page_id, **kwargs)
 
 	@property
 	def root(self) -> dict | None:
@@ -115,8 +118,8 @@ class PageWorkspace(Workspace):
 		self.pending_state = capture_page_state(self.page_id)
 
 	def take(self, turn: "AgentRunner", page_id: str) -> str:
-		"""Take a page as a dashboard turn's working page, and return what the model reads about
-		it. A turn keeps one Revert snapshot, so it takes one page."""
+		"""Take a page as the working page of a turn off the editor, and return what the model
+		reads about it. A turn keeps one Revert snapshot, so it takes one page."""
 		from builder.ai.agent.context import AgentContext
 		from builder.ai.agent.page.context import PageContext
 
@@ -132,9 +135,6 @@ class PageWorkspace(Workspace):
 			return f"FAILED: {blocked}"
 		# the page's own tools work from here on
 		turn.unavailable_tools = turn.registry.unavailable(turn)
-		if turn.session_id:
-			# opening the page in the editor carries on this chat
-			AISession.get(turn.session_id, user=turn.user).add_pages(page_id)
 		parts = (PageContext(self).text(turn), AgentContext().text(turn))
 		return "\n\n".join(part for part in parts if part)
 
@@ -240,8 +240,8 @@ class PageWorkspace(Workspace):
 		# A chat goes on across pages, and a snapshot only restores onto its own.
 		if self.revert_snapshot and not self.build_page:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
-		if self.page_id and self.in_dashboard and not self.build_page:
-			# the next dashboard turn starts with no page again, and is told of this one
+		if self.page_id and not self.open_page_id and not self.build_page:
+			# the next turn off the editor starts with no page again, and is told of this one
 			metadata["workingPage"] = page_row(self.page_id)
 		return metadata
 

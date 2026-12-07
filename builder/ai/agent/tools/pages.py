@@ -70,7 +70,7 @@ work_on_page = Tool(
 	name="work_on_page",
 	side="server",
 	handler=run_work_on_page,
-	available=lambda ctx: bool(ctx.workspace and ctx.workspace.in_dashboard),
+	available=lambda ctx: bool(ctx.workspace and not ctx.workspace.open_page_id),
 	label=("Opening a page to work on", "Opened a page to work on"),
 	description=(
 		"Make an existing page this turn's working page, as if it were open in the editor. Every "

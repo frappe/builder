@@ -7,7 +7,7 @@ from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import chunk, heading, make_page
 
 REPLY = "Moved the class schedule above the story."
@@ -40,7 +40,7 @@ class TestNextStepsInATurn(FrappeTestCase):
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Studio", f"next-steps-{tag}", [heading("studiohead", "Stillwater")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 		self.streamed = []
 
 	def run_turn(self, *pieces: str) -> dict:
@@ -50,7 +50,11 @@ class TestNextStepsInATurn(FrappeTestCase):
 
 		reply = iter([chunk(content=piece) for piece in pieces] + [chunk(finish_reason="stop")])
 		runner = AgentRunner(
-			"tidy the page", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+			"tidy the page",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(self.page)),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete_with_tools", lambda *a, **k: reply),

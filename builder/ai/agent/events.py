@@ -2,8 +2,8 @@
 with the reply, and the answer text streamed so far.
 
 Realtime event contract (consumed by the frontend). Every event name is
-suffixed with the CHANNEL — the page id for the in-editor chat, or "dashboard"
-for a chat with no page, e.g. `ai_chat_stream_<channel>`:
+suffixed with the CHANNEL, the chat's home (Workspace.channel), such as
+`page:<page id>` or `dashboard`, e.g. `ai_chat_stream_<channel>`:
 
     ai_chat_progress       {message}
     ai_chat_stream         {chunk, kind?, replace?}  kind="page_blocks" {blocks} → live
@@ -44,8 +44,6 @@ from builder.ai.agent import next_steps
 from builder.ai.session import AISession
 
 EVENT_PREFIX = "ai_chat"
-# A chat with no page lives in the dashboard. Its events reach the user on this channel.
-DASHBOARD_CHANNEL = "dashboard"
 # A chat that reloads mid-turn reads the turn so far from Redis. Each save writes the
 # whole text, so streamed text and reasoning save at most this often.
 LIVE_SAVE_SECONDS = 0.5

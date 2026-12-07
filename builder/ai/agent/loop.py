@@ -25,16 +25,14 @@ from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
 from builder.ai.agent.events import TurnEvents
-from builder.ai.agent.page.context import PageContext
-from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
-from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
+from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.skills import Skills
 
 logger = frappe.logger("builder.ai.agent.loop")
@@ -174,7 +172,7 @@ class AgentRunner:
 			workspace.event_tags if workspace else None,
 		)
 		self.context_providers = (
-			(PageContext(self.workspace), *CONTEXT_PROVIDERS) if self.workspace else CONTEXT_PROVIDERS
+			(*workspace.context_providers, *CONTEXT_PROVIDERS) if workspace else CONTEXT_PROVIDERS
 		)
 		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
@@ -1194,10 +1192,10 @@ def run_agent_job(
 	prompt: str,
 	model: str,
 	*,
+	home: str | None = None,
+	context: dict | None = None,
 	page_id: str | None = None,
-	open_page_id: str | None = None,
 	next_builds: list[dict] | None = None,
-	in_dashboard: bool = False,
 	**kwargs,
 ):
 	# Resolved here so the key never sits in Redis; jobs queued by older code still pass one.
@@ -1206,8 +1204,9 @@ def run_agent_job(
 	if image := kwargs.pop("image_url", None):
 		kwargs["images"] = [{"data": image, "url": kwargs.get("image_file_url") or ""}]
 	kwargs.pop("image_file_url", None)
+	# ...and jobs queued before chats had homes name the open page.
+	home = home or page_home(kwargs.pop("open_page_id", None) or page_id)
 	# The queue carries ids. The workspace reads the database, so the job builds it.
-	workspace = (
-		PageWorkspace(page_id, open_page_id, next_builds, in_dashboard) if page_id or in_dashboard else None
-	)
+	page_work = {"page_id": page_id, "next_builds": next_builds} if page_id else {}
+	workspace = get_workspace_class(home)(home, context=context, **page_work)
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

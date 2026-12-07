@@ -5,6 +5,7 @@ from frappe.tests.utils import FrappeTestCase
 from builder.ai.agent.context import AgentContext, ContextProvider
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.session import page_home
 
 
 def get_app_context(page_id):
@@ -23,7 +24,7 @@ def hooks(hook, *args, **kwargs):
 
 class TestAgentContext(FrappeTestCase):
 	def test_apps_add_instructions_for_the_open_page(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("page-x"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
 		with patch("frappe.get_hooks", side_effect=hooks):
 			self.assertEqual(AgentContext().text(runner), "Instructions for page-x")
 

@@ -9,6 +9,7 @@ from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.workspace import Workspace
 
 
 class ContextProvider:
@@ -54,5 +55,13 @@ class PluginsContext(ContextProvider):
 		return ""
 
 
-# Every turn has these. A turn on a page puts its PageContext (page/context.py) before them.
+class ScreenContext(ContextProvider):
+	def __init__(self, workspace: "Workspace"):
+		self.workspace = workspace
+
+	def text(self, turn: "AgentRunner") -> str:
+		return self.workspace.screen_text()
+
+
+# Every turn has these. The turn's workspace puts its own (Workspace.context_providers) before them.
 CONTEXT_PROVIDERS = (AgentContext(), MemoryContext(), PluginsContext())

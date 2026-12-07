@@ -12,7 +12,7 @@ from builder.ai.agent.registry import Tool, ToolRegistry
 from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 
 
 def user_with_role(role: str) -> str:
@@ -41,7 +41,9 @@ def drop_doctype(doctype: str) -> None:
 
 class TestRequestConfirmation(FrappeTestCase):
 	def test_persists_the_turns_steps_and_trace_on_the_card(self):
-		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
+		session = frappe.get_doc(
+			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": "Administrator"}
+		).insert()
 		ctx = SimpleNamespace(
 			session_id=session.name,
 			events=SimpleNamespace(
@@ -141,7 +143,7 @@ class TestProposals(FrappeTestCase):
 class TestChatPrivacy(FrappeTestCase):
 	def chat(self, user, page):
 		with self.set_user(user):
-			session = AISession.create({"page": page})
+			session = AISession.create({"home": page_home(page)})
 			return session.name, session.append_message("user", "hi")
 
 	def test_a_website_manager_sees_only_their_own_chats(self):
@@ -166,7 +168,9 @@ class TestChatPrivacy(FrappeTestCase):
 
 	def test_a_website_manager_cannot_write_into_a_chat(self):
 		user = user_with_role("Website Manager")
-		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": user}).insert()
+		session = frappe.get_doc(
+			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": user}
+		).insert()
 		message = {
 			"doctype": "Builder AI Message",
 			"session": session.name,

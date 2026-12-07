@@ -168,7 +168,14 @@ declare module "builder" {
 	 * tab instead: `useBuilderStore().leftPanelActiveTab = "Chat"`.
 	 */
 	export const AIChatPanel: DefineComponent<
-		{ suggestions?: AIChatSuggestion[]; placeholder?: string },
+		{
+			suggestions?: AIChatSuggestion[];
+			placeholder?: string;
+			/** Where the chat lives, as "<kind>:<name>". The app's builder_agent_workspaces hook maps the kind to Bob's workspace. Defaults to "dashboard". */
+			home?: string;
+			/** What the user's screen shows, sent with each message. The workspace tells Bob about it. */
+			context?: () => Record<string, unknown>;
+		},
 		{},
 		{},
 		{},

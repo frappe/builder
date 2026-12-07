@@ -150,11 +150,15 @@ export class AIChatController {
 	private streamRenderTimer: ReturnType<typeof setTimeout> | null = null;
 	private lastStreamRenderAt = 0;
 
-	/** A chat with no page: its turns run on the site, and its events come on the dashboard channel. */
+	/** Empty for a chat off the editor: its turns run on the site, with no canvas. */
 	readonly pageId = computed(() => (this.onPage ? (this.route.params.pageId as string) : ""));
 	readonly isUnsavedPage = computed(() => !this.pageId.value || this.pageId.value === "new");
 	readonly canChat = computed(() => !this.onPage || !this.isUnsavedPage.value);
-	readonly channel = computed(() => (this.onPage ? this.pageId.value : "dashboard"));
+	/** Where the chat lives, such as "page:<id>" or "dashboard". Its events come on this channel. */
+	readonly home = computed(() => {
+		if (!this.onPage) return this.panelHome();
+		return this.pageId.value ? `page:${this.pageId.value}` : "";
+	});
 	// Every enabled provider's models, in the order the registry returns them —
 	// which providers exist is site configuration (Builder AI Provider), not a
 	// fixed list, so the picker must not name one.
@@ -224,8 +228,14 @@ export class AIChatController {
 			!this.selectedModelUnusable.value,
 	);
 
-	/** `onPage`: the chat is on the page open in the editor, and edits its canvas. */
-	constructor(readonly onPage: boolean) {
+	/** `onPage`: the chat is on the page open in the editor, and edits its canvas.
+	 * Off the editor, `panelHome` gives the chat's home and `screenContext` what the
+	 * user's screen shows, for Bob. */
+	constructor(
+		readonly onPage: boolean,
+		private readonly panelHome: () => string = () => "dashboard",
+		private readonly screenContext?: () => Record<string, unknown> | undefined,
+	) {
 		this.dispatcher = new ToolDispatcher(this.pageStore, this.pageCanvas);
 
 		watch(
@@ -242,12 +252,12 @@ export class AIChatController {
 		// a finished turn has spent some of the balance
 		watch(this.isSubmitting, (submitting) => submitting || this.refreshCredits());
 
-		watch(this.pageId, async (newPageId, oldPageId) => {
-			if (oldPageId) detachAIChatListeners(this.builderStore.realtime, oldPageId, this.handlers);
-			if (!newPageId) return;
-			attachAIChatListeners(this.builderStore.realtime, newPageId, this.handlers);
+		watch(this.home, async (newHome, oldHome) => {
+			if (oldHome) detachAIChatListeners(this.builderStore.realtime, oldHome, this.handlers);
+			if (!newHome) return;
+			attachAIChatListeners(this.builderStore.realtime, newHome, this.handlers);
 			this.resetTransientState();
-			// A page switch starts from that page's own chats, unless it was opened from
+			// A move to another home starts from its own chats, unless it was opened from
 			// this chat (a page Bob changed), which then goes on there.
 			const carried = this.carriedSessionId;
 			this.carriedSessionId = "";
@@ -256,7 +266,7 @@ export class AIChatController {
 			this.sessionId.value = "";
 			this.sessions.value = [];
 			this.messages.value = [];
-			if (newPageId === "new") return;
+			if (!this.canChat.value) return;
 			await this.loadSession(carried || undefined);
 			// A build may be mid-stream on this page (opened from another chat's link,
 			// or a refresh mid-generation): replay the buffered stream as live preview.
@@ -365,22 +375,22 @@ export class AIChatController {
 		if (!this.canChat.value || !this.builderStore.isAIEnabled) return;
 		const target = sessionId || this.pendingSessionId || this.sessionId.value || undefined;
 		const epoch = ++this.loadSessionEpoch;
-		const pageId = this.pageId.value;
+		const home = this.home.value;
 		this.pendingSessionId = target ?? null;
 		this.isLoadingSession.value = true;
 		try {
 			const result = await createResource({
 				url: "builder.ai.api.get_ai_session",
 				makeParams: () => ({
-					page_id: pageId || undefined,
+					home,
 					model: this.selectedModel.value,
 					session_id: target,
 				}),
 			}).submit();
-			if (epoch !== this.loadSessionEpoch || this.pageId.value !== pageId) return;
+			if (epoch !== this.loadSessionEpoch || this.home.value !== home) return;
 			const session = result as {
 				session_id: string;
-				page_id?: string;
+				home: string;
 				messages: ChatMessage[];
 				is_running?: boolean;
 				live_turn?: AILiveTurn;
@@ -391,8 +401,8 @@ export class AIChatController {
 			this.messages.value = (session.messages || []).map(
 				(m) => ({ ...m, role: m.role === "user" ? "user" : "assistant" }) as ChatMessage,
 			);
-			// a turn running from another page reports there, so this one can't follow it
-			if (session.is_running && (session.page_id || "") === pageId) this.beginResumedTurn(session.live_turn);
+			// a turn running from another home reports there, so this one can't follow it
+			if (session.is_running && session.home === home) this.beginResumedTurn(session.live_turn);
 			if (opened) this.scroll.toLatest();
 			else this.scroll.follow();
 			this.loadSessions();
@@ -407,12 +417,10 @@ export class AIChatController {
 	/** Refresh the session-switcher list (fire-and-forget; the panel renders it). */
 	loadSessions = async () => {
 		if (!this.canChat.value) return;
-		const pageId = this.pageId.value;
-		const rows = await createResource({ url: "builder.ai.api.list_page_ai_sessions" })
-			.submit({ page_id: pageId || undefined })
+		const rows = await createResource({ url: "builder.ai.api.list_ai_sessions" })
+			.submit({})
 			.catch(() => null);
-		if (rows && this.pageId.value === pageId)
-			this.sessions.value = rows as Array<{ name: string; title: string | null }>;
+		if (rows) this.sessions.value = rows as Array<{ name: string; title: string | null }>;
 	};
 
 	switchSession = async (sessionId: string) => {
@@ -438,11 +446,11 @@ export class AIChatController {
 		if (!this.sessionId.value) return;
 		if (!(await confirm("The page stays as it is.", "Delete this chat?"))) return;
 		const intent = ++this.sessionIntentEpoch;
-		const pageId = this.pageId.value;
+		const home = this.home.value;
 		await createResource({ url: "builder.ai.api.delete_ai_session" })
 			.submit({ session_id: this.sessionId.value })
 			.catch(() => null);
-		if (intent !== this.sessionIntentEpoch || this.pageId.value !== pageId) return;
+		if (intent !== this.sessionIntentEpoch || this.home.value !== home) return;
 		this.resetTransientState();
 		this.sessionId.value = "";
 		await this.loadSession(); // falls back to the next most recent (or a blank chat)
@@ -964,13 +972,14 @@ export class AIChatController {
 		if (!this.canSubmit.value || !this.canChat.value) return;
 		// submitting pins the current chat over any session choice still in flight
 		this.sessionIntentEpoch++;
-		const pageId = this.pageId.value;
+		const home = this.home.value;
 		const sessionId = this.sessionId.value;
 		const turn = ++this.turnCount;
 		this.liveSend = turn;
 		this.clearTurnTimers();
-		// a page or chat switch resets liveSend, and this send must then stand down
-		const stillOwned = () => this.pageId.value === pageId && this.liveSend === turn;
+		// a home or chat switch resets liveSend, and this send must then stand down
+		const stillOwned = () => this.home.value === home && this.liveSend === turn;
+		const context = this.screenContext?.();
 
 		const userText = this.prompt.value.trim();
 		this.prompt.value = "";
@@ -1012,7 +1021,8 @@ export class AIChatController {
 				url: "builder.ai.api.run",
 				makeParams: () => ({
 					prompt: userText,
-					page_id: pageId || undefined,
+					home,
+					...(context ? { context } : {}),
 					model: this.selectedModel.value,
 					session_id: sessionId,
 					...(selectedIds.length ? { selected_block_ids: selectedIds } : {}),
@@ -1107,14 +1117,12 @@ export class AIChatController {
 	}
 
 	async mount() {
-		if (this.channel.value)
-			attachAIChatListeners(this.builderStore.realtime, this.channel.value, this.handlers);
+		if (this.home.value) attachAIChatListeners(this.builderStore.realtime, this.home.value, this.handlers);
 		if (this.builderStore.isAIEnabled) this.loadModels();
 		await this.loadSession();
 	}
 
 	unmount() {
-		if (this.channel.value)
-			detachAIChatListeners(this.builderStore.realtime, this.channel.value, this.handlers);
+		if (this.home.value) detachAIChatListeners(this.builderStore.realtime, this.home.value, this.handlers);
 	}
 }

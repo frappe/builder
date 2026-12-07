@@ -11,7 +11,7 @@ from builder.ai.session import AISession
 
 class TestSteer(FrappeTestCase):
 	def setUp(self):
-		self.session_id = AISession.create({"page": None})._doc.name
+		self.session_id = AISession.create({"home": "dashboard"})._doc.name
 
 	def tearDown(self):
 		AISession.clear_notes(self.session_id)

@@ -125,8 +125,7 @@ class ToolRegistry:
 			tool.name
 			for tool in self._tools.values()
 			if (tool.available and not tool.available(ctx))
-			# a client tool changes the working page, and a dashboard chat starts with none
-			or (tool.side == "client" and not ctx.page_id)
+			or not (ctx.workspace.is_available(tool) if ctx.workspace else tool.side != "client")
 		)
 
 	def names(self) -> list[str]:

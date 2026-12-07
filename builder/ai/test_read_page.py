@@ -13,6 +13,7 @@ from builder.ai.agent.tools.query import (
 	resolve_page_reference,
 	run_read_page,
 )
+from builder.ai.session import page_home
 from builder.utils import Block
 
 
@@ -70,7 +71,9 @@ class TestReadPage(FrappeTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("edit this", model="m", api_key="k", workspace=PageWorkspace(self.page.name))
+		runner = AgentRunner(
+			"edit this", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
+		)
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "element": "div", "children": [{"blockId": "live", "innerHTML": "Updated"}]}
 		)
@@ -86,7 +89,9 @@ class TestReadPage(FrappeTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("edit this", model="m", api_key="k", workspace=PageWorkspace(self.page.name))
+		runner = AgentRunner(
+			"edit this", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
+		)
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "children": [{"blockId": "k3x9abcde", "element": "h2", "innerHTML": "Hi"}]}
 		)
@@ -203,7 +208,7 @@ class TestOpenPageContext(FrappeTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page.name))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home(page.name)))
 
 		out = PageContext(runner.workspace).open_page_text(runner)
 
@@ -218,7 +223,7 @@ class TestOpenPageContext(FrappeTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("page-x"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
 		runner.workspace.tree = WorkingTree(root)
 		return runner
 
@@ -263,7 +268,7 @@ class TestOpenPageContext(FrappeTestCase):
 			}
 		).insert(ignore_if_duplicate=True)
 		runner = AgentRunner(
-			"hi", model="m", api_key="k", workspace=PageWorkspace(page.name), canvas_theme="dark"
+			"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(page.name)), canvas_theme="dark"
 		)
 
 		self.assertIn(
@@ -273,7 +278,7 @@ class TestOpenPageContext(FrappeTestCase):
 	def test_resume_recovers_the_latest_theme(self):
 		from builder.ai.session import AISession
 
-		session = AISession.create({"page": None})
+		session = AISession.create({"home": "dashboard"})
 		session_id = session._doc.name
 		for theme in ("light", "dark"):
 			AISession.try_append_message(session_id, "user", "hi", metadata={"canvasTheme": theme})

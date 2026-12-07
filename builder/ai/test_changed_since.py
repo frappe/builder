@@ -8,7 +8,7 @@ from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root, save_draft_blocks
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
 CHANGED = "This page has changed outside this chat"
@@ -19,7 +19,7 @@ class TestChangedSince(FrappeTestCase):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"cs-home-{tag}", [heading("cshead", "Welcome")])
 		self.other = make_page("About", f"cs-about-{tag}", [heading("csabout", "About us")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 
 	def turn(self, *rounds, page_id: str | None = None) -> str:
 		"""Run a turn and return the context its first round was sent."""
@@ -31,7 +31,11 @@ class TestChangedSince(FrappeTestCase):
 			return model()
 
 		runner = AgentRunner(
-			"go", "m", "k", workspace=PageWorkspace(page_id or self.page), session_id=self.session_id
+			"go",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(page_id or self.page)),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),

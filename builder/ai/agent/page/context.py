@@ -75,7 +75,7 @@ def render_selected_context(
 
 
 DASHBOARD_CONTEXT = (
-	"No page is open: the user chats from the Builder dashboard, so there is no canvas and no "
+	"No page is open: the user chats outside the editor, so there is no canvas and no "
 	"selected block. read_page reads any page, create_page proposes a new one, and "
 	"edit_other_page proposes changes to one. To change an existing page directly, call "
 	"work_on_page with it: it becomes this turn's working page, and every page tool works on it "
@@ -167,8 +167,8 @@ class PageContext(ContextProvider):
 
 	def chat_place(self) -> str:
 		"""Where the user is while the turn works on a page that is not on their canvas."""
-		if self.workspace.in_dashboard:
-			return "The user is in the dashboard,"
+		if not self.workspace.open_page_id:
+			return "The user is outside the editor,"
 		return f"They have '{page_row(self.workspace.open_page_id)['title']}' open in the editor,"
 
 	def changed_text(self, turn: "AgentRunner") -> str:

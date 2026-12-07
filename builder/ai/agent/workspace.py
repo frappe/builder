@@ -1,11 +1,21 @@
 """What a turn works on and changes. A turn has at most one workspace: the runner opens
 it before the turn, sends it the client ops of each round, and closes it when the turn
-ends, however the turn ends."""
+ends, however the turn ends.
 
+A chat's home decides its workspace. Each home kind maps to a Workspace class through the
+builder_agent_workspaces hook, so a plugin gives Bob a workspace for its own screens."""
+
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import frappe
+from frappe import _
+
+from builder.ai.session import home_kind
+
 if TYPE_CHECKING:
+	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
 	from builder.ai.agent.registry import Tool
 
@@ -23,9 +33,42 @@ class Card:
 	metadata: dict
 
 
+def get_workspace_class(home: str) -> type["Workspace"]:
+	"""The Workspace class of the home's kind, from the builder_agent_workspaces hook. The
+	last installed app wins, so a plugin can replace one of Builder's own."""
+	paths = frappe.get_hooks("builder_agent_workspaces").get(home_kind(home))
+	if not paths:
+		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
+	return frappe.get_attr(paths[-1])
+
+
 class Workspace:
-	# Where the turn's events go. None sends them to the session's channel.
-	channel: str | None = None
+	def __init__(self, home: str, context: dict | None = None):
+		self.home = home
+		# What the user's screen shows, as the chat panel sent it with the message.
+		self.context = context or {}
+
+	@property
+	def channel(self) -> str:
+		"""Where the turn's events go: the screens that show the home's chats listen there."""
+		return self.home
+
+	@property
+	def context_providers(self) -> tuple["ContextProvider", ...]:
+		"""What the model reads about this place, before the context every turn has."""
+		from builder.ai.agent.context import ScreenContext
+
+		return (ScreenContext(self),)
+
+	def screen_text(self) -> str:
+		"""The user's screen, from self.context. Override it to tell Bob in words."""
+		if not self.context:
+			return ""
+		return f"The chat panel describes the user's screen:\n{json.dumps(self.context, indent=1)}"
+
+	def is_available(self, tool: "Tool") -> bool:
+		"""Whether the model gets the tool in this place. A client tool needs apply_ops."""
+		return tool.side != "client"
 
 	@property
 	def event_tags(self) -> dict:
