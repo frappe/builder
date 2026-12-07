@@ -548,8 +548,7 @@ class AgentRunner:
 				content = getattr(delta, "content", None)
 				tool_calls = getattr(delta, "tool_calls", None)
 				if reasoning := getattr(delta, "reasoning_content", None):
-					thinking["text"] = (thinking.get("text") or "") + reasoning
-					self.events.emit("stream", chunk=reasoning, kind="reasoning")
+					self.events.stream_reasoning(thinking, reasoning)
 				if thinking_since is not None and (content or tool_calls):
 					self.events.finish_step(thinking, started=thinking_since)
 					thinking_since = None
@@ -821,12 +820,13 @@ class AgentRunner:
 	def emit_cancelled(self) -> None:
 		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
 		msg, metadata, card = self.workspace_reply(msg, "cancelled")
+		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			msg,
 			message_type="status",
-			metadata={"status": "cancelled", **metadata},
+			metadata={"status": "cancelled", **metadata, **self.events.timeline_metadata},
 		)
 		self.post_card(card)
 		self.events.emit("complete", message=msg, after_commit=True)
@@ -834,12 +834,13 @@ class AgentRunner:
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
 		message, metadata, card = self.workspace_reply(message, "error")
+		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			message,
 			message_type="status",
-			metadata={"status": "error", **metadata},
+			metadata={"status": "error", **metadata, **self.events.timeline_metadata},
 		)
 		self.post_card(card)
 		self.events.emit("error", message=message, after_commit=True)
@@ -1052,7 +1053,7 @@ class AgentRunner:
 		# The final round's words already reached the chat as they were written. Only
 		# say it again when it is NOT what the user is looking at — a synthesised
 		# summary, or one of the guards above having replaced what the model wrote.
-		if summary_text != next_steps.split(self.events.live_text)[0]:
+		if summary_text != next_steps.split(self.events.raw_text)[0]:
 			self.events.emit("stream", chunk=summary_text, replace=True)
 
 		# Hit the round cap or the time budget → the work is INCOMPLETE. Say so, so a big

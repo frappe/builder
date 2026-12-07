@@ -12,7 +12,9 @@ id when page-less (dashboard chat + sub-agents), e.g. `ai_chat_stream_<channel>`
                                             open thinking step; absent → append to the
                                             live answer text. replace=True means this
                                             chunk REPLACES the live answer (a guard
-                                            rewrote it, or a retry is re-sending).
+                                            rewrote it, a retry is re-sending, or it
+                                            is the whole text so far, sent with each
+                                            save for a chat that reloaded).
     ai_chat_tool_batch     {operations: [{tool_name, args}]}
                            (generate_page args carry the expanded {blocks, data_script};
                            add_block args carry block_json; the canvas applies those
@@ -39,8 +41,12 @@ import time
 import frappe
 
 from builder.ai.agent import next_steps
+from builder.ai.session import AISession
 
 EVENT_PREFIX = "ai_chat"
+# A chat that reloads mid-turn reads the turn so far from Redis. Each save writes the
+# whole text, so streamed text and reasoning save at most this often.
+LIVE_SAVE_SECONDS = 0.5
 
 
 class TurnEvents:
@@ -62,12 +68,13 @@ class TurnEvents:
 		self.step_done_summaries: dict[int, str] = {}
 		# The tool step running now, whose handler may report what the call did.
 		self.activity: dict | None = None
-		# What the chat is currently showing as the live answer: the text streamed
-		# since the last round was committed. finish_turn compares against it so a
-		# summary already on screen isn't said twice.
-		self.live_text = ""
-		# The part of live_text streamed so far: it stops short of next-step tags.
-		self.live_shown = ""
+		# What the model wrote this round, next-step tags included. The turn's end
+		# compares its summary with this, so a reply already on screen isn't sent twice.
+		self.raw_text = ""
+		# next_steps.visible(raw_text): the part the chat has been sent.
+		self.visible_text = ""
+		# When the turn so far was last saved for a chat that reloads (save_live_turn).
+		self.saved_at = 0.0
 
 	def emit(self, suffix: str, *, after_commit: bool = False, channel: str | None = None, **kwargs):
 		# `channel` sends one event elsewhere, such as a canvas event to the page it
@@ -92,21 +99,35 @@ class TurnEvents:
 	def stream_text(self, text: str) -> None:
 		"""Stream the model's words as it writes them, short of any next-step tags:
 		those become buttons under the reply, never text."""
-		self.live_text += text
-		shown = next_steps.visible(self.live_text)
-		if len(shown) > len(self.live_shown):
-			self.emit("stream", chunk=shown[len(self.live_shown) :])
-			self.live_shown = shown
+		self.raw_text += text
+		visible = next_steps.visible(self.raw_text)
+		if len(visible) <= len(self.visible_text):
+			return
+		chunk, self.visible_text = visible[len(self.visible_text) :], visible
+		if self.is_save_due:
+			# the whole text, which fills in what a chat that reloaded since the last save missed
+			self.emit("stream", chunk=visible, replace=True)
+			self.save_live_turn()
+		else:
+			self.emit("stream", chunk=chunk)
+
+	def stream_reasoning(self, step: dict, text: str) -> None:
+		"""Stream the model's reasoning into its running thinking step."""
+		step["text"] = (step.get("text") or "") + text
+		if self.is_save_due:
+			self.publish_step(step)
+		else:
+			self.emit("stream", chunk=text, kind="reasoning")
 
 	def clear_text(self) -> None:
 		"""Take the streamed text off the screen, before a retry sends it again."""
-		if self.live_text:
-			self.live_text = self.live_shown = ""
+		if self.raw_text:
+			self.raw_text = self.visible_text = ""
 			self.emit("stream", chunk="", replace=True)
 
 	def add_narration(self, note: str) -> None:
 		"""Fix a round's narration in the timeline, so the next round streams afresh."""
-		self.live_text = self.live_shown = ""
+		self.raw_text = self.visible_text = ""
 		self.add_step("text", status="done", text=note)
 
 	# --- timeline -----------------------------------------------------------
@@ -116,7 +137,7 @@ class TurnEvents:
 		id, so a running step is finished by re-emitting the same entry."""
 		step = {"id": len(self.steps), "kind": kind, **fields}
 		self.steps.append(step)
-		self.emit("step", **step)
+		self.publish_step(step)
 		return step
 
 	def finish_step(self, step: dict | None, started: float | None = None, **fields) -> None:
@@ -126,7 +147,33 @@ class TurnEvents:
 		if started is not None:
 			step["ms"] = round((time.monotonic() - started) * 1000)
 		step.update(fields)
+		self.publish_step(step)
+
+	def publish_step(self, step: dict) -> None:
 		self.emit("step", **step)
+		self.save_live_turn()
+
+	def save_live_turn(self) -> None:
+		"""Keep the timeline and the text so far where a chat that reloads mid-turn
+		finds them (AISession.live_turn)."""
+		if self.session_id:
+			AISession.save_live_turn(self.session_id, {"steps": self.timeline, "text": self.visible_text})
+			self.saved_at = time.monotonic()
+
+	@property
+	def is_save_due(self) -> bool:
+		return bool(self.session_id) and time.monotonic() - self.saved_at >= LIVE_SAVE_SECONDS
+
+	def finish_running_steps(self) -> None:
+		"""A stopped or failed turn leaves no step spinning on the saved message."""
+		for step in self.steps:
+			if step.get("status") == "running":
+				self.finish_step(step)
+
+	@property
+	def timeline_metadata(self) -> dict:
+		"""The steps to save on the turn's message, so a reload shows them."""
+		return {"steps": timeline} if (timeline := self.timeline) else {}
 
 	@property
 	def tool_steps(self) -> list[dict]:
