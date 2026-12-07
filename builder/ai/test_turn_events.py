@@ -76,7 +76,7 @@ class TestTurnEvents(FrappeTestCase):
 
 		streamed = [(m["chunk"], m.get("replace")) for m in self.sent]
 		self.assertEqual(streamed, [("Half an ans", None), ("", True)])
-		self.assertEqual(events.live_text, "")
+		self.assertEqual(events.raw_text, "")
 
 
 class TestTurnEventsInATurn(FrappeTestCase):

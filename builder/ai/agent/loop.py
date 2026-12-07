@@ -1053,7 +1053,7 @@ class AgentRunner:
 		# The final round's words already reached the chat as they were written. Only
 		# say it again when it is NOT what the user is looking at — a synthesised
 		# summary, or one of the guards above having replaced what the model wrote.
-		if summary_text != next_steps.split(self.events.live_text)[0]:
+		if summary_text != next_steps.split(self.events.raw_text)[0]:
 			self.events.emit("stream", chunk=summary_text, replace=True)
 
 		# Hit the round cap or the time budget → the work is INCOMPLETE. Say so, so a big

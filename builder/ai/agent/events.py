@@ -68,12 +68,11 @@ class TurnEvents:
 		self.step_done_summaries: dict[int, str] = {}
 		# The tool step running now, whose handler may report what the call did.
 		self.activity: dict | None = None
-		# What the chat is currently showing as the live answer: the text streamed
-		# since the last round was committed. finish_turn compares against it so a
-		# summary already on screen isn't said twice.
-		self.live_text = ""
-		# The part of live_text streamed so far: it stops short of next-step tags.
-		self.live_shown = ""
+		# What the model wrote this round, next-step tags included. The turn's end
+		# compares its summary with this, so a reply already on screen isn't sent twice.
+		self.raw_text = ""
+		# next_steps.visible(raw_text): the part the chat has been sent.
+		self.visible_text = ""
 		# When the turn so far was last saved for a chat that reloads (save_live_turn).
 		self.saved_at = 0.0
 
@@ -100,14 +99,14 @@ class TurnEvents:
 	def stream_text(self, text: str) -> None:
 		"""Stream the model's words as it writes them, short of any next-step tags:
 		those become buttons under the reply, never text."""
-		self.live_text += text
-		shown = next_steps.visible(self.live_text)
-		if len(shown) <= len(self.live_shown):
+		self.raw_text += text
+		visible = next_steps.visible(self.raw_text)
+		if len(visible) <= len(self.visible_text):
 			return
-		chunk, self.live_shown = shown[len(self.live_shown) :], shown
+		chunk, self.visible_text = visible[len(self.visible_text) :], visible
 		if self.is_save_due:
 			# the whole text, which fills in what a chat that reloaded since the last save missed
-			self.emit("stream", chunk=shown, replace=True)
+			self.emit("stream", chunk=visible, replace=True)
 			self.save_live_turn()
 		else:
 			self.emit("stream", chunk=chunk)
@@ -122,13 +121,13 @@ class TurnEvents:
 
 	def clear_text(self) -> None:
 		"""Take the streamed text off the screen, before a retry sends it again."""
-		if self.live_text:
-			self.live_text = self.live_shown = ""
+		if self.raw_text:
+			self.raw_text = self.visible_text = ""
 			self.emit("stream", chunk="", replace=True)
 
 	def add_narration(self, note: str) -> None:
 		"""Fix a round's narration in the timeline, so the next round streams afresh."""
-		self.live_text = self.live_shown = ""
+		self.raw_text = self.visible_text = ""
 		self.add_step("text", status="done", text=note)
 
 	# --- timeline -----------------------------------------------------------
@@ -158,7 +157,7 @@ class TurnEvents:
 		"""Keep the timeline and the text so far where a chat that reloads mid-turn
 		finds them (AISession.live_turn)."""
 		if self.session_id:
-			AISession.save_live_turn(self.session_id, {"steps": self.timeline, "text": self.live_shown})
+			AISession.save_live_turn(self.session_id, {"steps": self.timeline, "text": self.visible_text})
 			self.saved_at = time.monotonic()
 
 	@property
