@@ -78,6 +78,28 @@ class TestAgentJobs(FrappeTestCase):
 				patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
 				patch("builder.ai.agent.loop.AgentRunner") as runner,
 			):
-				run_agent_job("hi", MODEL["name"], page_id="some-page", **queued)
+				run_agent_job("hi", MODEL["name"], **queued)
 
-				runner.assert_called_once_with("hi", MODEL["name"], SECRET, page_id="some-page")
+				runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=None)
+
+	def test_the_job_builds_the_page_workspace(self):
+		build = {"page_id": "new-page", "title": "Jobs"}
+		with (
+			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
+			patch("builder.ai.agent.loop.PageWorkspace") as workspace,
+			patch("builder.ai.agent.loop.AgentRunner") as runner,
+		):
+			run_agent_job("hi", MODEL["name"], page_id="new-page", open_page_id="home", next_builds=[build])
+
+		workspace.assert_called_once_with("new-page", "home", [build], False)
+		runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=workspace.return_value)
+
+	def test_a_dashboard_job_gets_a_workspace_with_no_page(self):
+		with (
+			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
+			patch("builder.ai.agent.loop.AgentRunner") as runner,
+		):
+			run_agent_job("hi", MODEL["name"], in_dashboard=True)
+
+		workspace = runner.call_args.kwargs["workspace"]
+		self.assertEqual((workspace.page_id, workspace.channel), (None, "dashboard"))

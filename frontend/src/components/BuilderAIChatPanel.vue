@@ -464,7 +464,7 @@
 						icon-right="lucide-chevron-down"
 						:label="modelLabel"
 						class="min-w-0 !shrink"
-						@click="menu.open(modelLevel(bob))" />
+						@click="menu.toggle(modelLevel(bob))" />
 					<Button
 						variant="ghost"
 						size="xs"
@@ -473,7 +473,7 @@
 						:label="selectedEffort ? effortLabel(selectedEffort) : undefined"
 						tooltip="Thinking effort"
 						class="shrink-0"
-						@click="menu.open(effortLevel(bob))" />
+						@click="menu.toggle(effortLevel(bob))" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
 						<Badge variant="subtle" :theme="creditsTheme(credits)" :label="creditsLabel(credits)" />
 					</Tooltip>

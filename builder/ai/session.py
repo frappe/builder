@@ -437,9 +437,26 @@ class AISession:
 		when another turn is still running."""
 		return locks.acquire(locks.session_key(session_id), ttl)
 
-	@staticmethod
-	def end_run(session_id: str, token: str | None) -> None:
+	@classmethod
+	def end_run(cls, session_id: str, token: str | None) -> None:
+		frappe.cache.delete_value(cls.live_turn_key(session_id))
 		locks.release(locks.session_key(session_id), token)
+
+	# --- the live turn (the running turn so far, for a chat that reloads) ---
+
+	@staticmethod
+	def live_turn_key(session_id: str) -> str:
+		return f"builder_ai_live_turn:{session_id}"
+
+	@classmethod
+	def save_live_turn(cls, session_id: str, turn: dict) -> None:
+		frappe.cache.set_value(cls.live_turn_key(session_id), turn, expires_in_sec=locks.SESSION_LOCK_TTL)
+
+	@classmethod
+	def live_turn(cls, session_id: str) -> dict:
+		"""The running turn so far: {"steps": [...], "text": "..."}. Written by the job and
+		read by a web request, so skip the per-request local cache."""
+		return frappe.cache.get_value(cls.live_turn_key(session_id), use_local_cache=False) or {}
 
 	@classmethod
 	def is_session_running(cls, session_id: str) -> bool:

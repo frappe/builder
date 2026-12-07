@@ -24,6 +24,9 @@ class Card:
 
 
 class Workspace:
+	# Where the turn's events go. None sends them to the session's channel.
+	channel: str | None = None
+
 	@property
 	def event_tags(self) -> dict:
 		"""Fields every event of the turn carries."""
