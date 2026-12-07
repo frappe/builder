@@ -147,7 +147,7 @@
 							     the chat shows only the compact display line. -->
 							<div class="whitespace-pre-wrap">
 								<template
-									v-for="(part, i) in linkParts(message.metadata?.displayText || message.content)"
+									v-for="(part, i) in userMessageParts(message.metadata?.displayText || message.content)"
 									:key="i">
 									<a
 										v-if="part.href"
@@ -157,6 +157,7 @@
 										class="ai-link">
 										{{ part.text }}
 									</a>
+									<span v-else-if="part.command" class="text-ink-blue-7 underline underline-offset-2">{{ part.text }}</span>
 									<template v-else>{{ part.text }}</template>
 								</template>
 							</div>
@@ -427,13 +428,15 @@
 				@dragleave="isDragging = false"
 				@drop.prevent="handleDrop">
 				<!-- grows with the prompt (see autoGrow) up to max-h, then scrolls -->
+				<span v-if="activeCommand && !promptScroll" aria-hidden="true"
+					class="pointer-events-none absolute left-2.5 top-1.5 select-none rounded-2 bg-surface-blue-1 text-p-sm text-transparent underline decoration-ink-blue-7 underline-offset-2">{{ activeCommand }}</span>
 				<Textarea
 					ref="promptInput"
 					v-model="prompt"
 					variant="ghost"
 					size="md"
 					:rows="1"
-					class="no-scrollbar max-h-60 min-h-14 resize-none placeholder-ink-gray-4 disabled:border-0 disabled:bg-transparent"
+					class="no-scrollbar relative max-h-60 min-h-14 resize-none placeholder-ink-gray-4 disabled:border-0 disabled:bg-transparent"
 					:disabled="!isEditingPage"
 					:placeholder="composerPlaceholder"
 					@keydown="menu.onKeydown"
@@ -536,6 +539,7 @@ import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
 import { acceptFor, isRead, sentAttachmentChips } from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
+import { commandToken } from "@/components/ai/slashCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
 import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
@@ -560,7 +564,7 @@ import { isIsolated, siteFileURL } from "@/utils/frappePage";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
-import { onClickOutside } from "@vueuse/core";
+import { onClickOutside, useScroll } from "@vueuse/core";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 const chat = new AIChatController();
@@ -950,6 +954,9 @@ function formatDuration(ms: number): string {
 // --- "/" commands ----------------------------------------------------------
 const menu = useCommandMenu(prompt);
 const { isOpen: menuOpen, level: menuLevel } = menu;
+const activeCommand = computed(() => menuOpen.value && !menuLevel.value && commandToken(prompt.value));
+const { y: promptScroll } = useScroll(() => promptInput.value?.inputElement);
+const userMessageParts = (text: string) => linkParts(text, commandToken(text));
 const bob: BobContext = {
 	chat,
 	menu,
