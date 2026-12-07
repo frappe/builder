@@ -43,9 +43,6 @@ def get_workspace_class(home: str) -> type["Workspace"]:
 
 
 class Workspace:
-	# The page the turn works on. Only a PageWorkspace has one.
-	page_id: str | None = None
-
 	def __init__(self, home: str, context: dict | None = None):
 		self.home = home
 		# What the user's screen shows, as the chat panel sent it with the message.
@@ -58,10 +55,11 @@ class Workspace:
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
-		"""What the model reads about this place, before the context every turn has."""
-		from builder.ai.agent.context import ScreenContext
+		"""What the model reads about this place, before the context every turn has. An
+		override keeps super()'s, or the apps' builder_agent_context text goes."""
+		from builder.ai.agent.context import AgentContext, ScreenContext
 
-		return (ScreenContext(self),)
+		return (ScreenContext(self), AgentContext())
 
 	def screen_text(self) -> str:
 		"""The user's screen, from self.context. Override it to tell Bob in words."""

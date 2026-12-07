@@ -328,7 +328,7 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Save the server-side Python that populates `data` for the current page (e.g.
 	`data.events = frappe.db.get_all("Event", ...)`). Runs sandboxed at render time;
 	bind blocks/repeaters to the keys it sets."""
-	if not ctx.page_id:
+	if not ctx.workspace.page_id:
 		return "No page in context to attach a data script to."
 	script = args.get("script") or ""
 	if any(token in script for token in DATA_SCRIPT_FORBIDDEN):
@@ -359,13 +359,13 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 			f"{', '.join(missing)} don't exist, so the page would fail to render. Use "
 			f"{PORTABLE_HINT}."
 		)
-	trial = DataScriptTrial(ctx.page_id, script)
+	trial = DataScriptTrial(ctx.workspace.page_id, script)
 	if trial.blocks_save:
 		return (
 			"FAILED: a test run of this data script raised the error below. Nothing was saved, so "
 			f"the page keeps its previous script.\n{ScriptError(trial.error, script)}"
 		)
-	frappe.db.set_value("Builder Page", ctx.page_id, "page_data_script", script)
+	frappe.db.set_value("Builder Page", ctx.workspace.page_id, "page_data_script", script)
 	from builder.ai.agent.tools.settings import emit_refetch
 
 	emit_refetch(ctx, "page_data")

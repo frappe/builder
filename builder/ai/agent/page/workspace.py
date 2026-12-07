@@ -85,9 +85,10 @@ class PageWorkspace(Workspace):
 
 	@property
 	def context_providers(self) -> tuple:
+		from builder.ai.agent.context import AgentContext, ScreenContext
 		from builder.ai.agent.page.context import PageContext
 
-		return (PageContext(self), *super().context_providers)
+		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
 
 	def is_available(self, tool: "Tool") -> bool:
 		# a client tool changes the working page, and a chat off the editor starts with none
@@ -122,6 +123,12 @@ class PageWorkspace(Workspace):
 		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
 		self.pending_state = capture_page_state(self.page_id)
 
+	def new_page_skill(self, turn: "AgentRunner") -> str:
+		"""The build guide, when the working page is empty."""
+		if not self.page_id or (self.root and self.root.get("children")):
+			return ""
+		return turn.attach_skill("new-page", "For building on this empty page")
+
 	def take(self, turn: "AgentRunner", page_id: str) -> str:
 		"""Take a page as the working page of a turn off the editor, and return what the model
 		reads about it. A turn keeps one Revert snapshot, so it takes one page."""
@@ -140,7 +147,7 @@ class PageWorkspace(Workspace):
 			return f"FAILED: {blocked}"
 		# the page's own tools work from here on
 		turn.unavailable_tools = turn.registry.unavailable(turn)
-		parts = (PageContext(self).text(turn), AgentContext().text(turn))
+		parts = (PageContext(self).text(turn), AgentContext(page_id).text(turn))
 		return "\n\n".join(part for part in parts if part)
 
 	def close(self, turn: "AgentRunner") -> None:

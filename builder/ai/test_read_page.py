@@ -50,7 +50,9 @@ class TestReadPage(FrappeTestCase):
 		cls.page.save(ignore_permissions=True)
 
 	def ctx(self, page_id="some-other-page", page_read_count=0, workspace=None):
-		return SimpleNamespace(page_id=page_id, page_read_count=page_read_count, workspace=None)
+		return SimpleNamespace(
+			page_read_count=page_read_count, workspace=SimpleNamespace(page_id=page_id, root=None)
+		)
 
 	def test_returns_digest_and_structure_for_another_page(self):
 		out = run_read_page(self.ctx(), {"page_id": self.page.name})
@@ -101,7 +103,9 @@ class TestReadPage(FrappeTestCase):
 
 	def test_a_reference_reads_its_style_sets_under_its_own_prefix(self):
 		sets = {}
-		ctx = SimpleNamespace(page_id="other", page_read_count=0, workspace=None, style_sets=sets)
+		ctx = SimpleNamespace(
+			page_read_count=0, workspace=SimpleNamespace(page_id="other", root=None), style_sets=sets
+		)
 		page = frappe.get_doc(
 			{
 				"doctype": "Builder Page",
@@ -321,7 +325,8 @@ class TestComponentContract(FrappeTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
+			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			{"page_id": page.name},
 		)
 
 		self.assertIn("Embedded components", out)
@@ -373,7 +378,8 @@ class TestComponentContract(FrappeTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
+			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			{"page_id": page.name},
 		)
 
 		# The page renders the PINNED block, so the contract must state its styles.
@@ -427,7 +433,11 @@ class TestComponentContract(FrappeTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
+		ctx = SimpleNamespace(
+			page_read_count=0,
+			workspace=SimpleNamespace(page_id="another-page", root=None),
+			reference_reads=[],
+		)
 
 		run_read_page(ctx, {"page_id": page.name})
 
@@ -460,7 +470,11 @@ class TestComponentContract(FrappeTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
+		ctx = SimpleNamespace(
+			page_read_count=0,
+			workspace=SimpleNamespace(page_id="another-page", root=None),
+			reference_reads=[],
+		)
 
 		with patch(
 			"builder.ai.agent.tools.query.google_font_exists", side_effect=lambda f: f != "Inter Variable"
@@ -483,7 +497,11 @@ class TestComponentContract(FrappeTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
+		ctx = SimpleNamespace(
+			page_read_count=0,
+			workspace=SimpleNamespace(page_id="another-page", root=None),
+			reference_reads=[],
+		)
 
 		with patch("builder.ai.agent.tools.query.google_font_exists", return_value=True):
 			out = run_read_page(ctx, {"page_id": page.name})
@@ -664,7 +682,8 @@ class TestComponentContract(FrappeTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
+			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			{"page_id": page.name},
 		)
 
 		# One instance renders the pinned block, the other the live one — both contracts show.

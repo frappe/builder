@@ -218,7 +218,7 @@ class TestStepLabels(FrappeTestCase):
 		tag = frappe.generate_hash(length=6)
 		open_page = make_page("Landing", f"sl-landing-{tag}", [])
 		other = make_page("Contact", f"sl-contact-{tag}", [])
-		ctx = SimpleNamespace(page_id=open_page, workspace=None)
+		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=open_page))
 		read_page = build_default_registry().get("read_page")
 
 		lines = {

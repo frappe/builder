@@ -131,11 +131,11 @@ class CollectionWorkspace(Workspace):
 		return f"The user edits the entry {self.context.get('entry')} of {self.home}."
 ```
 
-| Member               | What it does                                                                                 |
-| -------------------- | -------------------------------------------------------------------------------------------- |
-| `screen_text()`      | Tells Bob about the screen. By default, Bob gets the context as JSON.                        |
-| `is_available(tool)` | Decides which tools Bob gets at this home. Call `super()` to keep the base class's rule.    |
-| `context_providers`  | The parts of the turn's context that come from this place. Add a `ContextProvider` for more. |
+| Member               | What it does                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `screen_text()`      | Tells Bob about the screen. By default, Bob gets the context as JSON.                                                           |
+| `is_available(tool)` | Decides which tools Bob gets at this home. Call `super()` to keep the base class's rule.                                        |
+| `context_providers`  | The parts of the turn's context that come from this place. Keep `super()`'s, which give the apps' `builder_agent_context` text. |
 
 The app's `builder_agent_tools` hook gives Bob tools. Its `builder_agent_context` hook gives Bob text, and gets `None` for a chat without a page. To change a page, Bob takes it as the turn's working page.
 

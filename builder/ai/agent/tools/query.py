@@ -77,17 +77,17 @@ def resolve_page_reference(ref: str) -> tuple[str | None, str]:
 def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 	if ref := (args.get("ref") or "").strip():
 		return read_open_block(ctx, ref, bool(args.get("show_image")))
-	page_id, why = resolve_page_reference(args.get("page_id") or ctx.page_id or "")
+	page_id, why = resolve_page_reference(args.get("page_id") or ctx.workspace.page_id or "")
 	if page_id is None:
 		return (
 			f"FAILED: {why}. Find it with query_records('Builder Page', fields=['name', "
 			"'route', 'page_title'], filters={'page_title': ['like', '%<word>%']})."
 		)
-	if page_id == ctx.page_id:
+	if page_id == ctx.workspace.page_id:
 		parts = [
 			render_page_context(ctx.workspace.root, ctx.selected_block_ids, ctx.style_sets),
 			render_scripts(page_id),
-			ctx.build_skill_context(),
+			ctx.workspace.new_page_skill(ctx),
 		]
 		return "\n\n".join(part for part in parts if part) or "The open page has no blocks yet."
 	edits = getattr(ctx.workspace, "page_changes", None)
@@ -535,10 +535,10 @@ def describe_read_page(ctx, args: dict) -> tuple[str, str]:
 		block = tree.resolve(ref) if tree else None
 		name = block_label(block) if block else ref
 		return f"Reading block: {name}", f"Read block: {name}"
-	page_id, _ = resolve_page_reference(args.get("page_id") or ctx.page_id or "")
+	page_id, _ = resolve_page_reference(args.get("page_id") or ctx.workspace.page_id or "")
 	if not page_id:
 		return "Reading another page", "Read another page"
-	if page_id == ctx.page_id:
+	if page_id == ctx.workspace.page_id:
 		return "Reading the page", "Read the page"
 	title = frappe.db.get_value("Builder Page", page_id, "page_title") or page_id
 	return f"Reading page: {title}", f"Read page: {title}"

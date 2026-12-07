@@ -312,7 +312,7 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertIn("outside the editor", context)
 		self.assertNotIn("generate_page", runner.unavailable_tools)
 		self.assertIn("FAILED", second)
-		self.assertEqual(runner.page_id, self.other)
+		self.assertEqual(runner.workspace.page_id, self.other)
 
 	def test_the_next_dashboard_turn_hears_of_the_last_working_page(self):
 		self.chat_in_dashboard()

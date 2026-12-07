@@ -124,7 +124,7 @@ def refresh_open_page(ctx: "AgentRunner", synced_pages: list[str]) -> None:
 	"""The sync rewrote the open page in the database; point the working tree and canvas at it."""
 	from builder.ai.page_writer import load_page_root
 
-	page_id = getattr(ctx, "page_id", None)
+	page_id = ctx.workspace.page_id
 	if page_id in synced_pages and (root := load_page_root(page_id)):
 		ctx.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
 

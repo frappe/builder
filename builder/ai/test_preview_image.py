@@ -1,6 +1,7 @@
 import base64
 import sys
 from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from frappe.tests.utils import FrappeTestCase
@@ -116,7 +117,7 @@ class TestPreviewPageErrors(FrappeTestCase):
 		page.db_set(
 			"page_data_script", "rows = [1]\ndef count():\n    return len(rows)\ndata.total = count()"
 		)
-		ctx = Mock(page_id=page.name, preview_count=0)
+		ctx = Mock(workspace=SimpleNamespace(page_id=page.name), preview_count=0)
 
 		out = run_preview_page(ctx, {})
 

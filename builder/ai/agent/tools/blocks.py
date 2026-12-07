@@ -34,7 +34,7 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 	page_id, why = resolve_page_reference(str(args.get("page") or ""))
 	if not page_id:
 		return f"FAILED: {why}. Nothing was changed."
-	if page_id == ctx.page_id:
+	if page_id == ctx.workspace.page_id:
 		return "FAILED: that is your working page. Change it with edit_page. Nothing was changed."
 	content, changes = ctx.workspace.page_changes.edit(page_id, args.get("ops") or "", ctx.style_sets)
 	if "FAILED" in content:

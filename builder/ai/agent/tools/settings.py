@@ -42,12 +42,12 @@ PAGE_SETTING_FIELDS = {
 
 
 def set_page_settings(ctx: "AgentRunner", args: dict) -> str:
-	if not ctx.page_id:
+	if not ctx.workspace.page_id:
 		return "No page in context."
 	updates = {f: args[f] for f in PAGE_SETTING_FIELDS if f in args and args[f] is not None}
 	if args.get("route"):
 		route = args["route"].strip().strip("/")
-		taken = frappe.db.get_value("Builder Page", {"route": route, "name": ("!=", ctx.page_id)})
+		taken = frappe.db.get_value("Builder Page", {"route": route, "name": ("!=", ctx.workspace.page_id)})
 		if taken:
 			return (
 				f"FAILED: route '/{route}' is already used by page {taken} — read the site's "
@@ -61,12 +61,12 @@ def set_page_settings(ctx: "AgentRunner", args: dict) -> str:
 	if "route" in updates:
 		# A route change must run the doc lifecycle (dynamic-route detection,
 		# website cache clear) or the new URL won't resolve until a manual clear.
-		doc = frappe.get_doc("Builder Page", ctx.page_id)
+		doc = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 		doc.update(updates)
 		doc.save()
 		note = dynamic_route_note(doc)
 	else:
-		frappe.db.set_value("Builder Page", ctx.page_id, updates)
+		frappe.db.set_value("Builder Page", ctx.workspace.page_id, updates)
 	emit_refetch(ctx, "page")
 	return f"Updated page settings: {', '.join(updates)}.{note}"
 
@@ -181,8 +181,8 @@ def request_set_home_page(ctx: "AgentRunner", args: dict) -> PendingAction:
 def publish_pages(ctx: "AgentRunner", args: dict) -> str:
 	staged = getattr(ctx.workspace, "page_changes", None)
 	held = {edit.page["page_id"] for edit in staged.staged()} if staged else set()
-	results = [publish_one(ref, held) for ref in args.get("pages") or [ctx.page_id or ""]]
-	if any(page_id == ctx.page_id for page_id, _ in results):
+	results = [publish_one(ref, held) for ref in args.get("pages") or [ctx.workspace.page_id or ""]]
+	if any(page_id == ctx.workspace.page_id for page_id, _ in results):
 		emit_refetch(ctx, "page")
 	return "\n".join(line for _, line in results)
 

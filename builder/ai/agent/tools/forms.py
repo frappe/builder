@@ -91,11 +91,11 @@ def missing_create_permission(doctype: str) -> str | None:
 def request_connect_form(ctx: "AgentRunner", args: dict) -> str | PendingAction:
 	"""Validate the proposal and raise the confirm card. Nothing is created until
 	the user approves (see pending.apply_connect_form)."""
-	if not getattr(ctx, "page_id", None):
+	if not ctx.workspace.page_id:
 		return "DECLINED: no page is open — build the form's page first."
 	# A form here is already wired — very likely a "where do submissions go?" ask.
 	# Answer with the existing DocType; don't create a duplicate (unless forced).
-	if not args.get("force_new") and (connected := connected_submission_doctype(ctx.page_id)):
+	if not args.get("force_new") and (connected := connected_submission_doctype(ctx.workspace.page_id)):
 		return (
 			f"ALREADY CONNECTED: a form on this page saves to the '{connected}' DocType — its "
 			f"submissions are in Desk at /app/{desk_slug(connected)}. Do NOT create a new doctype; "
@@ -124,7 +124,7 @@ def request_connect_form(ctx: "AgentRunner", args: dict) -> str | PendingAction:
 	payload = {
 		"doctype_name": doctype,
 		"fields": [normalize_field(f) for f in fields],
-		"page_id": ctx.page_id,
+		"page_id": ctx.workspace.page_id,
 		"form_selector": selector,
 	}
 	return PendingAction(summary, payload)

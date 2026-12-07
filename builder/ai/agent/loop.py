@@ -305,10 +305,6 @@ class AgentRunner:
 			time.sleep(step)
 			waited += step
 
-	@property
-	def page_id(self) -> str | None:
-		return self.workspace.page_id if self.workspace else None
-
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
 		"""The cache-read slice of prompt tokens, across provider shapes: OpenAI/litellm
@@ -374,12 +370,6 @@ class AgentRunner:
 				task_type="agent",
 				metadata={"status": "pending_action", **card.metadata},
 			)
-
-	def build_skill_context(self) -> str:
-		"""Include the build guide when the model asks to inspect an empty page."""
-		if not self.page_id or (self.workspace.root and self.workspace.root.get("children")):
-			return ""
-		return self.attach_skill("new-page", "For building on this empty page")
 
 	def attach_skill(self, name: str, reason: str) -> str:
 		"""A skill the open page's state calls for, put in context before the model asks."""
@@ -849,7 +839,7 @@ class AgentRunner:
 		AISession.clear_notes(self.session_id)
 		started = time.monotonic()
 		logger.info(
-			f"AgentRunner.run: page_id={self.page_id}, model={self.model}, "
+			f"AgentRunner.run: home={self.workspace and self.workspace.home}, model={self.model}, "
 			f"session_id={self.session_id}, user={self.user}"
 		)
 
@@ -1065,10 +1055,10 @@ class AgentRunner:
 
 		elapsed_ms = round((time.monotonic() - started) * 1000)
 		logger.info(
-			"AI turn done | page=%s rounds=%d llm_calls=%d prompt_tokens=%d "
+			"AI turn done | home=%s rounds=%d llm_calls=%d prompt_tokens=%d "
 			"cached_tokens=%d completion_tokens=%d total_tokens=%d tool_failures=%d "
 			"stream_retries=%d elapsed_ms=%d stop=%s",
-			self.page_id,
+			self.workspace and self.workspace.home,
 			len(self.trace),
 			self.usage["calls"],
 			self.usage["prompt_tokens"],
