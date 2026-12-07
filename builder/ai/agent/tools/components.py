@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 from builder.utils import compact_json
 
@@ -133,6 +134,7 @@ edit_component_tool = Tool(
 	label=("Updating a shared component", "Updated a shared component"),
 	skill="components",
 	side="server",
+	available=on_pages,
 	description=(
 		"Change a Builder Component's OWN definition and sync it to every page that embeds it. This "
 		"is how shared chrome changes site-wide: rename or add a nav link, restyle the footer, declare "
@@ -157,6 +159,7 @@ extract_component_tool = Tool(
 	name="extract_component",
 	label=("Making a reusable component", "Made a reusable component"),
 	side="server",
+	available=on_pages,
 	description=(
 		"Promote an already-built block (with all its children) into a reusable Builder Component — "
 		"a pixel-exact copy, no regeneration. The original block becomes an instance of it. Use it when "

@@ -11,6 +11,7 @@ import frappe
 
 from builder.ai import markup
 from builder.ai.agent.page.context import render_page_context
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.selectors import block_label, design_digest, find_block, walk_blocks
 
@@ -547,6 +548,7 @@ read_page = Tool(
 	name="read_page",
 	describe=describe_read_page,
 	side="server",
+	available=on_pages,
 	handler=run_read_page,
 	description=(
 		"Read a page as markup. No arguments: the OPEN page as it is now, with its attached "

@@ -38,6 +38,11 @@ SNAPSHOT_TOOLS = frozenset(
 )
 
 
+def on_pages(ctx: "AgentRunner") -> bool:
+	"""The `available` of every tool that works on pages: only a PageWorkspace has pages."""
+	return isinstance(ctx.workspace, PageWorkspace)
+
+
 class PageWorkspace(Workspace):
 	def __init__(
 		self,

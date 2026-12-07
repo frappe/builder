@@ -3,9 +3,12 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.workspace import get_workspace_class
+from builder.ai.agent.workspace import Workspace, get_workspace_class
+from builder.ai.session import AISession
+from builder.ai.test_page_changes import ScriptedModel
 
 
 class CollectionWorkspace(PageWorkspace):
@@ -16,6 +19,13 @@ class CollectionWorkspace(PageWorkspace):
 
 	def is_available(self, tool) -> bool:
 		return tool.name not in ("work_on_page", "edit_other_page") and super().is_available(tool)
+
+
+class NotesWorkspace(Workspace):
+	"""A plugin's workspace with no page work."""
+
+	def screen_text(self) -> str:
+		return "The user reads their notes."
 
 
 real_get_hooks = frappe.get_hooks
@@ -59,3 +69,32 @@ class TestPluginWorkspace(FrappeTestCase):
 
 		self.assertTrue({"work_on_page", "edit_other_page", "edit_page"} <= hidden)
 		self.assertFalse({"work_on_page", "edit_other_page"} & offered)
+
+	def test_a_plugin_with_no_page_work_gets_no_page_tools(self):
+		runner = self.runner(NotesWorkspace("notes:1"))
+		hidden = runner.registry.unavailable(runner)
+
+		page_tools = {"read_page", "create_page", "edit_other_page", "work_on_page", "set_page_script"}
+		self.assertTrue(page_tools <= hidden)
+		self.assertFalse({"run_python", "query_records", "remember"} & hidden)
+
+	def test_a_turn_runs_on_a_plugin_workspace_with_no_pages(self):
+		session_id = AISession.create({"home": "notes:1"}).name
+		runner = AgentRunner("hi", "m", "k", workspace=NotesWorkspace("notes:1"), session_id=session_id)
+		model = ScriptedModel("Hello.")
+		sent = []
+
+		def complete(model_name, messages, *args, **kwargs):
+			sent.append(messages)
+			return model()
+
+		with (
+			patch.object(llm, "complete_with_tools", complete),
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+		):
+			runner.run()
+
+		context = next(m["content"] for m in sent[0] if "The user reads their notes." in str(m["content"]))
+		self.assertNotIn("No page is open", context)
+		self.assertEqual(AISession.get(session_id).get_messages()[-1]["content"], "Hello.")

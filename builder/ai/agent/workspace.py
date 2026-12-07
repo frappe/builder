@@ -43,6 +43,9 @@ def get_workspace_class(home: str) -> type["Workspace"]:
 
 
 class Workspace:
+	# The page the turn works on. Only a PageWorkspace has one.
+	page_id: str | None = None
+
 	def __init__(self, home: str, context: dict | None = None):
 		self.home = home
 		# What the user's screen shows, as the chat panel sent it with the message.

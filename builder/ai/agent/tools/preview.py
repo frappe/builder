@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -346,6 +347,7 @@ preview_page = Tool(
 	name="preview_page",
 	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
+	available=on_pages,
 	handler=run_preview_page,
 	description=(
 		"Render a page's draft to a screenshot attached to you so you can SEE what you "

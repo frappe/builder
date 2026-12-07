@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -167,6 +168,7 @@ set_page_script = Tool(
 	name="set_page_script",
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="client",
+	available=on_pages,
 	handler=apply_set_page_script,  # used by HEADLESS turns only; the editor applies client-side
 	description=(
 		"Create a JavaScript or CSS script and attach it to the page, for page-level behaviour "
@@ -204,6 +206,7 @@ attach_page_script = Tool(
 	name="attach_page_script",
 	label=("Attaching a shared script", "Attached a shared script"),
 	side="client",
+	available=on_pages,
 	handler=apply_attach_page_script,  # the loop applies script ops server-side
 	description=(
 		"Attach an EXISTING client script doc (one another page of this site already uses) to "
@@ -233,6 +236,7 @@ update_script = Tool(
 	name="update_script",
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="client",
+	available=on_pages,
 	handler=apply_update_script,  # the loop applies script ops server-side
 	description=(
 		"Replace the source code of an existing page script. "
@@ -267,6 +271,7 @@ detach_page_script = Tool(
 	name="detach_page_script",
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="client",
+	available=on_pages,
 	handler=apply_detach_page_script,  # the loop applies script ops server-side
 	description=(
 		"Remove a script from this page, like the editor's Remove action: it stops running here "
@@ -290,6 +295,7 @@ get_page_scripts = Tool(
 	name="get_page_scripts",
 	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",
+	available=on_pages,
 	description=(
 		"Fetch the JavaScript and/or CSS scripts attached to this page. "
 		"Call this before using update_script so you can read the existing code. "

@@ -116,25 +116,25 @@ The home's kind decides Bob's workspace for the turn. To add a kind, map it to a
 builder_agent_workspaces = {"collection": "builder_collections.agent.workspace.CollectionWorkspace"}
 ```
 
-Make the class a subclass of `PageWorkspace`, so that Bob can still work on pages:
+Pick the base class by what Bob may do at the home:
+
+- `Workspace`: Bob gets no page tools, and his context does not tell him about pages.
+- `PageWorkspace`: Bob can read pages, propose new pages and changes, and work on one page per turn, as in the dashboard.
 
 ```python
-from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.workspace import Workspace
 
 
-class CollectionWorkspace(PageWorkspace):
+class CollectionWorkspace(Workspace):
 	def screen_text(self) -> str:
 		# self.context is what the panel's `context` returned
 		return f"The user edits the entry {self.context.get('entry')} of {self.home}."
-
-	def is_available(self, tool) -> bool:
-		return tool.name != "edit_other_page" and super().is_available(tool)
 ```
 
 | Member               | What it does                                                                                 |
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | `screen_text()`      | Tells Bob about the screen. By default, Bob gets the context as JSON.                        |
-| `is_available(tool)` | Decides which tools Bob gets at this home. Hide `work_on_page` to keep Bob off the pages.    |
+| `is_available(tool)` | Decides which tools Bob gets at this home. Call `super()` to keep the base class's rule.    |
 | `context_providers`  | The parts of the turn's context that come from this place. Add a `ContextProvider` for more. |
 
 The app's `builder_agent_tools` hook gives Bob tools. Its `builder_agent_context` hook gives Bob text, and gets `None` for a chat without a page. To change a page, Bob takes it as the turn's working page.
