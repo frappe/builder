@@ -15,6 +15,9 @@ CHANGED = "This page has changed outside this chat"
 
 class TestChangedSince(IntegrationTestCase):
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"cs-home-{tag}", [heading("cshead", "Welcome")])
 		self.other = make_page("About", f"cs-about-{tag}", [heading("csabout", "About us")])

@@ -57,6 +57,11 @@ class TestTurnEvents(UnitTestCase):
 
 
 class TestTurnEventsInATurn(IntegrationTestCase):
+	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
+
 	def test_a_read_step_names_the_block_it_read(self):
 		tag = frappe.generate_hash(length=6)
 		page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])

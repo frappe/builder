@@ -14,6 +14,9 @@ LOCKED = "Another AI request is still working on this page"
 
 class TestPageWorkspace(IntegrationTestCase):
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"pc-home-{tag}", [heading("pchead", "Welcome")])
 		self.session_id = AISession.create({"page": self.page}).name
