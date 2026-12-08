@@ -1,10 +1,14 @@
+from typing import ClassVar
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.llm import (
 	GENERIC_FAILURE,
 	NO_KEY,
+	TASK_PARAMS,
+	Effort,
+	complete_with_tools,
 	is_retryable,
 	loads_tolerant,
 	patch_messages_for_provider,
@@ -40,7 +44,7 @@ class RateLimitError(Exception):
 	pass
 
 
-class TestRetryable(FrappeTestCase):
+class TestRetryable(UnitTestCase):
 	def test_a_rate_limit_is_transient(self):
 		self.assertTrue(is_retryable(RateLimitError()))
 
@@ -58,7 +62,7 @@ class AuthenticationError(Exception):
 	pass
 
 
-class TestUserFacingError(FrappeTestCase):
+class TestUserFacingError(UnitTestCase):
 	def test_a_rejected_key_says_where_to_fix_it(self):
 		message = user_facing_error(AuthenticationError("Missing Authentication header sk-or-secret"))
 
@@ -93,7 +97,7 @@ class TestUserFacingError(FrappeTestCase):
 		self.assertEqual(user_facing_error(ValueError("internal detail")), GENERIC_FAILURE)
 
 
-class TestLoadsTolerant(FrappeTestCase):
+class TestLoadsTolerant(UnitTestCase):
 	def test_parses_clean_json(self):
 		self.assertEqual(loads_tolerant('{"a": 1}'), ({"a": 1}, False))
 
@@ -118,7 +122,7 @@ class TestLoadsTolerant(FrappeTestCase):
 		self.assertEqual(loads_tolerant("   "), (None, False))
 
 
-class TestCacheMarkers(FrappeTestCase):
+class TestCacheMarkers(UnitTestCase):
 	def test_moves_the_marker_into_the_last_content_block_for_claude(self):
 		messages = [{"role": "user", "content": "hi", "cache_control": {"type": "ephemeral"}}]
 		patch_messages_for_provider(CLAUDE, messages)
@@ -146,7 +150,7 @@ class TestCacheMarkers(FrappeTestCase):
 		self.assertEqual(messages, [{"role": "user", "content": "hi"}])
 
 
-class TestProviderTuning(FrappeTestCase):
+class TestProviderTuning(UnitTestCase):
 	def test_pins_claude_to_anthropic(self):
 		order = provider_kwargs(CLAUDE)["extra_body"]["provider"]
 
@@ -159,8 +163,23 @@ class TestProviderTuning(FrappeTestCase):
 	def test_coerces_kimi_to_temperature_one(self):
 		self.assertEqual(patch_params_for_provider("kimi-k2", {"temperature": 0.7})["temperature"], 1)
 
+	def test_thinking_claude_takes_temperature_one_only_from_anthropic_directly(self):
+		thinking = {"temperature": 0.7, "reasoning_effort": "high"}
+		self.assertEqual(patch_params_for_provider("anthropic/claude-sonnet-5", thinking)["temperature"], 1)
+		self.assertEqual(
+			patch_params_for_provider("openrouter/anthropic/claude-sonnet-5", thinking)["temperature"], 0.7
+		)
+
 	def test_leaves_other_temperatures_alone(self):
 		self.assertEqual(patch_params_for_provider(GPT, {"temperature": 0.7})["temperature"], 0.7)
+
+	def test_asks_adaptive_claude_for_a_thinking_summary(self):
+		params = patch_params_for_provider("anthropic/claude-opus-4-6", {"reasoning_effort": "high"})
+		self.assertEqual(params["thinking"], {"type": "adaptive", "display": "summarized"})
+
+	def test_leaves_budget_thinking_and_openrouter_claude_alone(self):
+		for model in ("anthropic/claude-sonnet-4-5", "openrouter/anthropic/claude-opus-4-6"):
+			self.assertNotIn("thinking", patch_params_for_provider(model, {"reasoning_effort": "high"}))
 
 	def test_passes_through_a_configured_api_base(self):
 		self.assertEqual(
@@ -172,7 +191,7 @@ class TestProviderTuning(FrappeTestCase):
 		self.assertEqual(provider_overrides({}), {})
 
 
-class TestSharedKey(FrappeTestCase):
+class TestSharedKey(UnitTestCase):
 	def test_only_openrouter_borrows_the_shared_key(self):
 		proxied = {**OPENROUTER_MODEL, "api_base": "https://proxy.example.com/v1"}
 		for info, expected in ((OPENROUTER_MODEL, SHARED_KEY), (GATEWAY_MODEL, NO_KEY), (proxied, NO_KEY)):
@@ -184,3 +203,95 @@ class TestSharedKey(FrappeTestCase):
 			):
 				self.assertEqual(route(info["name"], SHARED_KEY)[2], expected)
 				self.assertEqual(resolve_api_key(info["name"]), expected)
+
+
+class TestEffort(UnitTestCase):
+	def test_without_a_level_each_tier_keeps_its_own(self):
+		effort = Effort("not-a-level")
+
+		self.assertIsNone(effort.level)
+		self.assertIs(effort.params("agent"), TASK_PARAMS["agent"])
+		self.assertEqual((effort.stall_timeout, effort.job_timeout, effort.lock_ttl), (120, 1800, 1860))
+
+	def test_xhigh_gets_room_to_answer_and_longer_limits(self):
+		effort = Effort("xhigh")
+		params = effort.params("agent")
+
+		self.assertEqual((params["reasoning_effort"], params["max_tokens"]), ("xhigh", 64000))
+		self.assertEqual((effort.stall_timeout, effort.job_timeout, effort.lock_ttl), (600, 3600, 3660))
+
+	def test_never_lowers_a_tiers_own_token_cap(self):
+		self.assertEqual(Effort("low").params("complex")["max_tokens"], TASK_PARAMS["complex"]["max_tokens"])
+
+
+class TestGatewayToolCalls(UnitTestCase):
+	model = "openai/openai/gpt-6-luna"
+	tools: ClassVar[list] = [
+		{"type": "function", "function": {"name": "inspect_page", "parameters": {"type": "object"}}}
+	]
+	base: ClassVar[dict] = {"api_base": "https://gateway.example.com/openai/v1"}
+
+	def missing_responses(self, message="openai/gpt-6-luna does not serve /v1/responses"):
+		from litellm import NotFoundError
+
+		return NotFoundError(message=message, model=self.model, llm_provider="openai")
+
+	def call(self, completion, *, model=None, overrides=None, params=None, stream=False):
+		with (
+			patch("builder.ai.llm.codex_route", return_value=None),
+			patch(
+				"builder.ai.llm.route",
+				return_value=(model or self.model, self.base if overrides is None else overrides, "test-key"),
+			),
+			patch("litellm.completion", side_effect=completion) as complete,
+		):
+			result = complete_with_tools(
+				"frappe/openai/gpt-6-luna",
+				[{"role": "user", "content": "Inspect the page"}],
+				self.tools,
+				TASK_PARAMS["agent"] if params is None else params,
+				stream=stream,
+			)
+			return result, complete.call_args_list
+
+	def test_retries_an_unsupported_responses_route_without_reasoning(self):
+		for stream in (False, True):
+			with self.subTest(stream=stream):
+				response = object()
+				result, calls = self.call([self.missing_responses(), response], stream=stream)
+				self.assertIs(result, response)
+				self.assertEqual(len(calls), 2)
+				first, retry = (call.kwargs for call in calls)
+				self.assertEqual(first["reasoning_effort"], "medium")
+				self.assertEqual(retry, {k: v for k, v in first.items() if k != "reasoning_effort"})
+				self.assertEqual(retry["tools"], self.tools)
+				self.assertEqual(retry["stream"], stream)
+				self.assertEqual(TASK_PARAMS["agent"]["reasoning_effort"], "medium")
+
+	def test_keeps_reasoning_when_the_gateway_serves_the_request(self):
+		response = object()
+		result, calls = self.call([response])
+		self.assertIs(result, response)
+		self.assertEqual(len(calls), 1)
+		self.assertEqual(calls[0].kwargs["reasoning_effort"], "medium")
+
+	def test_does_not_retry_other_models_or_provider_errors(self):
+		from litellm import AuthenticationError
+
+		cases = [
+			(self.missing_responses(), {"overrides": {}}),
+			(self.missing_responses(), {"model": "openrouter/openai/gpt-6-luna"}),
+			(self.missing_responses(), {"params": {"max_tokens": 1000}}),
+			(self.missing_responses("The selected model does not exist"), {}),
+			(AuthenticationError(message="Invalid key", model=self.model, llm_provider="openai"), {}),
+		]
+		for error, options in cases:
+			with self.subTest(error=str(error), options=options), self.assertRaises(type(error)) as raised:
+				self.call([error], **options)
+			self.assertIs(raised.exception, error)
+
+	def test_a_failed_fallback_is_not_retried_again(self):
+		error = self.missing_responses()
+		with self.assertRaises(type(error)) as raised:
+			self.call([self.missing_responses(), error])
+		self.assertIs(raised.exception, error)

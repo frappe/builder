@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.artifact import brief_image_parts, image_url_resolves, reference_geometry
 
@@ -33,7 +33,7 @@ def blocking():
 	)
 
 
-class TestImageUrlResolves(FrappeTestCase):
+class TestImageUrlResolves(UnitTestCase):
 	def test_accepts_a_reachable_url(self):
 		with responding(200):
 			self.assertTrue(image_url_resolves(PUBLIC))
@@ -60,7 +60,7 @@ class TestImageUrlResolves(FrappeTestCase):
 		self.assertFalse(session.return_value.get.call_args.kwargs["allow_redirects"])
 
 
-class TestBriefImageParts(FrappeTestCase):
+class TestBriefImageParts(UnitTestCase):
 	def test_attaches_a_reachable_marker(self):
 		with responding(200):
 			parts = brief_image_parts(f"HERO IMAGE: {PUBLIC}")
@@ -73,6 +73,12 @@ class TestBriefImageParts(FrappeTestCase):
 
 		self.assertEqual(parts, [])
 
+	def test_skips_the_turns_own_images(self):
+		with responding(200):
+			parts = brief_image_parts(f"REFERENCE IMAGE: {PUBLIC}", skip={PUBLIC})
+
+		self.assertEqual(parts, [])
+
 	def test_stops_at_the_attachment_limit(self):
 		brief = "\n".join(f"HERO IMAGE: https://cdn.example.com/{i}.png" for i in range(4))
 		with responding(200):
@@ -81,7 +87,7 @@ class TestBriefImageParts(FrappeTestCase):
 		self.assertEqual(len(parts), 2)
 
 
-class TestReferenceGeometry(FrappeTestCase):
+class TestReferenceGeometry(UnitTestCase):
 	def test_no_reads_yields_nothing(self):
 		self.assertEqual(reference_geometry(SimpleNamespace(reference_reads=[])), "")
 

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.utils import (
 	Block,
@@ -32,7 +32,7 @@ from builder.utils import (
 )
 
 
-class TestBuilderUtils(FrappeTestCase):
+class TestBuilderUtils(IntegrationTestCase):
 	def test_camel_case_to_kebab_case(self):
 		test_cases = {
 			"backgroundColor": "background-color",

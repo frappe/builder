@@ -4,17 +4,23 @@
 		class="absolute inset-x-0 bottom-full z-10 mb-1.5 divide-y divide-outline-elevation-2 overflow-hidden rounded-6 bg-surface-elevation-2 shadow-2xl ring-1 ring-black ring-opacity-5">
 		<div v-if="level" class="flex items-center gap-1 p-1.5">
 			<Button
+				v-if="!atRoot"
 				variant="ghost"
 				size="sm"
 				icon="lucide-chevron-left"
 				label="Back"
 				@mousedown.prevent="menu.back()" />
-			<span class="truncate text-sm font-medium text-ink-gray-7">{{ breadcrumb }}</span>
+			<!-- with no Back button, the title keeps its height and lines up with the rows -->
+			<span
+				class="truncate text-sm font-medium text-ink-gray-7"
+				:class="atRoot && 'flex h-7 items-center px-2'">
+				{{ breadcrumb }}
+			</span>
 			<LoadingIndicator v-if="busy" class="ml-auto mr-1 size-4 shrink-0 text-ink-gray-4" />
 		</div>
 
 		<div v-if="note || level?.input" class="flex flex-col gap-2 p-2">
-			<p v-if="note" class="text-p-sm" :class="noteIsError ? 'text-ink-red-6' : 'text-ink-gray-6'">
+			<p v-if="note" class="text-p-sm" :class="noteClasses[noteTone]">
 				{{ note }}
 			</p>
 			<form v-if="level?.input" @submit.prevent="submitField" @keydown.esc.prevent.stop="menu.back()">
@@ -87,14 +93,25 @@
 </template>
 
 <script setup lang="ts">
-import type { CommandMenu, MenuItem } from "@/components/ai/commandMenu";
+import type { CommandMenu, MenuItem, NoteTone } from "@/components/ai/commandMenu";
 import { Button, ItemListRow, LoadingIndicator, Password, Switch, TextInput } from "frappe-ui";
 import { computed, nextTick, ref, watch } from "vue";
 
 const props = defineProps<{ menu: CommandMenu }>();
-const { stack, level, visibleItems: items, note, noteIsError, busy, activeIndex } = props.menu;
+const { stack, root, level, atRoot, visibleItems: items, note, noteTone, busy, activeIndex } = props.menu;
+const noteClasses: Record<NoteTone, string> = {
+	info: "text-ink-gray-6",
+	error: "text-ink-red-6",
+	progress: "animate-shine w-fit",
+};
 
-const breadcrumb = computed(() => stack.value.map((l) => l.title).join(" › "));
+// the command list heads the trail only when it is the whole trail
+const breadcrumb = computed(() =>
+	stack.value
+		.filter((l, i) => l !== root || i === stack.value.length - 1)
+		.map((l) => l.title)
+		.join(" › "),
+);
 // Enter belongs to the field on a level that has one, so no row may look like it would run
 const highlighted = computed(() => (level.value?.input ? -1 : activeIndex.value));
 

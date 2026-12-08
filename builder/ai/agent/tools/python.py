@@ -9,10 +9,14 @@ the session user's own permissions. A savepoint rollback erases any write.
 """
 
 import functools
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 RESULT_LIMIT = 6000
 SAVEPOINT = "builder_ai_run_python"
@@ -127,7 +131,7 @@ def read_guarded(fn):
 	return checked
 
 
-def run_python(ctx, args: dict) -> str:
+def run_python(ctx: "AgentRunner", args: dict) -> str:
 	from frappe.utils.safe_exec import is_safe_exec_enabled, safe_exec
 
 	script = (args.get("script") or "").strip()
@@ -158,6 +162,7 @@ def run_python(ctx, args: dict) -> str:
 
 run_python_tool = Tool(
 	name="run_python",
+	label=("Looking up site data", "Looked up site data"),
 	side="server",
 	handler=run_python,
 	description=(
@@ -171,7 +176,10 @@ run_python_tool = Tool(
 		"helpers, frappe.utils.get_url, frappe.session.user, json, and `page_id` (the open "
 		"page). No imports, raw SQL, query builder, network requests, emails or background "
 		"jobs, and documents cannot be saved; reads answer with the current user's own "
-		"permissions. Orient yourself with it instead of guessing or asking the user."
+		"permissions. Orient yourself with it instead of guessing or asking the user. To "
+		"find where a token is used, search var(--<its id>) in Builder Page blocks and "
+		"draft_blocks, Builder Component block, Builder Client Script script and Builder "
+		"Settings style/script, returning only the matches: pages run to millions of characters."
 	),
 	parameters={
 		"type": "object",

@@ -11,12 +11,15 @@ export { blockContextMenuOptions } from "@/components/BlockContextMenuOptions";
 export type { ContextMenuOption } from "@/types/blockContextMenu";
 export { propertySections, type PropertySection } from "@/components/BlockPropertySections";
 export { settingsItems, type SettingsItem } from "@/components/Settings";
+export { blockTemplates, type PluginBlockTemplate } from "@/components/BlockTemplates";
+export { dashboardItems, type DashboardItem, type DashboardItemProps } from "@/components/DashboardItems";
 export { default as usePageStore } from "@/stores/pageStore";
 export { default as useCanvasStore } from "@/stores/canvasStore";
 export { default as useBuilderStore } from "@/stores/builderStore";
 export { default as blockController } from "@/utils/blockController";
 export { default as Block } from "@/block";
 export { lucideIcon } from "@/plugins/lucideIcon";
+export { insertBlock, startBlockDrag } from "@/plugins/blocks";
 
 // the controls of the property panel, so a plugin's section looks like Builder's own
 export { default as AttributePropertyControl } from "@/components/Controls/AttributePropertyControl.vue";

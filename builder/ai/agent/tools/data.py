@@ -13,11 +13,19 @@ import ast
 import json
 import logging
 import re
+import traceback
+from typing import TYPE_CHECKING
 
 import frappe
+from frappe.utils.safe_exec import SERVER_SCRIPT_FILE_PREFIX
 
 from builder.ai.agent import pending
+from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
+from builder.ai.agent.tools.scripts import LIVE_NOTE
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 logger = frappe.logger("builder.ai.agent.data")
 logger.setLevel(logging.INFO)
@@ -28,7 +36,7 @@ STRUCTURAL_FIELDTYPES = {"Section Break", "Column Break", "Tab Break", "HTML"}
 # --- reads (server, auto) -----------------------------------------------
 
 
-def list_doctypes(ctx, args: dict) -> str:
+def list_doctypes(ctx: "AgentRunner", args: dict) -> str:
 	filters: dict = {"istable": 0}
 	if args.get("module"):
 		filters["module"] = args["module"]
@@ -47,7 +55,7 @@ def list_doctypes(ctx, args: dict) -> str:
 	return json.dumps([dict(r) for r in rows])
 
 
-def get_doctype_schema(ctx, args: dict) -> str:
+def get_doctype_schema(ctx: "AgentRunner", args: dict) -> str:
 	dt = (args.get("doctype") or "").strip()
 	if not dt or not frappe.db.exists("DocType", dt):
 		return json.dumps({"error": f"DocType '{dt}' not found"})
@@ -60,23 +68,34 @@ def get_doctype_schema(ctx, args: dict) -> str:
 	return json.dumps({"doctype": dt, "fields": fields})
 
 
-def query_records(ctx, args: dict) -> str:
+def query_records(ctx: "AgentRunner", args: dict) -> str:
 	dt = (args.get("doctype") or "").strip()
 	if not dt or not frappe.db.exists("DocType", dt):
 		return json.dumps({"error": f"DocType '{dt}' not found"})
 	fields = args.get("fields") or ["name"]
 	filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
 	limit = min(int(args.get("limit") or 20), 100)
+	start = max(int(args.get("start") or 0), 0)
 	try:
 		# get_list, not get_all — reads answer with the session user's permissions.
-		rows = frappe.get_list(dt, filters=filters, fields=fields, limit=limit)
+		rows = frappe.get_list(dt, filters=filters, fields=fields, limit=limit + 1, start=start)
 	except Exception as e:
 		return json.dumps({"error": str(e)})
 	meta = frappe.get_meta(dt)
-	return json.dumps([truncate_record(dt, meta, dict(r)) for r in rows], default=str)
+	records = [truncate_record(dt, meta, dict(r)) for r in rows[:limit]]
+	if len(rows) <= limit:
+		return json.dumps(records, default=str)
+	return json.dumps(
+		{
+			"records": records,
+			"next_start": start + limit,
+			"more": "More records match. Pass start=next_start for the next page, or narrow with filters.",
+		},
+		default=str,
+	)
 
 
-def get_document(ctx, args: dict) -> str:
+def get_document(ctx: "AgentRunner", args: dict) -> str:
 	"""Read one document's current field values — including SINGLE settings doctypes
 	(Website Settings, Builder Settings) where no name is needed. The generic reader:
 	answer 'what is X' about any setting/record with this instead of a getter-per-field."""
@@ -118,7 +137,7 @@ def get_document(ctx, args: dict) -> str:
 	# A component's design IS its block tree — render it readable instead of letting
 	# the generic bound shred the raw JSON.
 	if dt == "Builder Component" and data.get("block") and doc.get("block"):
-		data["block"] = component_block_yaml(doc.block)
+		data["block"] = component_block_markup(doc.block)
 	return frappe.as_json(data)
 
 
@@ -149,12 +168,13 @@ def truncate(value, cap: int):
 	return value[:cap] + "…" if isinstance(value, str) and len(value) > cap else value
 
 
-COMPONENT_YAML_LIMIT = 8000
+COMPONENT_MARKUP_LIMIT = 8000
 
 
-def component_block_yaml(raw: str) -> str:
-	from builder.ai.block_codec import BlockCodec
-	from builder.utils import to_compact_yaml
+def component_block_markup(raw: str) -> str:
+	"""A component's tree in markup with FULL refs: they are the of() values its page
+	instances show, so the two join without prefix matching."""
+	from builder.ai import markup
 
 	try:
 		block = json.loads(raw)
@@ -164,9 +184,9 @@ def component_block_yaml(raw: str) -> str:
 		block = block[0] if block else None
 	if not isinstance(block, dict):
 		return "<empty>"
-	rendered = to_compact_yaml(BlockCodec.compress(block, depth=0, task_tier="complex"))
-	if len(rendered) > COMPONENT_YAML_LIMIT:
-		rendered = rendered[:COMPONENT_YAML_LIMIT] + "\n… (truncated — a large component)"
+	rendered = markup.dump_block(block, set_prefix=None)
+	if len(rendered) > COMPONENT_MARKUP_LIMIT:
+		rendered = rendered[:COMPONENT_MARKUP_LIMIT] + "\n… (truncated, a large component)"
 	return rendered
 
 
@@ -242,7 +262,68 @@ def is_portable(name: str) -> bool:
 	)
 
 
-def write_page_data_script(ctx, args: dict) -> str:
+class ScriptError:
+	"""A data script's exception as a traceback of the script's own frames. The sandbox compiles
+	the script from a string, so its source lines come from the script, not linecache."""
+
+	def __init__(self, error: Exception, script: str | None):
+		self.error = error
+		self.script = script or ""
+
+	def __str__(self) -> str:
+		frames = self.frames()
+		trace = ["Traceback (most recent call last):", *frames] if frames else []
+		return "\n".join([*trace, f"{type(self.error).__name__}: {self.error}"])
+
+	def frames(self) -> list[str]:
+		source = self.script.splitlines()
+		return [
+			f"  line {frame.lineno}: {source[frame.lineno - 1].strip()}"
+			for frame in traceback.extract_tb(self.error.__traceback__)
+			if frame.filename.startswith(SERVER_SCRIPT_FILE_PREFIX) and 0 < frame.lineno <= len(source)
+		]
+
+
+class DataScriptTrial:
+	"""The data script run once before it goes live, the way a render runs it, with anything it
+	wrote rolled back. A script that reads URL or query params may fail here only for lack of
+	them, so its error is a warning, unless it is a NameError, which no request causes."""
+
+	SAVEPOINT = "builder_ai_data_script_trial"
+
+	def __init__(self, page_id: str, script: str):
+		self.script = script
+		self.error = self.run(page_id)
+
+	def run(self, page_id: str) -> Exception | None:
+		page = frappe.get_doc("Builder Page", page_id)
+		page.page_data_script = self.script
+		frappe.db.savepoint(self.SAVEPOINT)
+		try:
+			page._get_page_data()
+		except Exception as error:
+			return error
+		finally:
+			frappe.db.rollback(save_point=self.SAVEPOINT)
+		return None
+
+	@property
+	def blocks_save(self) -> bool:
+		return bool(self.error) and (isinstance(self.error, NameError) or not self.reads_request())
+
+	def reads_request(self) -> bool:
+		return any("form_dict" in name for name in frappe_names(self.script))
+
+	def warning(self) -> str:
+		if not self.error:
+			return ""
+		return (
+			"\nA test run without URL or query params raised the error below: expected if the page "
+			f"always gets those params, otherwise fix it.\n{ScriptError(self.error, self.script)}"
+		)
+
+
+def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Save the server-side Python that populates `data` for the current page (e.g.
 	`data.events = frappe.db.get_all("Event", ...)`). Runs sandboxed at render time;
 	bind blocks/repeaters to the keys it sets."""
@@ -277,17 +358,23 @@ def write_page_data_script(ctx, args: dict) -> str:
 			f"{', '.join(missing)} don't exist, so the page would fail to render. Use "
 			f"{PORTABLE_HINT}."
 		)
+	trial = DataScriptTrial(ctx.page_id, script)
+	if trial.blocks_save:
+		return (
+			"FAILED: a test run of this data script raised the error below. Nothing was saved, so "
+			f"the page keeps its previous script.\n{ScriptError(trial.error, script)}"
+		)
 	frappe.db.set_value("Builder Page", ctx.page_id, "page_data_script", script)
 	from builder.ai.agent.tools.settings import emit_refetch
 
 	emit_refetch(ctx, "page_data")
-	return "Saved the page data script (runs server-side to populate `data`)."
+	return f"Saved the page data script (runs server-side to populate `data`).{LIVE_NOTE}{trial.warning()}"
 
 
 # --- writes (terminal, confirm-gated) -----------------------------------
 
 
-def request_create_doctype(ctx, args: dict) -> str | None:
+def request_create_doctype(ctx: "AgentRunner", args: dict) -> str | PendingAction:
 	"""Returning a string DECLINES the proposal (no confirm card) and feeds the
 	reason back to the model — e.g. proposing 'Event', a built-in Frappe doctype."""
 	name = (args.get("name") or "").strip()
@@ -300,14 +387,13 @@ def request_create_doctype(ctx, args: dict) -> str | None:
 			f"REAL fieldnames (schema follows), or propose a different name (e.g. 'Community {name}').\n"
 			f"{get_doctype_schema(ctx, {'doctype': name})}"
 		)
-	if not frappe.has_permission("DocType", "create"):
+	if not pending.can_create_doctypes():
 		return pending.not_permitted("create DocTypes")
 	summary = f"Create a new DocType '{name}' with {len(fields)} field(s)?"
-	pending.request_confirmation(ctx, "create_doctype", summary, {"name": name, "fields": fields})
-	return None
+	return PendingAction(summary, {"name": name, "fields": fields})
 
 
-def request_seed_sample_data(ctx, args: dict) -> str | None:
+def request_seed_sample_data(ctx: "AgentRunner", args: dict) -> str | PendingAction:
 	doctype = (args.get("doctype") or "").strip()
 	rows = [r for r in (args.get("rows") or []) if isinstance(r, dict)]
 	if not doctype or not frappe.db.exists("DocType", doctype):
@@ -326,8 +412,7 @@ def request_seed_sample_data(ctx, args: dict) -> str | None:
 			f"fieldnames: {sorted(valid)}."
 		)
 	summary = f"Insert {len(rows)} sample record(s) into '{doctype}'?"
-	pending.request_confirmation(ctx, "seed_sample_data", summary, {"doctype": doctype, "rows": rows})
-	return None
+	return PendingAction(summary, {"doctype": doctype, "rows": rows})
 
 
 # --- schemas ------------------------------------------------------------
@@ -351,6 +436,8 @@ FIELD_SCHEMA = {
 
 list_doctypes_tool = Tool(
 	name="list_doctypes",
+	label=("Looking for existing data", "Looked for existing data"),
+	skill="forms-and-data",
 	side="server",
 	description="List DocTypes in the site (the data model). Filter by module, custom-only, or a name search. Use this to discover what data already exists before building data-driven pages.",
 	parameters={
@@ -366,8 +453,16 @@ list_doctypes_tool = Tool(
 	handler=list_doctypes,
 )
 
+
+def describe_get_doctype_schema(ctx, args: dict) -> tuple[str, str]:
+	what = f"the {args['doctype']} fields" if args.get("doctype") else "the data fields"
+	return f"Checking {what}", f"Checked {what}"
+
+
 get_doctype_schema_tool = Tool(
 	name="get_doctype_schema",
+	describe=describe_get_doctype_schema,
+	skill="forms-and-data",
 	side="server",
 	description="Return a DocType's fields (name, type, options). Call before writing a page data script or seeding data so you use real field names.",
 	parameters={
@@ -378,12 +473,39 @@ get_doctype_schema_tool = Tool(
 	handler=get_doctype_schema,
 )
 
+# The DocTypes the agent reads to understand the site. "Read Builder Token" means nothing to
+# someone who asked for a ramen page. Any other DocType is the user's own data, where the
+# name IS the friendly word (Event, Product), so it passes through.
+BUILDER_DOCTYPE_LABELS = {
+	"Builder Token": "the design tokens",
+	"Builder Component": "the components",
+	"Builder Page": "the pages",
+	"Builder Client Script": "the page scripts",
+	"Builder Settings": "the site settings",
+	"Builder Variable": "the variables",
+}
+
+
+def readable_doctype(doctype: str | None) -> str:
+	if not doctype:
+		return "records"
+	return BUILDER_DOCTYPE_LABELS.get(doctype) or f"{doctype} records"
+
+
+def describe_record_read(ctx, args: dict) -> tuple[str, str]:
+	what = readable_doctype(args.get("doctype"))
+	return f"Reading {what}", f"Read {what}"
+
+
 query_records_tool = Tool(
 	name="query_records",
+	describe=describe_record_read,
 	side="server",
 	description=(
 		"Fetch records from a DocType (like frappe.get_all) to see real data. Provide fields "
-		"and optional filters. Long values come back cut short and page block trees as a "
+		"and optional filters. At most 100 records come back per call: when more match, the "
+		"result says so with a next_start, so page on or narrow the filters before treating "
+		"a list as the whole site. Long values come back cut short and page block trees as a "
 		"pointer, so to search INSIDE many records' long fields (page blocks, component "
 		"blocks, scripts) use run_python and return only the matches."
 	),
@@ -392,8 +514,15 @@ query_records_tool = Tool(
 		"properties": {
 			"doctype": {"type": "string"},
 			"fields": {"type": "array", "items": {"type": "string"}},
-			"filters": {"type": "object", "description": 'Field→value filters, e.g. {"published": 1}.'},
+			"filters": {
+				"type": "object",
+				"description": (
+					'Field→value filters, e.g. {"published": 1}, {"route": ["like", "%pricing%"]} '
+					'or {"name": ["in", ["id-1", "id-2"]]}.'
+				),
+			},
 			"limit": {"type": "integer"},
+			"start": {"type": "integer", "description": "Skip this many records: a result's next_start."},
 		},
 		"required": ["doctype"],
 	},
@@ -402,6 +531,7 @@ query_records_tool = Tool(
 
 get_document_tool = Tool(
 	name="get_document",
+	describe=describe_record_read,
 	side="server",
 	description=(
 		"Read the CURRENT values of any document or Single settings doctype — the generic way "
@@ -430,12 +560,15 @@ get_document_tool = Tool(
 
 write_page_data_script_tool = Tool(
 	name="write_page_data_script",
+	label=("Connecting the page to data", "Connected the page to data"),
+	skill="forms-and-data",
 	side="server",
 	description=(
 		"Set the current page's server-side data script (Python). Use it to populate `data` "
 		"for data-driven pages, e.g. `data.events = frappe.db.get_all('Event', "
 		"fields=['title', 'starts_on'], filters={'published': 1})`, then bind blocks and "
-		"repeaters to the keys you set. It runs sandboxed at render time with no imports. "
+		"repeaters to the keys you set. It runs sandboxed at render time with no imports, and "
+		"is test-run before it saves: a script that fails is not saved. "
 		"Write it with the names every site provides, including sites with server scripts "
 		f"disabled: {PORTABLE_HINT}. frappe.db.get_all reads whatever the script asks for, "
 		"whoever is viewing, so list explicit `fields`, filter to what the page publishes, and "
@@ -457,6 +590,8 @@ write_page_data_script_tool = Tool(
 
 create_doctype_tool = Tool(
 	name="create_doctype",
+	label=("Creating a place to store data", "Created a place to store data"),
+	skill="forms-and-data",
 	side="terminal",
 	description=(
 		"Propose a NEW DocType (custom, created at runtime) to hold structured site data — e.g. "
@@ -472,11 +607,15 @@ create_doctype_tool = Tool(
 		},
 		"required": ["name", "fields"],
 	},
-	handler=request_create_doctype,
+	handler=pending.apply_create_doctype,
+	needs_approval=request_create_doctype,
+	available=pending.can_create_doctypes,
 )
 
 seed_sample_data_tool = Tool(
 	name="seed_sample_data",
+	label=("Adding sample records", "Added sample records"),
+	skill="forms-and-data",
 	side="terminal",
 	description=(
 		"Propose inserting sample records into a DocType so data-driven pages render with real "
@@ -491,7 +630,8 @@ seed_sample_data_tool = Tool(
 		},
 		"required": ["doctype", "rows"],
 	},
-	handler=request_seed_sample_data,
+	handler=pending.apply_seed_sample_data,
+	needs_approval=request_seed_sample_data,
 )
 
 TOOLS = [

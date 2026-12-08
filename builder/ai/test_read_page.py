@@ -3,8 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
+from builder.ai.agent.page.context import FULL_CONTEXT_LIMIT, PageContext
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tools.query import (
 	MAX_PAGE_READS_PER_TURN,
 	layout_scaffold,
@@ -14,7 +16,7 @@ from builder.ai.agent.tools.query import (
 from builder.utils import Block
 
 
-class TestReadPage(FrappeTestCase):
+class TestReadPage(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -46,17 +48,17 @@ class TestReadPage(FrappeTestCase):
 		cls.page.append("client_scripts", {"builder_script": script.name})
 		cls.page.save(ignore_permissions=True)
 
-	def ctx(self, page_id="some-other-page", page_read_count=0):
-		return SimpleNamespace(page_id=page_id, page_read_count=page_read_count)
+	def ctx(self, page_id="some-other-page", page_read_count=0, workspace=None):
+		return SimpleNamespace(page_id=page_id, page_read_count=page_read_count, workspace=None)
 
 	def test_returns_digest_and_structure_for_another_page(self):
 		out = run_read_page(self.ctx(), {"page_id": self.page.name})
 
 		self.assertIn("Reference Page", out)
-		self.assertIn("READ-ONLY", out)
+		self.assertIn(f"edit_other_page(page='{self.page.name}')", out)
 		self.assertIn("fonts: Libre Baskerville x1 (div), Cinzel x1 (h1)", out)
 		self.assertIn("colors: #E6DECA x1, #161412 x1", out)
-		self.assertIn("el: h1", out)
+		self.assertIn('h1 "Ravens" {color:#161412;font-family:Cinzel}', out)
 
 	def test_includes_the_pages_attached_scripts(self):
 		out = run_read_page(self.ctx(), {"page_id": self.page.name})
@@ -64,10 +66,59 @@ class TestReadPage(FrappeTestCase):
 		self.assertIn("Attached page scripts", out)
 		self.assertIn(".raven { letter-spacing: 0.08em; }", out)
 
-	def test_points_back_to_context_for_the_open_page(self):
-		out = run_read_page(self.ctx(page_id=self.page.name), {"page_id": self.page.name})
+	def test_reads_the_current_working_tree_for_the_open_page(self):
+		from builder.ai.agent.loop import AgentRunner
+		from builder.ai.agent.tree import WorkingTree
 
-		self.assertIn("already in your context", out)
+		runner = AgentRunner("edit this", model="m", api_key="k", workspace=PageWorkspace(self.page.name))
+		runner.workspace.tree = WorkingTree(
+			{"blockId": "root", "element": "div", "children": [{"blockId": "live", "innerHTML": "Updated"}]}
+		)
+		out = run_read_page(runner, {"page_id": self.page.name})
+
+		self.assertIn("Updated", out)
+		self.assertIn('@live "Updated"', out)
+		self.assertIn(".raven { letter-spacing: 0.08em; }", out)
+		self.assertNotIn("another page of this site", out)
+		self.assertNotIn("Ravens", out)
+
+	def test_reads_one_open_page_block_by_its_short_ref(self):
+		from builder.ai.agent.loop import AgentRunner
+		from builder.ai.agent.tree import WorkingTree
+
+		runner = AgentRunner("edit this", model="m", api_key="k", workspace=PageWorkspace(self.page.name))
+		runner.workspace.tree = WorkingTree(
+			{"blockId": "root", "children": [{"blockId": "k3x9abcde", "element": "h2", "innerHTML": "Hi"}]}
+		)
+		out = run_read_page(runner, {"ref": "@k3x9"})
+
+		self.assertIn('@k3x9 h2 "Hi"', out)
+
+	def test_a_reference_reads_its_style_sets_under_its_own_prefix(self):
+		sets = {}
+		ctx = SimpleNamespace(page_id="other", page_read_count=0, workspace=None, style_sets=sets)
+		page = frappe.get_doc(
+			{
+				"doctype": "Builder Page",
+				"page_title": "Sets Reference",
+				"draft_blocks": Block(
+					element="div",
+					children=[
+						Block(
+							element="p",
+							innerHTML=t,
+							baseStyles={"fontSize": "12px", "color": "#333", "letterSpacing": "0.1em"},
+						)
+						for t in ("one", "two", "three")
+					],
+				).as_json(wrap_in_array=True),
+			}
+		).insert()
+
+		out = run_read_page(ctx, {"page_id": page.name})
+
+		self.assertIn('p $a1 "one"', out)
+		self.assertEqual(sets["a1"]["style"]["fontSize"], "12px")
 
 	def test_fails_with_a_pointer_for_an_unknown_page(self):
 		out = run_read_page(self.ctx(), {"page_id": "no-such-page"})
@@ -81,7 +132,7 @@ class TestReadPage(FrappeTestCase):
 		self.assertIn("limit reached", run_read_page(ctx, {"page_id": self.page.name}))
 
 
-class TestResolvePageReference(FrappeTestCase):
+class TestResolvePageReference(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -141,7 +192,7 @@ class TestResolvePageReference(FrappeTestCase):
 		self.assertEqual(resolve_page_reference("collide-route")[0], live.name)
 
 
-class TestOpenPageContext(FrappeTestCase):
+class TestOpenPageContext(IntegrationTestCase):
 	def test_names_the_open_page_and_nothing_else(self):
 		from builder.ai.agent.loop import AgentRunner
 
@@ -152,9 +203,9 @@ class TestOpenPageContext(FrappeTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name)
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page.name))
 
-		out = runner.build_open_page_context()
+		out = PageContext(runner.workspace).open_page_text(runner)
 
 		self.assertIn(f"id {page.name}", out)
 		self.assertIn("'Context Page'", out)
@@ -162,6 +213,44 @@ class TestOpenPageContext(FrappeTestCase):
 		# The site's URL and structure are DISCOVERED via the read tools, never pre-baked.
 		self.assertNotIn(frappe.utils.get_url(), out)
 		self.assertNotIn("mode in the editor", out)
+
+	def runner_on(self, root):
+		from builder.ai.agent.loop import AgentRunner
+		from builder.ai.agent.tree import WorkingTree
+
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("page-x"))
+		runner.workspace.tree = WorkingTree(root)
+		return runner
+
+	def test_the_open_page_rides_in_with_the_request(self):
+		root = {
+			"blockId": "root",
+			"element": "div",
+			"children": [{"blockId": "k3x9abcde", "element": "h1", "innerHTML": "Hi"}],
+		}
+		runner = self.runner_on(root)
+
+		out = PageContext(runner.workspace).tree_text(runner)
+
+		self.assertIn('@k3x9 h1 "Hi"', out)
+		self.assertNotIn("read_page('page-x') returns", out)
+
+	def test_an_empty_page_brings_the_new_page_skill(self):
+		runner = self.runner_on({"blockId": "root", "element": "div", "children": []})
+
+		out = PageContext(runner.workspace).tree_text(runner)
+
+		self.assertIn("new-page skill in full", out)
+		self.assertIn("new-page", runner.attached_skills)
+
+	def test_a_page_past_the_full_render_limit_is_only_a_pointer(self):
+		children = [{"blockId": f"b{i:08d}", "element": "p", "innerHTML": "x" * 400} for i in range(150)]
+		runner = self.runner_on({"blockId": "root", "element": "div", "children": children})
+
+		out = PageContext(runner.workspace).tree_text(runner)
+
+		self.assertLess(len(out), FULL_CONTEXT_LIMIT)
+		self.assertIn("read_page('page-x') returns its outline", out)
 
 	def test_says_which_theme_the_editor_shows(self):
 		from builder.ai.agent.loop import AgentRunner
@@ -173,9 +262,13 @@ class TestOpenPageContext(FrappeTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name, canvas_theme="dark")
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(page.name), canvas_theme="dark"
+		)
 
-		self.assertIn("viewing it in dark mode in the editor", runner.build_open_page_context())
+		self.assertIn(
+			"viewing it in dark mode in the editor", PageContext(runner.workspace).open_page_text(runner)
+		)
 
 	def test_resume_recovers_the_latest_theme(self):
 		from builder.ai.session import AISession
@@ -185,10 +278,10 @@ class TestOpenPageContext(FrappeTestCase):
 		for theme in ("light", "dark"):
 			AISession.try_append_message(session_id, "user", "hi", metadata={"canvasTheme": theme})
 
-		self.assertEqual(AISession.latest_canvas_theme(session_id), "dark")
+		self.assertEqual(AISession.latest_turn_metadata(session_id).get("canvasTheme"), "dark")
 
 
-class TestComponentContract(FrappeTestCase):
+class TestComponentContract(IntegrationTestCase):
 	def test_lists_embedded_component_contracts(self):
 		component_id = frappe.generate_hash(length=12)
 		frappe.get_doc(
@@ -223,7 +316,7 @@ class TestComponentContract(FrappeTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0), {"page_id": page.name}
+			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
 		)
 
 		self.assertIn("Embedded components", out)
@@ -275,7 +368,7 @@ class TestComponentContract(FrappeTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0), {"page_id": page.name}
+			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
 		)
 
 		# The page renders the PINNED block, so the contract must state its styles.
@@ -329,7 +422,7 @@ class TestComponentContract(FrappeTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, reference_reads=[])
+		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
 
 		run_read_page(ctx, {"page_id": page.name})
 
@@ -362,7 +455,7 @@ class TestComponentContract(FrappeTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, reference_reads=[])
+		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
 
 		with patch(
 			"builder.ai.agent.tools.query.google_font_exists", side_effect=lambda f: f != "Inter Variable"
@@ -385,7 +478,7 @@ class TestComponentContract(FrappeTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, reference_reads=[])
+		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
 
 		with patch("builder.ai.agent.tools.query.google_font_exists", return_value=True):
 			out = run_read_page(ctx, {"page_id": page.name})
@@ -566,7 +659,7 @@ class TestComponentContract(FrappeTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0), {"page_id": page.name}
+			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
 		)
 
 		# One instance renders the pinned block, the other the live one — both contracts show.

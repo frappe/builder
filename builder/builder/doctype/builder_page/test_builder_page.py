@@ -2,13 +2,16 @@
 # See license.txt
 
 
+from unittest.mock import patch
+
 import frappe
 from frappe.desk.form.load import getdoc
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request
 from frappe.website.serve import get_response, get_response_content
 
 from builder.builder.component_versions import ensure_component_version
+from builder.builder.doctype.builder_page.builder_page import resolve_editor_path, resolve_path
 from builder.utils import Block
 
 repeater_page_data_script = """
@@ -67,7 +70,7 @@ def insert_page(route, heading):
 	).insert()
 
 
-class TestBuilderPage(FrappeTestCase):
+class TestBuilderPage(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.page = frappe.get_doc(
@@ -151,6 +154,17 @@ class TestBuilderPage(FrappeTestCase):
 	def test_onload(self):
 		getdoc("Builder Page", self.page.name)
 		self.assertEqual(frappe.response.docs[0].get("__onload").get("builder_path"), "builder")
+
+	def test_editor_route_follows_the_current_site_builder_path(self):
+		set_request(method="GET", path="/")
+		for builder_path in ("builder", "studio"):
+			with patch.dict(frappe.local.conf, builder_path=builder_path):
+				self.assertEqual(resolve_path(builder_path), "_builder")
+				self.assertEqual(resolve_path(f"{builder_path}/page/abc"), "_builder")
+				self.assertEqual(frappe.form_dict.app_path, "page/abc")
+
+		with patch.dict(frappe.local.conf, builder_path="studio"):
+			self.assertIsNone(resolve_editor_path("builder/page/abc"))
 
 	def test_blocks_can_be_saved_as_a_list(self):
 		"""Callers that hand over a block tree (paste, AI writes, the API) pass a list.
@@ -278,6 +292,18 @@ class TestBuilderPage(FrappeTestCase):
 		finally:
 			page.delete()
 
+	def test_a_templated_canonical_url_is_rendered(self):
+		from frappe.utils import get_url
+
+		page = insert_page("test-templated-canonical", "Canonical Content")
+		try:
+			page.publish()
+			page.db_set("canonical_url", "{{ frappe.utils.get_url() }}/canonical-target")
+			content = get_response_content("/test-templated-canonical")
+			self.assertIn(f'<link rel="canonical" href="{get_url()}/canonical-target" />', content)
+		finally:
+			page.delete()
+
 	def test_route_is_trimmed_of_whitespace(self):
 		padded, blank = pages = [
 			insert_page(route, "Whitespace Content") for route in (" test-route-whitespace / ", "   ")
@@ -312,6 +338,18 @@ class TestBuilderPage(FrappeTestCase):
 			self.assertFalse(page.staging)
 			self.assertEqual(get_response("/test-staging-unpublish").status_code, 404)
 		finally:
+			page.delete()
+
+	def test_unpublishing_the_home_page_clears_it_from_settings(self):
+		page = insert_page("test-unpublish-home", "Home Content")
+		home_page = frappe.db.get_single_value("Builder Settings", "home_page")
+		try:
+			page.publish()
+			frappe.db.set_single_value("Builder Settings", "home_page", page.route)
+			page.unpublish()
+			self.assertFalse(frappe.db.get_single_value("Builder Settings", "home_page"))
+		finally:
+			frappe.db.set_single_value("Builder Settings", "home_page", home_page)
 			page.delete()
 
 	def test_live_page_keeps_its_route_when_a_staging_page_shares_it(self):
@@ -395,6 +433,39 @@ class TestBuilderPage(FrappeTestCase):
 			self.assertIn('"at": "2026-01-02 03:04:05"', content)
 			self.assertIn('"on": "2026-01-02"', content)
 			self.assertIn('"price": 9.5', content)
+		finally:
+			page.delete()
+
+	def test_app_hooks_feed_page_data_under_the_app_name(self):
+		page = insert_page("test-page-data-hook", "Hook")
+		page.page_data_script = 'data.builder["title"] = "from script"'
+		page.save()
+		get_hooks = frappe.get_hooks
+
+		def hooks(hook, *args, **kwargs):
+			if hook == "builder_page_data":
+				return [f"{__name__}.get_app_page_data"] if kwargs.get("app_name") == "builder" else []
+			return get_hooks(hook, *args, **kwargs)
+
+		try:
+			with patch("frappe.get_hooks", side_effect=hooks):
+				data = page.get_page_data()
+			self.assertEqual(data.builder["page_id"], page.name)
+			self.assertEqual(data.builder["title"], "from script")
+			self.assertNotIn("page_id", data)
+			# the editor fetches it with run_doc_method
+			page.is_whitelisted("get_page_data")
+		finally:
+			page.delete()
+
+	def test_page_data_script_can_set_the_page_language(self):
+		page = insert_page("test-page-language", "Language")
+		page.page_data_script = 'data.language = "ar"'
+		page.save()
+		try:
+			page.publish()
+			content = get_response_content("/test-page-language")
+			self.assertIn('<html lang="ar"', content)
 		finally:
 			page.delete()
 
@@ -2338,6 +2409,50 @@ component.update({
 			page_first.delete()
 			page_second.delete()
 
+	def test_dynamic_number_prop_without_its_root_uses_the_default(self):
+		prop = {
+			"label": "Count",
+			"isStandard": True,
+			"isDynamic": False,
+			"isPassedDown": False,
+			"comesFrom": None,
+			"value": None,
+			"propOptions": {
+				"isRequired": False,
+				"type": "number",
+				"options": {"defaultValue": 25},
+			},
+		}
+		root = Block(
+			element="div",
+			blockId="dynamic-number-prop-root",
+			clientScript={"js": "void 0;"},
+			props={"count": prop},
+		)
+		component = frappe.get_doc({"doctype": "Builder Component", "block": root.as_json()}).insert()
+		instance = Block(
+			extendedFromComponent=component.name,
+			props={"count": {**prop, "isDynamic": True, "comesFrom": "dataScript", "value": "hero.count"}},
+		)
+		body = Block(element="div", originalElement="body")
+		body.attach_children(instance)
+		page = frappe.get_doc(
+			{
+				"doctype": "Builder Page",
+				"page_title": "Dynamic Number Prop Fallback Test",
+				"published": 1,
+				"route": "/dynamic-number-prop-fallback-test",
+				"blocks": body.as_json(wrap_in_array=True),
+			}
+		).insert()
+
+		try:
+			content = get_response_content("/dynamic-number-prop-fallback-test")
+			self.assertIn('"count": 25', content)
+		finally:
+			page.delete()
+			component.delete()
+
 	@classmethod
 	def tearDownClass(cls):
 		cls.page.delete()
@@ -2366,3 +2481,7 @@ def get_html_for(html, type, value, index=None, only_content=False, list_all=Fal
 			results[index] if index is not None and index < len(results) else results[0] if results else None
 		)
 		return result.get(value) if result and result.get(value) else ""
+
+
+def get_app_page_data(page):
+	return {"page_id": page.name, "title": "from app"}

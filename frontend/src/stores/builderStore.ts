@@ -13,6 +13,8 @@ import BlockLayers from "./components/BlockLayers.vue";
 
 const { capture } = useTelemetry();
 const belowLgBreakpoint = useBreakpoints(breakpointsTailwind).smaller("lg");
+// Cloud Settings is enabled on Frappe Cloud v2 sites only
+const isCloudV2Site = Boolean(window.cloud_settings?.enabled);
 
 declare global {
 	interface Window {
@@ -36,7 +38,7 @@ const useBuilderStore = defineStore("builderStore", {
 			scriptEditorHeight: 300,
 			optionsPanelWidth: 57,
 		},
-		leftPanelActiveTab: <LeftSidebarTabOption>"Layers",
+		leftPanelActiveTab: <LeftSidebarTabOption>(isCloudV2Site ? "Chat" : "Layers"),
 		showRightPanel: <boolean>true,
 		showLeftPanel: <boolean>true,
 		showVersionHistory: <boolean>false,
@@ -70,6 +72,8 @@ const useBuilderStore = defineStore("builderStore", {
 		// Builder Settings is the only thing the client can see for itself.
 		// null until the server answers; false means "asked, not configured"
 		aiConfigured: <boolean | null>null,
+		// text for Bob's composer, set by another panel; the chat takes it and clears it
+		aiPromptDraft: <string | null>null,
 	}),
 	getters: {
 		isSmallScreen(): boolean {

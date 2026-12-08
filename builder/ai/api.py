@@ -6,45 +6,24 @@ endpoints are flow-agnostic session/model helpers.
 """
 
 import logging
-import re
 
 import frappe
-import litellm
 from frappe import _
+from frappe.utils.telemetry import capture
 
 from builder.ai.agent.loop import run_agent_job
-from builder.ai.block_codec import BlockCodec
-from builder.ai.llm import resolve_api_key, settings_api_key
-from builder.ai.models import GatewayListing, ModelRegistry
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.page_changes import page_row
+from builder.ai.attachments import TurnImages
+from builder.ai.discovery import Discovery
+from builder.ai.llm import Effort, resolve_api_key, settings_api_key
+from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
+from builder.ai.presets import get_credits_url, get_site_ai_key
 from builder.ai.session import AISession
 from builder.utils import has_page_write
 
 logger = frappe.logger("builder.ai.api")
 logger.setLevel(logging.INFO)
-
-
-def save_attached_image(data_url: str) -> str | None:
-	"""Persist a pasted image as a site file. The data URI only lives for the turn
-	it was sent on; the file URL is what later turns replay and briefs reference.
-	Private: it belongs to the chat (a mock may be confidential), and every reader —
-	replay, brief attachment, the chat thumbnail — goes through permissioned paths."""
-	try:
-		header, content = data_url.split(";base64,", 1)
-		ext = header.removeprefix("data:image/").split("+")[0] or "png"
-		file = frappe.get_doc(
-			{
-				"doctype": "File",
-				"file_name": f"ai-attachment-{frappe.generate_hash(length=10)}.{ext}",
-				"is_private": 1,
-				"folder": "Home/Builder Uploads",
-				"content": content,
-				"decode": True,
-			}
-		).insert(ignore_permissions=True)
-		return file.file_url
-	except Exception:
-		logger.warning("could not save the attached image as a file", exc_info=True)
-		return None
 
 
 @frappe.whitelist()
@@ -55,10 +34,11 @@ def run(
 	model: str | None = None,
 	session_id: str | None = None,
 	selected_block_ids: list | None = None,
-	image_data: str | None = None,
+	images: list | None = None,
 	selected_block_context: list | None = None,
 	display_text: str | None = None,
 	canvas_theme: str | None = None,
+	effort: str | None = None,
 ):
 	"""Single entry point: run the agent for one user turn of the in-editor chat.
 
@@ -67,30 +47,32 @@ def run(
 	"""
 	logger.info(f"run: page_id={page_id}, model={model}, session_id={session_id}")
 
-	image_url = BlockCodec.validate_image_data(image_data) if image_data else None
+	attached = TurnImages.from_request(images)
 	canvas_theme = canvas_theme if canvas_theme in ("light", "dark") else None
+	thinking = Effort(effort)
 
 	# Guard concurrency for an established session first — nothing may persist on the
 	# busy path. The worker takes the atomic run lock; this check just gives a fast
 	# 429 instead of a queued rejection.
 	if session_id and AISession.is_session_running(session_id):
-		frappe.local.response.http_status_code = 429
-		return {"status": "busy", "message": _("Another AI request is still processing. Please wait.")}
+		frappe.throw(_("Another AI request is still processing. Please wait."), frappe.TooManyRequestsError)
 
-	# A pasted image is a one-turn data URI: saved as a site file it gains a real URL
-	# that later turns can replay and a generation brief can carry as REFERENCE IMAGE.
-	image_file_url = save_attached_image(image_url) if image_url else None
+	attached.save()
 
 	if not session_id:
 		session_id = AISession.create({"page": page_id}, model).name
 
 	if session_id:
 		session = AISession.get(session_id, page_id=page_id)
-		msg_meta: dict = {"selectedBlockContext": selected_block_context or []}
+		session.move_to(page_id)
+		# each message keeps the page it was sent from, since a chat goes on across pages
+		msg_meta: dict = {"selectedBlockContext": selected_block_context or [], "page": page_row(page_id)}
 		if canvas_theme:
 			msg_meta["canvasTheme"] = canvas_theme
-		if image_data:
-			msg_meta["attachedImageUrl"] = image_file_url or image_data
+		if thinking.level:
+			msg_meta["effort"] = thinking.level
+		if attached:
+			msg_meta["attachedImages"] = attached.metadata()
 		# A card-composed reply (option tap, form submit) shows as this compact line
 		# in the chat; the full labelled text stays the message content for the model.
 		if display_text:
@@ -100,9 +82,9 @@ def run(
 	resolved_model = ModelRegistry.get_default(model or "openrouter")
 	if not ModelRegistry.is_known_model(resolved_model):
 		frappe.throw(_("Unknown AI model: {0}").format(resolved_model))
-	if image_data and not ModelRegistry.supports_vision(resolved_model):
+	if attached and not ModelRegistry.supports_vision(resolved_model):
 		frappe.throw(
-			_("{0} can't view images. Pick a vision-capable model or remove the image.").format(
+			_("{0} can't view images. Pick a vision-capable model or remove the attachments.").format(
 				resolved_model
 			)
 		)
@@ -116,7 +98,7 @@ def run(
 	frappe.enqueue(
 		run_agent_job,
 		queue="default",
-		timeout=600,
+		timeout=thinking.job_timeout,
 		prompt=prompt,
 		model=resolved_model,
 		user=frappe.session.user,
@@ -124,10 +106,11 @@ def run(
 		session_id=session_id,
 		enqueue_after_commit=True,
 		selected_block_ids=selected_block_ids,
-		image_url=image_url,
-		image_file_url=image_file_url,
+		images=attached.payload(),
 		canvas_theme=canvas_theme,
+		effort=thinking.level,
 	)
+	capture("builder_ai_used", "builder")
 	frappe.local.response.http_status_code = 202
 	return {"status": "accepted", "session_id": session_id}
 
@@ -141,14 +124,13 @@ def ensure_session_owner(session_id: str) -> None:
 
 
 @frappe.whitelist()
-def confirm_pending_settings(message_id: str, decision: str = "apply"):
+def confirm_pending_settings(message_id: str, decision: str = "apply", skip: list | None = None):
 	"""Apply (or skip) a sensitive action the agent proposed. The privileged write runs
 	HERE, on this user-triggered call — never inside the model's turn. Reads the stored
-	payload off the pending-action message and dispatches to apply_pending_action."""
+	payload off the pending-action message and dispatches to apply_pending_action.
+	`skip` names the rows of a page card the user unticked."""
 	from builder.ai.agent.pending import apply_pending_action
 
-	if not frappe.has_permission("Builder Settings", "write"):
-		frappe.throw(_("You are not permitted to apply this change"), frappe.PermissionError)
 	if not message_id or not frappe.db.exists(AISession.MESSAGE_DOCTYPE, message_id):
 		frappe.throw(_("Pending action not found"))
 
@@ -158,15 +140,29 @@ def confirm_pending_settings(message_id: str, decision: str = "apply"):
 		frappe.throw(_("This action does not belong to you"), frappe.PermissionError)
 	if msg.status != "pending_action":
 		frappe.throw(_("No pending action on this message"))
+	meta = AISession.load_metadata(msg.metadata_json)
+	# Page changes check each page's own permission as they apply.
+	on_pages = meta.get("kind") == "page_changes"
+	if not on_pages and not frappe.has_permission("Builder Settings", "write"):
+		frappe.throw(_("You are not permitted to apply this change"), frappe.PermissionError)
 
 	if decision != "apply":
 		frappe.db.set_value(AISession.MESSAGE_DOCTYPE, message_id, "status", "action_skipped")
 		outcome = "Skipped. Nothing was changed."
-		AISession.try_append_message(msg.session, "assistant", outcome, message_type="status")
-		resumed = resume_after_action(msg.session, outcome)
+		# a page card shows its own outcome, so its status line is for the model only
+		answers = {"card": msg.name} if on_pages else None
+		AISession.try_append_message(
+			msg.session, "assistant", outcome, message_type="status", metadata=answers
+		)
+		# A page card comes once the turn's work is done; only approved pages it held back go on.
+		if on_pages:
+			resumed = queue_page_build(msg.session, meta.get("next_builds") or [])
+		else:
+			resumed = resume_after_action(msg.session, outcome)
 		return {"status": "skipped", "resumed": resumed}
 
-	meta = AISession.load_metadata(msg.metadata_json)
+	if on_pages:
+		return confirm_page_changes(msg, meta, skip)
 	result = apply_pending_action(meta.get("kind"), meta.get("payload") or {})
 	frappe.db.set_value(AISession.MESSAGE_DOCTYPE, message_id, "status", "action_applied")
 	# The OUTCOME becomes part of the conversation — visible in the chat after a
@@ -174,6 +170,34 @@ def confirm_pending_settings(message_id: str, decision: str = "apply"):
 	AISession.try_append_message(msg.session, "assistant", result, message_type="status")
 	resumed = resume_after_action(msg.session, result)
 	return {"status": "applied", "message": result, "resumed": resumed}
+
+
+def confirm_page_changes(msg, meta: dict, skip: list | None = None) -> dict:
+	"""Apply a page card. Each page's result lands on the card itself, and new pages are
+	built next, one turn each, with the chat staying on the page it belongs to."""
+	from builder.ai.agent.page_changes import apply_page_changes
+
+	if AISession.is_session_running(msg.session):
+		frappe.throw(_("Bob is still working. Apply this once the current reply is done."))
+	outcome, pages = apply_page_changes(meta.get("payload") or {}, skip)
+	AISession.answer_card(msg.name, "action_applied", {**meta, "results": pages})
+	# the pages it changed list this chat, so opening one of them carries on here
+	changed = [p["page_id"] for p in pages if p["status"] in ("created", "changed")]
+	AISession(frappe.get_doc(AISession.DOCTYPE, msg.session)).add_pages(*changed)
+	# how the card left each page, so the next turn there tells the user's later edits from these
+	AISession.try_append_message(
+		msg.session,
+		"assistant",
+		outcome,
+		message_type="status",
+		metadata={
+			"card": msg.name,
+			"pageMarks": {page_id: PageWorkspace(page_id).saved_mark for page_id in changed},
+		},
+	)
+	created = [p for p in pages if p["status"] == "created"]
+	resumed = queue_page_build(msg.session, [*(meta.get("next_builds") or []), *created])
+	return {"status": "applied", "message": outcome, "pages": pages, "resumed": resumed}
 
 
 def resume_after_action(session_id: str, outcome: str) -> bool:
@@ -185,30 +209,81 @@ def resume_after_action(session_id: str, outcome: str) -> bool:
 	"""
 	if AISession.is_session_running(session_id):
 		return False
+	# run_agent_job does not persist its prompt, so no phantom "continue" in the chat
+	return continue_session(
+		session_id, f"{outcome}\n\nContinue with what you were doing. Do not repeat this step."
+	)
+
+
+def queue_page_build(session_id: str, builds: list[dict], user: str | None = None) -> bool:
+	"""Build the first of the approved new pages off-screen; its turn hands on the rest."""
+	if not builds:
+		return False
+	page = builds[0]
+	prompt = (
+		f"The user approved the new page “{page['title']}” ({page['route']}). It now exists and is "
+		"empty. Build it now: it is your working page this turn. They already said yes, so don't ask "
+		"anything first and keep its title and route; read the site pages you need to match, then "
+		"build it from the brief you "
+		f"proposed:\n{page.get('brief') or '(no brief, use the conversation)'}\n\n"
+		"Finish with a short summary of what you built."
+	)
+	return continue_session(session_id, prompt, page_id=page["page_id"], next_builds=builds[1:], user=user)
+
+
+def continue_session(session_id: str, prompt: str, page_id: str | None = None, **job) -> bool:
+	"""Queue a turn the server starts itself, on the session's model and effort. The
+	chat stays on the session's page; `page_id` is the page that turn works on."""
 	try:
-		page_id, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["page", "selected_model"])
-		if not page_id:
+		open_page, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["page", "selected_model"])
+		if not open_page:
 			return False
 		resolved_model = ModelRegistry.get_default(model or "openrouter")
 		# A job that can't find its key fails out of sight, so check before queueing it.
 		resolve_api_key(resolved_model)
+		turn = AISession.latest_turn_metadata(session_id)
+		thinking = Effort(turn.get("effort"))
 		frappe.enqueue(
 			run_agent_job,
 			queue="default",
-			timeout=600,
-			# run_agent_job does not persist its prompt, so no phantom "continue" in the chat
-			prompt=f"{outcome}\n\nContinue with what you were doing. Do not repeat this step.",
+			timeout=thinking.job_timeout,
+			prompt=prompt,
 			model=resolved_model,
-			user=frappe.session.user,
-			page_id=page_id,
+			user=job.pop("user", None) or frappe.session.user,
+			page_id=page_id or open_page,
+			open_page_id=open_page,
 			session_id=session_id,
-			canvas_theme=AISession.latest_canvas_theme(session_id),
+			canvas_theme=turn.get("canvasTheme"),
+			effort=thinking.level,
 			enqueue_after_commit=True,
+			**job,
 		)
 		return True
 	except Exception:
-		logger.warning(f"could not resume session {session_id} after a confirmed action", exc_info=True)
+		logger.warning(f"could not continue session {session_id}", exc_info=True)
 		return False
+
+
+@frappe.whitelist()
+def steer(session_id: str, prompt: str = "", now: bool = False):
+	"""Queue a message for the running turn; the loop reads it in at its next round,
+	or with `now` drops the step it is on to read it straight away. With no turn
+	running nothing would read it, so the chat sends it as a turn."""
+	ensure_session_owner(session_id)
+	if not (prompt.strip() or now) or not AISession.is_session_running(session_id):
+		return {"status": "not_running"}
+	if prompt.strip():
+		AISession.queue_note(session_id, prompt.strip())
+	if now:
+		AISession.send_notes_now(session_id)
+	return {"status": "queued"}
+
+
+@frappe.whitelist()
+def take_back_notes(session_id: str):
+	"""The notes the running turn hasn't read yet, out of its queue, to edit or drop."""
+	ensure_session_owner(session_id)
+	return {"notes": AISession.pop_notes(session_id)}
 
 
 @frappe.whitelist()
@@ -218,7 +293,7 @@ def cancel(session_id: str):
 	next stream chunk. The loop closes the LLM stream — Anthropic / OpenRouter
 	stop billing for further tokens once the connection drops."""
 	from builder.ai import locks
-	from builder.ai.agent.loop import EVENT_PREFIX
+	from builder.ai.agent.events import EVENT_PREFIX
 
 	if not session_id:
 		return {"status": "ok"}
@@ -307,15 +382,35 @@ def delete_ai_provider(provider: str) -> None:
 
 
 @frappe.whitelist()
-def sync_ai_models() -> None:
-	"""Pick up models the gateways added or retired since the last sync."""
-	if frappe.has_permission("Builder AI Model", "create"):
-		GatewayListing.sync_all(force=True)
+def sync_ai_models(provider: str | None = None) -> None:
+	"""Pick up models the providers added or retired since the last sync: one
+	provider right now (its errors reach the user), or every gateway, with the
+	stale discovered providers queued so opening /providers never waits on them."""
+	if not frappe.has_permission("Builder AI Model", "create"):
+		return
+	if provider:
+		sync_one_provider(frappe.get_doc("Builder AI Provider", provider))
+		return
+	GatewayListing.sync_all(force=True)
+	Discovery.refresh_in_background()
+
+
+def sync_one_provider(doc) -> None:
+	from builder.ai.presets import readable_error
+
+	discovery = Discovery(doc)
+	try:
+		if doc.api_base:
+			GatewayListing(doc).sync()
+		elif discovery.preset:
+			discovery.sync()
+	except Exception as e:
+		frappe.throw(readable_error(str(e))[0])
 
 
 @frappe.whitelist()
 def get_provider_credits(provider: str) -> dict | None:
-	"""The balance a gateway reports at <api_base>/credits, or None when it reports none."""
+	"""The balance a gateway reports at its credits_url, or None when it reports none."""
 	if not frappe.has_permission("Builder AI Provider", "read"):
 		frappe.throw(_("You are not permitted to view AI providers"), frappe.PermissionError)
 
@@ -324,17 +419,29 @@ def get_provider_credits(provider: str) -> dict | None:
 
 
 @frappe.whitelist()
+def get_site_ai_credits() -> dict | None:
+	"""The balance of the AI credits Frappe Cloud gives this site, or None when it gives none."""
+	frappe.has_permission("Builder AI Provider", "read", throw=True)
+	if not (entry := get_site_ai_key(fresh=True)):
+		return None
+	headers = {"Authorization": f"Bearer {entry['api_key']}"}
+	return fetch_credits(get_credits_url(entry["gateway_url"]), headers)
+
+
+@frappe.whitelist()
 @has_page_write()
 def get_ai_models():
+	# a stale list is refreshed behind the picker, which shows what is stored meanwhile
 	GatewayListing.refresh_in_background()
+	Discovery.refresh_in_background()
 	return ModelRegistry.available()
 
 
 @frappe.whitelist()
 @has_page_write()
 def ai_setup_state():
-	"""What the setup flow needs to decide whether to run: the provider catalogue,
-	and whether anything usable is already configured. Never returns a key."""
+	"""What the connect menu needs: the providers on offer, and whether anything
+	usable is already connected. Never returns a key."""
 	from builder.ai import presets
 
 	# An install that hasn't migrated has no provider table at all. Say so plainly
@@ -342,11 +449,14 @@ def ai_setup_state():
 	if not frappe.db.exists("DocType", "Builder AI Provider"):
 		return {"configured": False, "models": 0, "providers": 0, "needs_migrate": True, "presets": []}
 
-	providers = frappe.get_all("Builder AI Provider", filters={"enabled": 1}, fields=["name", "api_key"])
+	presets.sync_site_provider()
+	providers = frappe.get_all("Builder AI Provider", filters={"enabled": 1}, pluck="name")
 	settings_key = settings_api_key()
 	# A provider carrying its own key is enough on its own — a self-hosted gateway
 	# never needs the shared OpenRouter one.
-	has_key = bool(settings_key) or any(p.api_key for p in providers)
+	has_key = bool(settings_key) or any(
+		frappe.get_cached_doc("Builder AI Provider", name).resolved_key() for name in providers
+	)
 	return {
 		"configured": has_key and bool(frappe.db.count("Builder AI Model", {"enabled": 1})),
 		"models": frappe.db.count("Builder AI Model", {"enabled": 1}),
@@ -357,49 +467,91 @@ def ai_setup_state():
 
 @frappe.whitelist()
 @has_page_write()
-def verify_ai_key(preset: str, api_key: str = "", api_base: str = "", model_id: str = ""):
-	"""Make one small real call so a bad key fails here, not on the first build."""
+def connect_ai_provider(preset: str, api_key: str = ""):
+	"""Connect a provider by its key: checked, saved, and its frontier models found.
+	Returns the provider and the models now on offer, best first."""
 	from builder.ai import presets
 
 	found = presets.find_preset(preset)
-	if not found:
-		frappe.throw(_("Unknown provider: {0}").format(preset))
-	model = model_id or next((m[0] for m in found["models"] if m[3]), "")
-	if not model:
-		return {"success": False, "severity": "error", "message": _("Enter a model id to test with")}
-	# Re-entering setup for a provider that's already connected shows an empty key
-	# box, because a stored key is never sent back. Test the stored one rather than
-	# making someone dig out a key the site already has.
-	if not api_key and found["name"] and frappe.db.exists("Builder AI Provider", found["name"]):
-		api_key = frappe.get_cached_doc("Builder AI Provider", found["name"]).resolved_key() or ""
-	return presets.verify_key(found, api_key, api_base, model)
+	if not found or found.get("custom") or found.get("oauth"):
+		frappe.throw(_("{0} doesn't connect with a key").format(preset))
+	return presets.connect(found, api_key)
+
+
+@frappe.whitelist()
+@has_page_write()
+def get_addable_models(provider: str):
+	"""Everything a provider serves that Bob could use and isn't offering, newest
+	first: the way to a model the frontier leaves out, like an open-weights one."""
+	from builder.ai.catalog import ProviderCatalog
+	from builder.ai.presets import readable_error
+
+	try:
+		models = ProviderCatalog(frappe.get_doc("Builder AI Provider", provider)).offered()
+	except Exception as e:
+		frappe.throw(readable_error(str(e))[0])
+	return [
+		{
+			"model_id": m["id"],
+			"label": m["label"],
+			"released": m.get("released"),
+			"context": m.get("context"),
+			# unknown for a gateway's models, which nothing describes
+			"vision": "image" in m["input"] if m.get("input") else None,
+		}
+		for m in models
+	]
+
+
+@frappe.whitelist()
+@has_page_write()
+def add_ai_model(provider: str, model_id: str):
+	"""Switch a model on by hand. Discovery never switches it off again."""
+	from builder.ai.catalog import ProviderCatalog
+
+	return ProviderCatalog(frappe.get_doc("Builder AI Provider", provider)).add(model_id)
 
 
 @frappe.whitelist()
 @has_page_write()
 def start_codex_login():
-	"""Begin a ChatGPT browser sign-in: the URL to open, the state to poll on,
-	and whether the localhost redirect can be captured from here."""
+	"""Begin a ChatGPT sign-in: the code to show, the page to enter it on, and the state to poll."""
 	from builder.ai import codex_login
+	from builder.ai.codex import CodexError
 
-	return codex_login.start()
+	try:
+		return codex_login.start()
+	except CodexError as e:
+		return {"status": "failed", "message": str(e)}
 
 
 @frappe.whitelist()
 @has_page_write()
 def poll_codex_login(state: str):
-	"""Where a started sign-in stands: pending, connected, failed or expired.
-	Connecting installs the ChatGPT provider; models come from setup_ai_provider."""
+	"""Where a ChatGPT sign-in stands: pending, approved, connected (with its models), failed or expired."""
+	from builder.ai import codex_login
+	from builder.ai.codex import CodexError
+
+	try:
+		return codex_login.poll(state)
+	except CodexError as e:
+		return {"status": "failed", "message": str(e)}
+
+
+@frappe.whitelist()
+@has_page_write()
+def start_codex_browser_login():
+	"""The fallback sign-in, for a workspace without device codes: a link to open,
+	whose localhost redirect the user pastes into finish_codex_login."""
 	from builder.ai import codex_login
 
-	return codex_login.poll(state)
+	return codex_login.start_browser()
 
 
 @frappe.whitelist()
 @has_page_write()
 def finish_codex_login(redirect_url: str):
-	"""Complete a sign-in from the pasted redirect URL, for when the localhost
-	listener couldn't see it (remote server, port in use)."""
+	"""Complete a browser-link sign-in from the pasted redirect URL."""
 	from builder.ai import codex_login
 	from builder.ai.codex import CodexError
 
@@ -407,67 +559,6 @@ def finish_codex_login(redirect_url: str):
 		return codex_login.finish(redirect_url)
 	except CodexError as e:
 		return {"status": "failed", "message": str(e)}
-
-
-@frappe.whitelist()
-@has_page_write()
-def setup_ai_provider(
-	preset: str,
-	api_key: str = "",
-	api_base: str = "",
-	models: list | str | None = None,
-	provider_name: str = "",
-):
-	"""Finish setup: save the provider and switch on the chosen models."""
-	from builder.ai import presets
-
-	found = presets.find_preset(preset)
-	if not found:
-		frappe.throw(_("Unknown provider: {0}").format(preset))
-	chosen = parse_model_ids(models)
-	if not chosen:
-		frappe.throw(_("Pick at least one model"))
-	name = presets.install_preset(found, api_key, api_base, chosen, provider_name)
-	# `installed` is what THIS call switched on, not the site total: when the two
-	# disagree with what was ticked, the client can say so instead of reporting
-	# success over a selection that never arrived.
-	return {
-		"provider": name,
-		"installed": chosen,
-		"models": frappe.db.count("Builder AI Model", {"enabled": 1}),
-	}
-
-
-def parse_model_ids(models) -> list[str]:
-	"""Take the selected ids in whatever shape they survived the request in.
-
-	A list does not cross the wire intact: form encoding collapses it to its first
-	value, and a JSON body can hand back the raw string. Both used to be iterated
-	as-is, so three ticked models became one, and a JSON string became one model
-	per CHARACTER ('anthropic/[', 'anthropic/"', …)."""
-	if not models:
-		return []
-	if isinstance(models, str):
-		text = models.strip()
-		try:
-			parsed = frappe.parse_json(text)
-		except Exception:
-			parsed = None
-		if isinstance(parsed, list):
-			models = parsed
-		elif isinstance(parsed, str):
-			models = [parsed]
-		else:
-			models = re.split(r"[,\n]", text)
-	if not isinstance(models, list | tuple):
-		models = [models]
-	seen, out = set(), []
-	for m in models:
-		mid = str(m).strip()
-		if mid and mid not in seen:
-			seen.add(mid)
-			out.append(mid)
-	return out
 
 
 @frappe.whitelist()
@@ -480,17 +571,21 @@ def get_ai_session(page_id: str, model: str | None = None, session_id: str | Non
 	if not page_id or page_id == "new" or not frappe.db.exists("Builder Page", page_id):
 		return blank_session(page_id, model)
 
-	if not (session_id and frappe.db.exists(AISession.DOCTYPE, session_id)):
-		session_id = AISession.last_used({"page": page_id, "session_user": frappe.session.user})
+	if not (session_id and AISession.can_open(session_id, page_id)):
+		session_id = AISession.last_used(AISession.on_page(page_id))
 	if not session_id:
 		return blank_session(page_id, model)
 	session = AISession.get(session_id, page_id=page_id)
+	is_running = AISession.is_session_running(session.name)
 	return {
 		"session_id": session.name,
 		"page_id": session.page,
 		"selected_model": session.selected_model,
 		"last_task_type": session.last_task_type,
 		"messages": session.get_messages(),
+		"is_running": is_running,
+		# the running turn's steps and text so far, for a chat that reloads mid-turn
+		"live_turn": AISession.live_turn(session.name) if is_running else {},
 	}
 
 
@@ -501,6 +596,8 @@ def blank_session(page_id: str, model: str | None) -> dict:
 		"selected_model": model or "",
 		"last_task_type": None,
 		"messages": [],
+		"is_running": False,
+		"live_turn": {},
 	}
 
 
@@ -512,7 +609,7 @@ def list_page_ai_sessions(page_id: str, limit: int = 20):
 		return []
 	rows = frappe.get_all(
 		AISession.DOCTYPE,
-		filters={"page": page_id, "session_user": frappe.session.user, "status": "Active"},
+		filters={**AISession.on_page(page_id), "status": "Active"},
 		fields=["name", "title", "last_interaction_on"],
 		order_by="last_interaction_on desc",
 		limit=min(int(limit), 50),
@@ -569,6 +666,8 @@ def test_api_key(provider: str | None = None, api_key: str | None = None):
 			return {"success": False, "message": _("Please set an OpenRouter API key")}
 		actual_model = ModelRegistry.get_default("openrouter")
 
+	import litellm
+
 	from builder.ai.llm import route
 
 	# route() prefers the provider's stored key, and the typed one is what's under test
@@ -580,6 +679,7 @@ def test_api_key(provider: str | None = None, api_key: str | None = None):
 			messages=[{"role": "user", "content": "Say 'OK' if you can read this"}],
 			max_tokens=10,
 			api_key=typed_key or routed_key,
+			drop_params=True,
 		)
 		return {"success": True, "message": _("API key is valid")}
 	except Exception as e:

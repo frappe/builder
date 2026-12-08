@@ -13,7 +13,7 @@ function schema and a *side* that tells the loop how to handle a call to it:
                 `handler(ctx, args)` to emit the appropriate event and stops.
 
 A tool may additionally produce a large *streamed artifact* (e.g. a full page
-of YAML). Such a tool sets `artifact` + `generator`: when the conversational
+of markup). Such a tool sets `artifact` + `generator`: when the conversational
 model calls it, the loop hands execution to the generator, which produces the
 artifact on the heavy model and streams it to the client as content (reliable),
 then returns the canonical client op(s) to apply. The agent calling the tool is
@@ -24,7 +24,16 @@ Adding a capability = registering one `Tool`. The loop never changes.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+import frappe
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
+
+if TYPE_CHECKING:
+	# pending imports this module, so its PendingAction is for type checkers only
+	from builder.ai.agent.pending import PendingAction
 
 ToolSide = Literal["client", "server", "terminal"]
 
@@ -39,11 +48,40 @@ class Tool:
 	# Signature: handler(ctx, args: dict) -> str | None
 	handler: Callable | None = None
 	# When set, this tool produces a streamed artifact of the given kind (e.g.
-	# "page_yaml"). The loop runs `generator(ctx, args) -> list[dict]` instead of
+	# "page_markup"). The loop runs `generator(ctx, args) -> (result, ops)` instead of
 	# emitting a plain client op; the generator streams the artifact as content
 	# and returns the canonical client op(s) to apply. None = ordinary tool.
 	artifact: str | None = None
 	generator: Callable | None = None
+	# A skill-bound tool is offered only once its skill is in the model's context:
+	# rarely used schemas stay off the rounds that never need them.
+	skill: str | None = None
+	# The step's line in the chat, (while running, once done). The fallback, the tool's name,
+	# speaks the tool API ("Get doctype schema"), not the user's words.
+	label: tuple[str, str] | None = None
+	# describe(ctx, args) -> (running, done) | None: the step's line when it depends on the
+	# call ("Read block: Hero"). None falls back to label. A handler whose result decides
+	# the line sets it with ctx.events.set_done_summary.
+	describe: Callable | None = None
+	# For a tool the user approves first: Bob's turn calls only this, and the handler runs on Apply.
+	# It returns a PendingAction to ask, a text for Bob, or None when no approval is needed.
+	needs_approval: Callable[[Any, dict], "PendingAction | str | None"] | None = None
+	# available(ctx) -> bool: whether the tool can work for this turn's user and model.
+	# One that can't is left out of the schemas, so the model never plans around it.
+	available: Callable | None = None
+
+	def __post_init__(self):
+		# only a terminal tool ends the turn, which a card needs
+		if self.needs_approval and self.side != "terminal":
+			raise ValueError(f"{self.name} has needs_approval, so its side must be terminal")
+
+	def step_labels(self, ctx: "AgentRunner", args: dict) -> tuple[str, str]:
+		"""The step's line in the chat, while running and once done. Written for someone who
+		asked for a web page, not someone who knows the tool API."""
+		if self.describe and (labels := self.describe(ctx, args or {})):
+			return labels
+		readable = self.name.replace("_", " ").capitalize()
+		return self.label or (readable, readable)
 
 	def schema(self) -> dict:
 		return {
@@ -75,8 +113,17 @@ class ToolRegistry:
 		tool = self._tools.get(name)
 		return tool.side if tool else "client"
 
-	def schemas(self) -> list[dict]:
-		return [tool.schema() for tool in self._tools.values()]
+	def schemas(self, skills: set[str] | None = None, hidden: frozenset[str] = frozenset()) -> list[dict]:
+		return [
+			tool.schema()
+			for tool in self._tools.values()
+			if tool.name not in hidden and (not tool.skill or tool.skill in (skills or ()))
+		]
+
+	def unavailable(self, ctx: "AgentRunner") -> frozenset[str]:
+		return frozenset(
+			tool.name for tool in self._tools.values() if tool.available and not tool.available(ctx)
+		)
 
 	def names(self) -> list[str]:
 		return list(self._tools)
@@ -94,17 +141,21 @@ def build_default_registry() -> ToolRegistry:
 		generate,
 		images,
 		memory,
+		pages,
+		plugins,
 		preview,
 		python,
 		query,
 		scripts,
 		settings,
+		skills,
 		web,
 	)
 
 	registry = ToolRegistry()
 	registry.extend(generate.TOOLS)
 	registry.extend(blocks.TOOLS)
+	registry.extend(pages.TOOLS)
 	registry.extend(query.TOOLS)
 	registry.extend(scripts.TOOLS)
 	registry.extend(conversation.TOOLS)
@@ -117,4 +168,9 @@ def build_default_registry() -> ToolRegistry:
 	registry.extend(web.TOOLS)
 	registry.extend(preview.TOOLS)
 	registry.extend(components.TOOLS)
+	registry.extend(skills.TOOLS)
+	registry.extend(plugins.TOOLS)
+	# the tools installed apps give Bob, through the builder_agent_tools hook
+	for method in frappe.get_hooks("builder_agent_tools"):
+		registry.extend(frappe.get_attr(method)())
 	return registry

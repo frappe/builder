@@ -6,14 +6,12 @@ loop and tools talk to LLMs exclusively through the functions defined here.
 
 import json
 import logging
+from typing import ClassVar
 
 import frappe
-import litellm
 from frappe import _
 
 from builder.ai.models import ModelRegistry
-
-litellm.drop_params = True
 
 # Sent for a provider with no key of its own (as presets.verify_key does): a
 # keyless gateway (Ollama, vLLM) ignores it, anything else rejects it.
@@ -77,8 +75,24 @@ def user_facing_error(exc: BaseException) -> str:
 
 def is_retryable(exc: BaseException) -> bool:
 	"""True if this exception looks like a transient network/provider hiccup worth
-	retrying. Walks the class MRO and matches by name (see TRANSIENT_ERROR_NAMES)."""
+	retrying. Walks the class MRO and matches by name (see TRANSIENT_ERROR_NAMES).
+	Never the job's own timeout, whatever it is wrapped as: the job is out of time."""
+	if is_job_timeout(exc):
+		return False
 	return any(cls.__name__ in TRANSIENT_ERROR_NAMES for cls in type(exc).__mro__)
+
+
+def is_job_timeout(exc: BaseException | None) -> bool:
+	"""Whether RQ's job timeout raised this. RQ raises it inside whatever the job was
+	doing, often a provider's stream read, which litellm wraps as an APIConnectionError,
+	so the chain is walked."""
+	seen: set[int] = set()
+	while exc is not None and id(exc) not in seen:
+		seen.add(id(exc))
+		if any(cls.__name__ == "JobTimeoutException" for cls in type(exc).__mro__):
+			return True
+		exc = exc.__cause__ or exc.__context__
+	return False
 
 
 def loads_tolerant(raw: str) -> tuple[object | None, bool]:
@@ -107,14 +121,64 @@ def loads_tolerant(raw: str) -> tuple[object | None, bool]:
 # Token/temperature budgets per task tier.
 TASK_PARAMS = {
 	"simple": {"max_tokens": 1000, "temperature": 0.5},
-	"complex": {"max_tokens": 40000, "temperature": 0.7},
+	# a ceiling the model may not reach, but without it GPT thought less than at medium
+	"complex": {"max_tokens": 40000, "temperature": 0.7, "reasoning_effort": "high"},
 	"clarify": {"max_tokens": 700, "temperature": 0.1},
 	# 0.7 (not 0.3): the agent tier also composes the creative option cards
 	# (layout directions, font pairings) — at 0.3 every session got the same
 	# three flat options and the same famous fonts. Matches the "complex"
 	# generation tier, which already proves 0.7 is safe for structured output.
-	"agent": {"max_tokens": 16000, "temperature": 0.7},
+	# medium, not high: high added ~10s to every round, mechanical ones included,
+	# with no page-quality gain the eval could see (low broke 2 of 3 builds)
+	"agent": {"max_tokens": 16000, "temperature": 0.7, "reasoning_effort": "medium"},
 }
+
+
+class Effort:
+	"""The thinking effort picked in the chat; with none, each tier keeps its own.
+	Thinking counts against max_tokens and can go quiet for minutes at xhigh, so the
+	deeper levels also get room left to answer, a longer stall allowance and a
+	longer job."""
+
+	LEVELS = ("low", "medium", "high", "xhigh")
+	MAX_TOKENS: ClassVar[dict[str, int]] = {"high": 64000, "xhigh": 64000}
+	STALL_TIMEOUT: ClassVar[dict[str, int]] = {"high": 300, "xhigh": 600}
+	# A page build alone has taken over 6 minutes on Opus, and an edit round 3, so a
+	# build with its scripts and checks doesn't fit the 10 minutes turns used to get.
+	JOB_TIMEOUT: ClassVar[dict[str, int]] = {"high": 2400, "xhigh": 3600}
+	DEFAULT_JOB_TIMEOUT = 1800
+	# What a turn needs after its budget: its wrap-up, saving and the end event.
+	WRAP_UP = 60
+
+	def __init__(self, level: str | None = None):
+		self.level = level if level in self.LEVELS else None
+
+	def params(self, tier: str) -> dict:
+		params = TASK_PARAMS[tier]
+		if not self.level:
+			return params
+		max_tokens = max(params["max_tokens"], self.MAX_TOKENS.get(self.level, 0))
+		return {**params, "reasoning_effort": self.level, "max_tokens": max_tokens}
+
+	@property
+	def stall_timeout(self) -> int:
+		return self.STALL_TIMEOUT.get(self.level, 120)
+
+	@property
+	def job_timeout(self) -> int:
+		return self.JOB_TIMEOUT.get(self.level, self.DEFAULT_JOB_TIMEOUT)
+
+	@property
+	def turn_budget(self) -> int:
+		"""How long the loop works before it ends the turn itself (agent/clock.py). Short
+		of the job's timeout by one stalled read and the wrap-up, so RQ never has to stop
+		a turn that is only slow."""
+		return self.job_timeout - self.stall_timeout - self.WRAP_UP
+
+	@property
+	def lock_ttl(self) -> int:
+		"""Just past the job's own deadline, so a dead worker's locks still expire."""
+		return self.job_timeout + 60
 
 
 def patch_messages_for_provider(model: str, messages: list[dict]) -> None:
@@ -145,11 +209,29 @@ def provider_kwargs(model: str) -> dict:
 
 
 def patch_params_for_provider(model: str, params: dict) -> dict:
-	"""Moonshot's Kimi rejects every temperature but 1, so coerce it instead of
-	failing the whole turn over a tuning knob."""
-	if "kimi" in model and params.get("temperature") not in (None, 1):
-		return {**params, "temperature": 1}
+	"""Moonshot's Kimi rejects every temperature but 1, and so does Anthropic's own API
+	once thinking is on, so coerce it instead of failing the whole turn over a tuning knob.
+	OpenRouter takes any temperature with thinking."""
+	direct_claude = "claude-" in model and not model.startswith("openrouter/")
+	needs_one = "kimi" in model or (direct_claude and params.get("reasoning_effort"))
+	if needs_one and params.get("temperature") not in (None, 1):
+		params = {**params, "temperature": 1}
+	if direct_claude and params.get("reasoning_effort") and thinks_adaptively(model):
+		params = {**params, "thinking": SUMMARIZED_THINKING}
 	return params
+
+
+# Newer Claude models stream empty thinking by default: minutes of silence in which
+# a cancel goes unnoticed and the stall timeout fires. A summary keeps chunks coming.
+SUMMARIZED_THINKING = {"type": "adaptive", "display": "summarized"}
+
+
+def thinks_adaptively(model: str) -> bool:
+	"""Claude 4.6 and later; older models take a thinking budget instead."""
+	from litellm import AnthropicConfig
+
+	check = getattr(AnthropicConfig, "_is_adaptive_thinking_model", None)
+	return bool(check and check(model, "anthropic"))
 
 
 # --- provider routing --------------------------------------------------------
@@ -231,7 +313,15 @@ def resolve_api_key(model: str | None = None) -> str:
 	)
 
 
-def complete(model: str, messages: list, params: dict, *, stream: bool, api_key: str | None = None):
+def complete(
+	model: str,
+	messages: list,
+	params: dict,
+	*,
+	stream: bool,
+	api_key: str | None = None,
+	timeout: int = 120,
+):
 	"""Plain completion. Returns the response iterator when streaming, else the
 	text content. Transient failures are retried by litellm (and, for streaming
 	rounds, by the agent loop's own retry layer — litellm can't fall back mid-stream)."""
@@ -246,16 +336,19 @@ def complete(model: str, messages: list, params: dict, *, stream: bool, api_key:
 		f"LLM | model={model} stream={stream} params={params}\n"
 		+ "\n".join(f"[{m['role']}] {m['content']!s}" for m in messages)
 	)
+	import litellm
+
 	resp = litellm.completion(
 		model=model,
 		messages=messages,
 		stream=stream,
 		api_key=api_key,
+		drop_params=True,
 		num_retries=1,
 		# Read timeout (max stall between bytes, not total duration): a wedged
 		# provider connection otherwise blocks the worker forever — the loop only
 		# checks cancellation between chunks, so a silent stall is uncancellable.
-		timeout=120,
+		timeout=timeout,
 		# Emit a final usage chunk while streaming so the loop can tally tokens per
 		# turn (dropped automatically for providers that don't support it).
 		**({"stream_options": {"include_usage": True}} if stream else {}),
@@ -278,12 +371,18 @@ def complete_with_tools(
 	*,
 	api_key: str | None = None,
 	stream: bool = False,
+	timeout: int = 120,
+	cache_key: str | None = None,
 ):
-	"""Tool-calling completion. Returns the raw response (iterator when streaming)."""
+	"""Tool-calling completion. Returns the raw response (iterator when streaming).
+	Calls sharing a `cache_key` (one conversation) share a prompt cache on the codex
+	route; other routes match cached prefixes without one."""
 	if target := codex_route(model):
 		from builder.ai import codex
 
-		return codex.complete(target[1], messages, params, provider=target[0], tools=tools, stream=stream)
+		return codex.complete(
+			target[1], messages, params, provider=target[0], tools=tools, stream=stream, cache_key=cache_key
+		)
 	model, overrides, api_key = route(model, api_key)
 	patch_messages_for_provider(model, messages)
 	params = patch_params_for_provider(model, params)
@@ -291,18 +390,35 @@ def complete_with_tools(
 		f"LLM tools | model={model} stream={stream} tools={[t['function']['name'] for t in tools]}\n"
 		+ "\n".join(f"[{m['role']}] {m['content']}" for m in messages)
 	)
-	resp = litellm.completion(
+	import litellm
+
+	request = dict(
 		model=model,
 		messages=messages,
 		tools=tools,
 		stream=stream,
 		api_key=api_key,
+		drop_params=True,
 		num_retries=1,
-		timeout=120,  # see complete() — a stalled connection must fail, not wedge the turn
+		timeout=timeout,  # see complete() — a stalled connection must fail, not wedge the turn
 		# Final usage chunk while streaming — see complete().
 		**({"stream_options": {"include_usage": True}} if stream else {}),
 		**provider_kwargs(model),
 		**overrides,
 		**params,
 	)
-	return resp
+	try:
+		return litellm.completion(**request)
+	except litellm.NotFoundError as exc:
+		if not (
+			model.startswith("openai/")
+			and overrides.get("api_base")
+			and params.get("reasoning_effort")
+			and "does not serve /v1/responses" in str(exc)
+		):
+			raise
+		# LiteLLM bridges reasoning + function tools to Responses, which some
+		# chat-compatible gateways cannot serve. Keep reasoning when they can.
+		logger.warning("Gateway does not serve Responses; retrying the tool call without reasoning effort")
+		request.pop("reasoning_effort")
+		return litellm.completion(**request)

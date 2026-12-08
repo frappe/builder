@@ -4,7 +4,7 @@ from io import BytesIO
 from itertools import count
 from types import FunctionType, MethodType, ModuleType
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import frappe
 from frappe import _
@@ -12,6 +12,7 @@ from frappe.apps import get_apps as get_permitted_apps
 from frappe.core.doctype.file.file import get_local_image
 from frappe.core.doctype.file.utils import delete_file
 from frappe.model.document import Document
+from frappe.rate_limiter import rate_limit
 from frappe.utils.caching import redis_cache
 from frappe.utils.safe_exec import NamespaceDict, get_safe_globals
 from PIL import Image
@@ -21,7 +22,13 @@ from builder import builder_analytics
 from builder.builder.doctype.builder_page.builder_page import BuilderPageRenderer
 from builder.builder.doctype.builder_snapshot import builder_snapshot
 from builder.public_fetch import public_session
-from builder.utils import compact_json, has_page_read, has_page_write, normalize_renamed_doc
+from builder.utils import (
+	compact_json,
+	get_builder_path,
+	has_page_read,
+	has_page_write,
+	normalize_renamed_doc,
+)
 
 
 @frappe.whitelist()
@@ -32,6 +39,11 @@ def get_versioned_doc(snapshot: str) -> dict:
 @frappe.whitelist()
 def is_site_read_only() -> bool:
 	return bool(frappe.flags.read_only)
+
+
+@frappe.whitelist()
+def get_system_timezone() -> str:
+	return frappe.utils.get_system_timezone()
 
 
 @frappe.whitelist()
@@ -322,6 +334,15 @@ def check_app_permission():
 		return True
 
 	return False
+
+
+@frappe.whitelist()
+def open_editor(page: str | None = None) -> None:
+	location = f"/{get_builder_path()}"
+	if page:
+		location += f"/page/{quote(page, safe='')}"
+	frappe.local.response["type"] = "redirect"
+	frappe.local.response["location"] = location
 
 
 @frappe.whitelist()
@@ -759,7 +780,8 @@ def get_page_ctr(
 	)
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep: guest-whitelisted-method
+@rate_limit(limit=120, seconds=60)
 def make_click_log(
 	element: str | None = None,
 	text: str | None = None,

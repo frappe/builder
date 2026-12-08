@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.components import run_edit_component
 from builder.builder.component_versions import ensure_component_version, resolve_component
@@ -41,7 +41,8 @@ def make_page(component):
 
 def make_ctx(page_id=None):
 	queued = []
-	return SimpleNamespace(page_id=page_id, queue_client_op=queued.append, queued=queued)
+	workspace = SimpleNamespace(queue_client_op=queued.append)
+	return SimpleNamespace(page_id=page_id, workspace=workspace, queued=queued)
 
 
 def definition(component_id: str) -> dict:
@@ -53,23 +54,16 @@ def instance_on(page_id: str, field: str) -> dict:
 
 
 def edit(component, *ops, ctx=None) -> str:
-	return run_edit_component(ctx or make_ctx(), {"component_id": component.name, "ops": list(ops)})
+	return run_edit_component(ctx or make_ctx(), {"component_id": component.name, "ops": "\n".join(ops)})
 
 
-class TestEditComponent(FrappeTestCase):
+class TestEditComponent(IntegrationTestCase):
 	def test_edit_reaches_the_definition_and_every_embedding_page(self):
 		component = make_component()
 		open_page, other_page = make_page(component), make_page(component)
 		ctx = make_ctx(open_page.name)
 
-		out = edit(
-			component,
-			{
-				"tool": "update_block",
-				"args": {"block_id": "link", "inner_text": "Legal", "attributes": {"href": "/terms"}},
-			},
-			ctx=ctx,
-		)
+		out = edit(component, '@link "Legal" [href=/terms]', ctx=ctx)
 
 		self.assertIn("synced 2 page(s)", out)
 		self.assertEqual(definition(component.name)["children"][0]["innerHTML"], "Legal")
@@ -82,10 +76,7 @@ class TestEditComponent(FrappeTestCase):
 		component = make_component()
 		page = make_page(component)
 
-		edit(
-			component,
-			{"tool": "add_block", "args": {"parent_block_id": "nav", "block": {"el": "a", "text": "Blog"}}},
-		)
+		edit(component, "add @nav", '  a "Blog"')
 
 		new_ref = definition(component.name)["children"][1]["blockId"]
 		children = instance_on(page.name, "draft_blocks")["children"]
@@ -94,14 +85,7 @@ class TestEditComponent(FrappeTestCase):
 	def test_root_props_declare_and_scripts_land_on_plain_blocks(self):
 		component = make_component()
 
-		out = edit(
-			component,
-			{"tool": "update_block", "args": {"block_id": "nav", "props": {"theme": "dark"}}},
-			{
-				"tool": "update_block",
-				"args": {"block_id": "link", "client_script": {"css": "a { color: red; }"}},
-			},
-		)
+		out = edit(component, "@nav props(theme=dark)", "@link", "  css |", "    a { color: red; }")
 
 		self.assertNotIn("FAILED", out)
 		saved = definition(component.name)
@@ -127,20 +111,14 @@ class TestEditComponent(FrappeTestCase):
 		).insert()
 		before = definition(component.name)
 		for op in (
-			{
-				"tool": "add_block",
-				"args": {"parent_block_id": "nav", "block": {"el": "div", "component": wrapper.name}},
-			},
-			{"tool": "remove_block", "args": {"block_id": "nav"}},
-			{
-				"tool": "add_block",
-				"args": {"parent_block_id": "nav", "block": {"el": "div", "component": component.name}},
-			},
-			{"tool": "generate_page", "args": {}},
+			f"add @nav\n  div use({wrapper.name})",
+			"remove @nav",
+			f"add @nav\n  div use({component.name})",
+			"generate_page",
 		):
 			self.assertTrue(edit(component, op).startswith("FAILED"))
 		self.assertEqual(definition(component.name), before)
 
 	def test_unknown_component_fails(self):
-		out = run_edit_component(make_ctx(), {"component_id": "missing", "ops": [{"tool": "remove_block"}]})
+		out = run_edit_component(make_ctx(), {"component_id": "missing", "ops": "remove @nav"})
 		self.assertTrue(out.startswith("FAILED"))

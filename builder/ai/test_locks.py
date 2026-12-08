@@ -1,10 +1,10 @@
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import locks
 
 
-class TestLocks(FrappeTestCase):
+class TestLocks(IntegrationTestCase):
 	def setUp(self):
 		self.key = f"builder_ai_test_lock:{frappe.generate_hash(length=8)}"
 

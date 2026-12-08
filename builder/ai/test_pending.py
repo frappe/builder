@@ -3,9 +3,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
-from builder.ai.agent import pending
+from builder.ai.agent import loop, pending
+from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.pending import PendingAction
+from builder.ai.agent.registry import Tool, ToolRegistry
 from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
@@ -36,15 +39,17 @@ def drop_doctype(doctype: str) -> None:
 	frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
 
 
-class TestRequestConfirmation(FrappeTestCase):
+class TestRequestConfirmation(IntegrationTestCase):
 	def test_persists_the_turns_steps_and_trace_on_the_card(self):
 		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
 		ctx = SimpleNamespace(
 			session_id=session.name,
-			timeline=lambda: [{"id": 0, "kind": "tool", "tool": "generate_page", "status": "done"}],
+			events=SimpleNamespace(
+				timeline=[{"id": 0, "kind": "tool", "tool": "generate_page", "status": "done"}],
+				emit=lambda *args, **kwargs: None,
+			),
 			trace=[{"round": 0, "tools": [{"name": "generate_page", "args": "{}"}], "text": ""}],
 			loop_model="openrouter/test-model",
-			emit=lambda *args, **kwargs: None,
 		)
 
 		pending.request_confirmation(ctx, "create_doctype", "Create it?", {"name": "X", "fields": [1]})
@@ -58,7 +63,7 @@ class TestRequestConfirmation(FrappeTestCase):
 		self.assertEqual(meta["debug"]["trace"][0]["tools"][0]["name"], "generate_page")
 
 
-class TestApplyPendingAction(FrappeTestCase):
+class TestApplyPendingAction(IntegrationTestCase):
 	def test_a_website_manager_cannot_apply_what_desk_would_refuse(self):
 		promoted = {
 			"email": "bob-seeded@example.com",
@@ -105,7 +110,7 @@ class TestApplyPendingAction(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Web Form", {"doc_type": "User", "login_required": 0}))
 
 
-class TestProposals(FrappeTestCase):
+class TestProposals(IntegrationTestCase):
 	def test_a_website_manager_is_told_what_they_cannot_do(self):
 		with self.set_user(user_with_role("Website Manager")):
 			declined = [
@@ -133,7 +138,7 @@ class TestProposals(FrappeTestCase):
 		self.assertIsNone(missing)
 
 
-class TestChatPrivacy(FrappeTestCase):
+class TestChatPrivacy(IntegrationTestCase):
 	def chat(self, user, page):
 		with self.set_user(user):
 			session = AISession.create({"page": page})
@@ -182,3 +187,60 @@ class TestChatPrivacy(FrappeTestCase):
 			frappe.delete_doc("Builder Page", page)
 
 		self.assertFalse(frappe.db.exists("Builder AI Session", session))
+
+
+CALLS = []
+
+
+def describe(ctx, args: dict):
+	if not args["what"]:
+		return "DECLINED: nothing to delete."
+	return None if args.get("now") else PendingAction(f"Delete {args['what']}?", args)
+
+
+def delete(ctx, args: dict) -> str:
+	CALLS.append(args)
+	return f"deleted {args['what']}"
+
+
+class TestToolsThatNeedApproval(UnitTestCase):
+	"""Bob's turn shows the card from needs_approval, and Apply runs the handler once."""
+
+	def setUp(self):
+		tool = Tool(
+			name="app_delete",
+			side="terminal",
+			description="d",
+			parameters={},
+			handler=delete,
+			needs_approval=describe,
+		)
+		registry = ToolRegistry()
+		registry.register(tool)
+		self.turn = SimpleNamespace(registry=registry, workspace=None, skill_missing=lambda tool: None)
+		patcher = patch.object(pending, "build_default_registry", return_value=registry)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		CALLS.clear()
+
+	def call(self, args: dict):
+		with patch.object(loop, "request_confirmation") as request:
+			return AgentRunner.handle_terminal(
+				self.turn, {"tool_name": "app_delete", "args": args}
+			), request.call_args
+
+	def test_bob_turn_asks_declines_or_runs_as_needs_approval_says(self):
+		self.assertEqual(
+			self.call({"what": "it"}), (None, ((self.turn, "app_delete", "Delete it?", {"what": "it"}),))
+		)
+		self.assertTrue(self.call({"what": ""})[0].startswith("DECLINED"))
+		self.assertEqual(CALLS, [])
+		self.assertEqual(self.call({"what": "it", "now": True}), ("deleted it", None))
+
+	def test_apply_runs_the_handler_once(self):
+		self.assertEqual(pending.apply_pending_action("app_delete", {"what": "it"}), "deleted it")
+		self.assertEqual(CALLS, [{"what": "it"}])
+
+	def test_an_unknown_kind_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			pending.apply_pending_action("not_registered", {})

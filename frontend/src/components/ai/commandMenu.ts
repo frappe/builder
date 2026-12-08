@@ -17,6 +17,8 @@ export type MenuItem = {
 	submenu?: boolean;
 	theme?: "red";
 	group?: string;
+	/** stays listed whatever the filter, like the way to add what the filter didn't find */
+	pinned?: boolean;
 	run: () => MenuStep | Promise<MenuStep>;
 };
 
@@ -39,19 +41,30 @@ export type MenuStep = MenuLevel | "stay" | "back" | { back: number } | void;
 
 export type CommandMenu = ReturnType<typeof useCommandMenu>;
 
+/** progress is a wait the menu can't hurry, like a sign-in being approved elsewhere */
+export type NoteTone = "info" | "error" | "progress";
+
 /** The "/" menu over the composer. Typing "/" lists the commands; a command can open
  * levels of its own, and the composer text filters whichever list is showing. */
 export function useCommandMenu(prompt: Ref<string>) {
 	const stack = shallowRef<MenuLevel[]>([]);
 	const items = shallowRef<MenuItem[]>([]);
 	const note = ref("");
-	const noteIsError = ref(false);
+	const noteTone = ref<NoteTone>("info");
 	const busy = ref(false);
 	const activeIndex = ref(0);
 	const dismissed = ref(false);
 	let stopLevel: (() => void) | void;
 
+	// the command list as a level of its own: every menu leads back to it, so Back always
+	// has somewhere to go, even from a menu opened straight from a button
+	const root: MenuLevel = {
+		title: "Commands",
+		items: () => commandItems({ name: "", arg: "", hasArg: false }),
+	};
+
 	const level = computed(() => stack.value.at(-1) ?? null);
+	const atRoot = computed(() => level.value === root);
 	const typed = computed(() => (stack.value.length ? null : parseSlash(prompt.value)));
 	const rootItems = computed(() => (typed.value ? commandItems(typed.value) : []));
 	const visibleItems = computed(() =>
@@ -74,6 +87,14 @@ export function useCommandMenu(prompt: Ref<string>) {
 		await enter();
 	}
 
+	/** A button's menu: a second click closes it, and another button's menu takes its place
+	 * instead of stacking on it. The button sits in the composer, so clicking it never dismisses. */
+	async function toggle(next: MenuLevel) {
+		const showing = stack.value[0]?.title === next.title;
+		if (stack.value.length) close();
+		if (!showing) await open(next);
+	}
+
 	async function replace(next: MenuLevel) {
 		stack.value = [...stack.value.slice(0, -1), next];
 		await enter();
@@ -81,9 +102,10 @@ export function useCommandMenu(prompt: Ref<string>) {
 
 	async function back(levels = 1) {
 		// close() needs the stack intact to know a level held the composer
-		if (stack.value.length <= levels) return close();
+		if (atRoot.value) return close();
 		stopLevel?.();
-		stack.value = stack.value.slice(0, -levels);
+		const rest = stack.value.slice(0, -levels);
+		stack.value = rest.length ? rest : [root];
 		await enter();
 	}
 
@@ -96,6 +118,12 @@ export function useCommandMenu(prompt: Ref<string>) {
 		stack.value = [];
 		items.value = [];
 		note.value = "";
+	}
+
+	/** A click away from the composer: a level closes, and a typed "/" command keeps its text. */
+	function dismiss() {
+		if (level.value) close();
+		else dismissed.value = true;
 	}
 
 	async function enter() {
@@ -115,7 +143,7 @@ export function useCommandMenu(prompt: Ref<string>) {
 			const loaded = await current.items();
 			if (level.value === current) items.value = loaded;
 		} catch (error) {
-			setNote(getErrorMessage(error, "Could not load this list"), true);
+			setNote(getErrorMessage(error, "Could not load this list"), "error");
 		} finally {
 			busy.value = false;
 		}
@@ -140,15 +168,15 @@ export function useCommandMenu(prompt: Ref<string>) {
 			else if (next) await open(next);
 			else close();
 		} catch (error) {
-			setNote(getErrorMessage(error, "That didn't work"), true);
+			setNote(getErrorMessage(error, "That didn't work"), "error");
 		} finally {
 			busy.value = false;
 		}
 	}
 
-	function setNote(text: string, isError = false) {
+	function setNote(text: string, tone: NoteTone = "info") {
 		note.value = text;
-		noteIsError.value = isError;
+		noteTone.value = tone;
 	}
 
 	/** Composer keys while the menu is open. Returns true when the menu took the key. */
@@ -177,17 +205,21 @@ export function useCommandMenu(prompt: Ref<string>) {
 
 	const menu = {
 		stack,
+		root,
 		level,
+		atRoot,
 		visibleItems,
 		note,
-		noteIsError,
+		noteTone,
 		busy,
 		activeIndex,
 		isOpen,
 		open,
+		toggle,
 		replace,
 		back,
 		close,
+		dismiss,
 		reload,
 		choose,
 		submit,
@@ -222,7 +254,9 @@ function commandItems({ name, arg, hasArg }: TypedCommand): MenuItem[] {
 function filterItems(items: MenuItem[], query: string): MenuItem[] {
 	const needle = query.trim().toLowerCase();
 	if (!needle) return items;
-	return items.filter((item) =>
-		`${item.label} ${item.description ?? ""} ${item.group ?? ""}`.toLowerCase().includes(needle),
+	return items.filter(
+		(item) =>
+			item.pinned ||
+			`${item.label} ${item.description ?? ""} ${item.group ?? ""}`.toLowerCase().includes(needle),
 	);
 }

@@ -10,13 +10,22 @@ feeds the result back so the model can read existing code before editing it.
 
 import json
 import logging
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
 
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
+
 logger = frappe.logger("builder.ai.agent.scripts")
 logger.setLevel(logging.INFO)
+
+LIVE_NOTE = (
+	" This is live: the published page runs it now, while block edits wait for Publish, "
+	"so tell the user it is already live."
+)
 
 
 def page_scripts(page_id: str, script_type: str | None = None) -> list[dict]:
@@ -40,7 +49,7 @@ def page_scripts(page_id: str, script_type: str | None = None) -> list[dict]:
 	return [{"script_name": s.name, "script_type": s.script_type, "script": s.script} for s in scripts]
 
 
-def fetch_page_scripts(ctx, args: dict) -> str:
+def fetch_page_scripts(ctx: "AgentRunner", args: dict) -> str:
 	"""Return the scripts attached to ctx.page_id as a JSON string."""
 	if not ctx.page_id:
 		return json.dumps([])
@@ -51,7 +60,7 @@ def fetch_page_scripts(ctx, args: dict) -> str:
 		return json.dumps([])
 
 
-def apply_set_page_script(ctx, args: dict) -> str:
+def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's set_page_script apply (toolDispatch.ts): create
 	the Builder Client Script (model's descriptive name when free) and attach it."""
 	from builder.ai.agent.tree import validate_script
@@ -76,10 +85,10 @@ def apply_set_page_script(ctx, args: dict) -> str:
 	# The created name rides the op back to the canvas (see SCRIPT_TWIN_TOOLS
 	# mirroring in the loop) so its script list / undo tracking pick it up.
 	args["script_name"] = doc.name
-	return f"Created {script_type} script '{doc.name}' and attached it to the page."
+	return f"Created {script_type} script '{doc.name}' and attached it to the page.{LIVE_NOTE}"
 
 
-def apply_attach_page_script(ctx, args: dict) -> str:
+def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's attach_page_script apply: link an EXISTING
 	Builder Client Script doc to this page. Shared on purpose — one doc drives
 	every page attached to it, so the site's behaviour stays editable in one place."""
@@ -103,11 +112,11 @@ def apply_attach_page_script(ctx, args: dict) -> str:
 	return (
 		f"Attached shared {doc.script_type} script '{name}'. It is the SAME doc the other page "
 		"uses — editing it changes every page it is attached to; to diverge later, create a "
-		"copy with set_page_script instead."
+		f"copy with set_page_script instead.{LIVE_NOTE}"
 	)
 
 
-def apply_update_script(ctx, args: dict) -> str:
+def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's update_script apply. Only a script attached to
 	the open page: the turn's revert snapshot covers no other."""
 	from builder.ai.agent.tree import validate_script
@@ -129,25 +138,43 @@ def apply_update_script(ctx, args: dict) -> str:
 	# the published page serves and bumps its cache-busting URL — a bare column
 	# write leaves every published page running the OLD script.
 	doc.save(ignore_permissions=True)
-	return f"Updated script '{name}'."
+	return f"Updated script '{name}'.{LIVE_NOTE}"
+
+
+def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
+	"""Unlink a script from the open page, like the editor's Remove: the doc stays, so
+	other pages using it keep working and the turn's revert can link it back."""
+	name = (args.get("script_name") or "").strip()
+	page = frappe.get_doc("Builder Page", ctx.page_id) if ctx.page_id else None
+	rows = [row for row in (page.get("client_scripts") or []) if row.builder_script == name] if page else []
+	if not rows:
+		return (
+			f"FAILED: script '{name}' is not attached to this page. Call get_page_scripts and use "
+			"its exact script_name."
+		)
+	for row in rows:
+		page.remove(row)
+	page.save(ignore_permissions=True)
+	return f"Removed script '{name}' from this page; the script itself is kept.{LIVE_NOTE}"
+
+
+def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
+	suffix = f": {name}" if name else ""
+	return f"{running} script{suffix}", f"{done} script{suffix}"
 
 
 set_page_script = Tool(
 	name="set_page_script",
+	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="client",
 	handler=apply_set_page_script,  # used by HEADLESS turns only; the editor applies client-side
 	description=(
-		"Create a new JavaScript or CSS client script and attach it to the page. "
-		"Use this to add event listeners, animations, dynamic behaviour, fetch calls, "
-		"or any page-level code that cannot be expressed via block styles alone. "
-		"CSS and JS are SEPARATE scripts: put stylesheet content (reveal/hover classes, "
-		"@keyframes, cursors) in a script_type='CSS' script and behaviour in a "
-		"'JavaScript' one — never inject a <style> tag from JS "
-		"(document.createElement('style') is always wrong; make two calls instead). "
-		"To target an element, in the SAME turn give it a hook — a class (preferred) in "
-		"'classes', or attrs.id for a single unique element — via update_block, and "
-		"select that. Do NOT select by a block's 'ref'/blockId "
-		"(editor handle): it is not in the published DOM and matches nothing on the live page."
+		"Create a JavaScript or CSS script and attach it to the page, for page-level behaviour "
+		"block styles can't express. CSS and JS are SEPARATE scripts: stylesheet content "
+		"(reveal/hover classes, @keyframes) goes in a script_type='CSS' script, never a <style> "
+		"tag built from JS. Target elements by a hook you give them in the same turn (a class, "
+		"or [id=x] for one element) via edit_page, never by a block's @ref: it is not in the "
+		"published DOM."
 	),
 	parameters={
 		"type": "object",
@@ -164,9 +191,8 @@ set_page_script = Tool(
 			"name": {
 				"type": "string",
 				"description": (
-					"A short, descriptive name for the script (2–4 words, Title Case) saying what it "
-					"does — e.g. 'Confetti On Load', 'Mobile Nav Toggle', 'Hero Parallax'. Shown in the "
-					"page's script list. Do NOT use generic names like 'Script' or 'JavaScript'."
+					"What it does, 2-4 words in Title Case ('Mobile Nav Toggle'), shown in the page's "
+					"script list; never a generic 'Script'."
 				),
 			},
 		},
@@ -176,6 +202,7 @@ set_page_script = Tool(
 
 attach_page_script = Tool(
 	name="attach_page_script",
+	label=("Attaching a shared script", "Attached a shared script"),
 	side="client",
 	handler=apply_attach_page_script,  # the loop applies script ops server-side
 	description=(
@@ -204,6 +231,7 @@ attach_page_script = Tool(
 
 update_script = Tool(
 	name="update_script",
+	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="client",
 	handler=apply_update_script,  # the loop applies script ops server-side
 	description=(
@@ -211,7 +239,7 @@ update_script = Tool(
 		"You MUST call get_page_scripts first and copy the exact 'script_name' value "
 		"from that response — do not guess or invent a name. "
 		"Same targeting rule as set_page_script: select by a class/attrs.id hook you add "
-		"via update_block, never by a block's 'ref'/blockId (not in the "
+		"via edit_page, never by a block's @ref/blockId (not in the "
 		"published DOM)."
 	),
 	parameters={
@@ -235,8 +263,32 @@ update_script = Tool(
 	},
 )
 
+detach_page_script = Tool(
+	name="detach_page_script",
+	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
+	side="client",
+	handler=apply_detach_page_script,  # the loop applies script ops server-side
+	description=(
+		"Remove a script from this page, like the editor's Remove action: it stops running here "
+		"and the script doc is kept for any other page using it. This is how a script comes off "
+		"a page; never blank one with update_script. Remove only scripts you added in this chat "
+		"or ones the user named."
+	),
+	parameters={
+		"type": "object",
+		"properties": {
+			"script_name": {
+				"type": "string",
+				"description": "The exact 'script_name' value returned by get_page_scripts. Never invent this value.",
+			},
+		},
+		"required": ["script_name"],
+	},
+)
+
 get_page_scripts = Tool(
 	name="get_page_scripts",
+	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",
 	description=(
 		"Fetch the JavaScript and/or CSS scripts attached to this page. "
@@ -257,4 +309,4 @@ get_page_scripts = Tool(
 	handler=fetch_page_scripts,
 )
 
-TOOLS = [set_page_script, attach_page_script, update_script, get_page_scripts]
+TOOLS = [set_page_script, attach_page_script, update_script, detach_page_script, get_page_scripts]

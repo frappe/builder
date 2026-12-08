@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.builder.tests.plugin_fixtures import INSTALLATION_DOCTYPE, drop_installations
 from builder.plugins.constants import DEFAULT_HUB_URL, PROTOCOL_VERSION
@@ -21,7 +21,7 @@ from builder.plugins.hub import (
 from builder.plugins.package import ValidatedPackage
 
 
-class TestReadRelease(FrappeTestCase):
+class TestReadRelease(UnitTestCase):
 	def test_refuses_a_newer_protocol_before_the_download(self):
 		release = {
 			"version": "1.0.0",
@@ -35,7 +35,7 @@ class TestReadRelease(FrappeTestCase):
 		self.assertRaises(frappe.ValidationError, read_release, "acme/installing", release)
 
 
-def start_local_hub(test_case: FrappeTestCase, status: int = 200, headers: dict | None = None) -> str:
+def start_local_hub(test_case: UnitTestCase, status: int = 200, headers: dict | None = None) -> str:
 	"""A Hub on this machine that answers every GET the same way. Answers with its URL."""
 	body = b'{"message": {"ok": 1}}'
 
@@ -58,7 +58,7 @@ def start_local_hub(test_case: FrappeTestCase, status: int = 200, headers: dict 
 	return f"http://127.0.0.1:{server.server_port}"
 
 
-class TestHubAddresses(FrappeTestCase):
+class TestHubAddresses(UnitTestCase):
 	"""A Hub URL or a package URL must not reach an internal service."""
 
 	def developer_mode(self, enabled: bool):
@@ -91,7 +91,7 @@ class TestHubAddresses(FrappeTestCase):
 			self.assertRaises(frappe.PermissionError, hub_get, hub_url, "get_catalog", {})
 
 
-class TestHubInstallation(FrappeTestCase):
+class TestHubInstallation(IntegrationTestCase):
 	plugin = "acme/hub-install"
 	hub = "https://hub.example.com"
 
@@ -117,7 +117,7 @@ class TestHubInstallation(FrappeTestCase):
 			status="Published",
 		)
 		package = ValidatedPackage(
-			manifest={"label": "Hub install", "description": ""}, files={"main.js": b""}
+			manifest={"label": "Hub install", "description": "", "version": "1.0.0"}, files={"main.js": b""}
 		)
 
 		apply_release(doc, self.hub, release, package)

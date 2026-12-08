@@ -1,9 +1,9 @@
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.lucide import kebab, lucide_svg
 
 
-class TestLucide(FrappeTestCase):
+class TestLucide(UnitTestCase):
 	def test_bakes_a_wrapper_filling_svg(self):
 		svg = lucide_svg("play")
 

@@ -10,10 +10,14 @@ reachable — a missing Chromium must never fail the turn."""
 import base64
 import html
 import logging
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 logger = frappe.logger("builder.ai.agent.preview")
 logger.setLevel(logging.INFO)
@@ -21,11 +25,9 @@ logger.setLevel(logging.INFO)
 MAX_PREVIEWS_PER_TURN = 2  # hard cost bound — a screenshot loop can't run away
 MAX_IMAGE_VIEWS_PER_TURN = 3
 MAX_IMAGE_BYTES = 3 * 1024 * 1024  # mirrors BlockCodec.validate_image_data's cap
-VIEWPORT_WIDTHS = {"desktop": 1280, "tablet": 768, "mobile": 390}
+VIEWPORTS = {"desktop": (1280, 900), "tablet": (768, 1024), "mobile": (390, 844)}
 COLOR_SCHEMES = ("light", "dark")
-# The viewport we capture into. Chromium screenshots the viewport, not the
-# document, so this has to clear a whole generated page — they run 2500-6000px.
-# Whatever the page doesn't fill is blank, and gets trimmed off below.
+# The tallest document captured; generated pages run 2500-6000px.
 CAPTURE_HEIGHT = 8000
 # One attached image per this many pixels of page. NOT one tall image: a vision
 # model shrinks an image to fit its longest edge (~1568px), so a single
@@ -36,11 +38,140 @@ TILE_HEIGHT = 2000
 MAX_TILES = 3
 
 
-def render_page_image(page, viewport: str = "desktop", color_scheme: str | None = None) -> bytes:
-	from builder.html_preview_image import render
+MAX_CONTRAST_LINES = 20
+# light then dark on one render: the root's data-prefers-color-scheme flips light-dark() tokens
+CONTRAST_CHECK = r"""() => {
+  const parse = (c) => {
+    let m = c.match(/^rgba?\(([^)]+)\)/);
+    if (m) { const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat); return {r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1}; }
+    m = c.match(/^color\(srgb ([^)]+)\)/);
+    if (m) { const p = m[1].split(/[\s\/]+/).filter(Boolean).map(parseFloat); return {r: p[0] * 255, g: p[1] * 255, b: p[2] * 255, a: p.length > 3 ? p[3] : 1}; }
+    return null;
+  };
+  const over = (top, under) => ({r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1});
+  const lum = (c) => [c.r, c.g, c.b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const hex = (c) => '#' + [c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+  const behind = (el, dark) => {
+    const layers = [];
+    for (let n = el; n; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (cs.backgroundImage !== 'none') return null;
+      const c = parse(cs.backgroundColor);
+      if (c && c.a > 0) { layers.push(c); if (c.a >= 1) break; }
+    }
+    let out = layers.length && layers[layers.length - 1].a >= 1 ? layers.pop() : (dark ? {r: 18, g: 18, b: 18, a: 1} : {r: 255, g: 255, b: 255, a: 1});
+    while (layers.length) out = over(layers.pop(), out);
+    return out;
+  };
+  const items = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    if (['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+    const text = own || (['INPUT', 'TEXTAREA'].includes(el.tagName) ? (el.value || el.placeholder || '').trim() : '');
+    if (!text) continue;
+    const box = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+    if (box.width < 1 || box.height < 1 || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+    items.push({el, text: text.slice(0, 60), tag: el.tagName.toLowerCase()});
+  }
+  const measure = (dark) => items.map(({el}) => {
+    const cs = getComputedStyle(el); let fg = parse(cs.color); const bg = behind(el, dark);
+    if (!fg || !bg || fg.a === 0) return null;
+    const own = cs.color;
+    if (fg.a < 1) fg = over(fg, bg);
+    const [a, b] = [lum(fg), lum(bg)];
+    const size = parseFloat(cs.fontSize); const large = size >= 24 || (parseInt(cs.fontWeight) >= 700 && size >= 18.66);
+    return {own, fg: hex(fg), bg: hex(bg), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10, need: large ? 3 : 4.5};
+  });
+  // a transition would hand back the old theme's colour for its first frame
+  const still = document.createElement('style');
+  still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+  document.head.appendChild(still);
+  const root = document.documentElement; const before = root.getAttribute('data-prefers-color-scheme');
+  root.setAttribute('data-prefers-color-scheme', 'light'); const light = measure(false);
+  root.setAttribute('data-prefers-color-scheme', 'dark'); const dark = measure(true);
+  if (before === null) root.removeAttribute('data-prefers-color-scheme'); else root.setAttribute('data-prefers-color-scheme', before);
+  still.remove();
+  const seen = new Set(); const out = [];
+  items.forEach((item, i) => {
+    for (const [scheme, m, other] of [['light', light[i], dark[i]], ['dark', dark[i], light[i]]]) {
+      if (!m || m.ratio >= m.need) continue;
+      const key = [scheme, item.text, m.fg, m.bg].join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({scheme, text: item.text, tag: item.tag, fg: m.fg, bg: m.bg, ratio: m.ratio, fgFixed: !!other && other.own === m.own, bgFixed: !!other && other.bg === m.bg});
+    }
+  });
+  return out;
+}"""
 
-	markup = page.get_preview_html(color_scheme=color_scheme)
-	return render(markup, width=VIEWPORT_WIDTHS[viewport], height=CAPTURE_HEIGHT)
+
+def render_page_image(page, viewport: str = "desktop", color_scheme: str | None = None) -> bytes:
+	return render_markup_image(page.get_preview_html(color_scheme=color_scheme), viewport)
+
+
+def render_markup_image(markup: str, viewport: str = "desktop") -> bytes:
+	from builder.html_preview_image import render_full_page
+
+	width, height = VIEWPORTS[viewport]
+	return render_full_page(markup, width=width, height=height, max_height=CAPTURE_HEIGHT)
+
+
+def capture_with_contrast(markup: str, viewport: str) -> tuple[bytes, list[dict] | None]:
+	"""The screenshot, plus the text it leaves unreadable in light or dark mode; None
+	when that couldn't be measured."""
+	from builder.html_preview_image import evaluate, render_full_page
+
+	width, height = VIEWPORTS[viewport]
+	found = {}
+
+	def inspect(page):
+		try:
+			found["rows"] = evaluate(page, CONTRAST_CHECK)
+		except Exception:
+			logger.warning("preview_page: contrast check failed", exc_info=True)
+
+	image = render_full_page(markup, width=width, height=height, max_height=CAPTURE_HEIGHT, inspect=inspect)
+	return image, found.get("rows")
+
+
+def contrast_note(rows: list[dict] | None) -> str:
+	"""The measured unreadable text, for the model to fix. Dark mode counts only when
+	visitors can get it: the site follows their theme unless auto dark mode is off."""
+	if rows and frappe.db.get_single_value("Builder Settings", "disable_auto_dark_mode"):
+		rows = [row for row in rows if row["scheme"] == "light"]
+	if not rows:
+		return ""
+	lines = [contrast_line(row) for row in rows[:MAX_CONTRAST_LINES]]
+	if len(rows) > MAX_CONTRAST_LINES:
+		lines.append(f"- and {len(rows) - MAX_CONTRAST_LINES} more")
+	return (
+		"\n\nUnreadable text, measured on this render in light and dark mode (visitors get the one "
+		"their device uses):\n" + "\n".join(lines) + "\nA colour that stays fixed next to one that "
+		"changes with the theme is the cause: give the text and the background behind it both "
+		"tokens (a dark block is background on the ink token, text on the paper token), or keep "
+		"both fixed. Fix these before you finish. This list already covers both themes, so a "
+		"dark capture isn't needed to find them; keep a preview to confirm the fix."
+	)
+
+
+def contrast_line(row: dict) -> str:
+	def side(fixed: bool) -> str:
+		return "stays fixed" if fixed else "changes with the theme"
+
+	return (
+		f'- {row["scheme"]} mode, {row["tag"]} "{row["text"]}": text {row["fg"]} {side(row["fgFixed"])}, '
+		f"background {row['bg']} {side(row['bgFixed'])} ({row['ratio']}:1)"
+	)
+
+
+def page_error(page, error: Exception) -> str:
+	"""The page raised before any screenshot: the same error its visitors get, so say it."""
+	from builder.ai.agent.tools.data import ScriptError
+
+	return (
+		"FAILED: the page itself fails to render, so its visitors get the error below too. Fix "
+		f"it, then preview again.\n{ScriptError(error, page.page_data_script)}"
+	)
 
 
 # How far a pixel may drift from the background before it counts as content. The
@@ -97,7 +228,7 @@ def refresh_page_thumbnail(page) -> None:
 	)
 
 
-def attach_to_model(ctx, page, image: bytes, variant: str) -> tuple[int, bool]:
+def attach_to_model(ctx: "AgentRunner", page, image: bytes, variant: str) -> tuple[int, bool]:
 	"""Attach the page as a run of readable screenfuls, top to bottom. Returns
 	(tiles attached, whether they cover the whole page)."""
 	try:
@@ -121,7 +252,7 @@ def attach_to_model(ctx, page, image: bytes, variant: str) -> tuple[int, bool]:
 	return attached, complete and attached == len(tiles)
 
 
-def run_preview_page(ctx, args: dict) -> str:
+def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 	from builder.ai.agent.tools.query import resolve_page_reference
 
 	page_id = ctx.page_id
@@ -133,13 +264,18 @@ def run_preview_page(ctx, args: dict) -> str:
 		return "FAILED: no page in context — open or create a page first."
 	if ctx.preview_count >= MAX_PREVIEWS_PER_TURN:
 		return "Preview limit reached for this turn — proceed with what you have."
-	ctx.preview_count += 1
 	page = frappe.get_doc("Builder Page", page_id)
-	viewport = args.get("viewport") if args.get("viewport") in VIEWPORT_WIDTHS else "desktop"
+	viewport = args.get("viewport") if args.get("viewport") in VIEWPORTS else "desktop"
 	color_scheme = args.get("color_scheme") if args.get("color_scheme") in COLOR_SCHEMES else "light"
 	variant = f"{viewport}, {color_scheme} mode"
 	try:
-		image = render_page_image(page, viewport, color_scheme)
+		markup = page.get_preview_html(color_scheme=color_scheme)
+	except Exception as error:
+		logger.warning("preview_page: %s failed to render", page_id, exc_info=True)
+		return page_error(page, error)
+	ctx.preview_count += 1
+	try:
+		image, unreadable = capture_with_contrast(markup, viewport)
 	except Exception:
 		logger.warning("preview_page: render failed for %s", page_id, exc_info=True)
 		return (
@@ -147,6 +283,7 @@ def run_preview_page(ctx, args: dict) -> str:
 			"Continue without the visual check — do not retry."
 		)
 	refresh_page_thumbnail(page)
+	note = contrast_note(unreadable) if page_id == ctx.page_id else ""
 	# A text-only model can't receive the image — attaching it kills the whole turn
 	# (OpenRouter: "No endpoints found that support image input"). The screenshot
 	# still refreshed the page thumbnail above; just skip the visual review.
@@ -156,7 +293,7 @@ def run_preview_page(ctx, args: dict) -> str:
 		return (
 			"Screenshot saved as the page's thumbnail, but your selected model can't view "
 			"images — skip the visual check and continue."
-		)
+		) + note
 	attached, complete = attach_to_model(ctx, page, image, variant)
 	if not attached:
 		return "Screenshot captured but too large to attach for review — finish up."
@@ -185,27 +322,29 @@ def run_preview_page(ctx, args: dict) -> str:
 		"that resolves here (a real Google Fonts name or an installed User Font). Stale "
 		"chrome: an embedded component still showing its default content (a breadcrumb "
 		"reading 'Home', another product's name in the nav); override the instance's "
-		"children (update_block on its child_of refs) so it names this page. Orphaned "
+		"children (edit_page on its instance refs) so it names this page. Orphaned "
 		"content: an empty styled box with its intended content stacked outside it means "
-		"children landed as siblings of their container; move_block them into it.\n"
+		"children landed as siblings of their container; `move` them into it.\n"
 		"2. Generated look, six yes/no checks: (a) is the signature move visible? (b) are "
 		"sections structurally distinct (widths, grids, densities), not one centred column "
 		"with background swaps? (c) does the largest text read at least ~3.5x the body size? "
 		"(d) are photos treated (scrim, duotone, knockout, frame) rather than plain "
 		"rectangles? (e) does the page look like the brief's named concept? (f) is it free of "
-		"the AI tells in your instructions (an eyebrow over every heading, gradient headline "
-		"text, stock phrases, invented stats or testimonials, an icon tile on every item)?\n"
-		"Fix failures with surgical edits on the specific blocks (update_block, update_blocks, "
+		"AI tells (an eyebrow over every heading, gradient headline text, purple-to-pink "
+		"gradients, glassmorphism or glowing blobs, an icon tile on every item, the same "
+		"rounded card on everything, stock phrases, invented stats or testimonials)?\n"
+		"Fix failures with surgical edits on the specific blocks (edit_page, "
 		"set_page_script), never by regenerating the page. If a fix changes layout or "
 		"structure, spend your remaining preview confirming it landed before you summarize. "
 		"Motion and hover are invisible in a static screenshot; don't chase them here. If "
 		"two or more checks still fail after your fixes, say so honestly in your summary. "
 		"Don't describe the screenshot to the user."
-	)
+	) + note
 
 
 preview_page = Tool(
 	name="preview_page",
+	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
 	handler=run_preview_page,
 	description=(
@@ -220,7 +359,8 @@ preview_page = Tool(
 		"exact values. If the renderer is unavailable, continue without it. Pick "
 		"viewport and color_scheme to check the case you changed: a mobile fix at mobile, "
 		"a dark-mode change in dark. Never report a mobile or dark-mode change as done "
-		"from a desktop light capture."
+		"from a desktop light capture. Every capture also measures text against the colour "
+		"behind it in light and dark mode and lists what's unreadable."
 	),
 	parameters={
 		"type": "object",
@@ -231,7 +371,7 @@ preview_page = Tool(
 			},
 			"viewport": {
 				"type": "string",
-				"enum": list(VIEWPORT_WIDTHS),
+				"enum": list(VIEWPORTS),
 				"description": "Screen width to render at: desktop (1280px, default), tablet (768px) or mobile (390px).",
 			},
 			"color_scheme": {
@@ -300,17 +440,17 @@ def render_block_images(sources: dict[str, str]) -> list[dict] | None:
 		try:
 			image = render(image_view_html(src), width=1024, height=768)
 		except Exception:
-			logger.warning("read_block: image render failed for %s", src[:200], exc_info=True)
+			logger.warning("read_page: image render failed for %s", src[:200], exc_info=True)
 			return None
 		data_url = "data:image/webp;base64," + base64.b64encode(image).decode()
 		attachments.append({"caption": f"The block's {label}, on a grey backdrop:", "data_url": data_url})
 	return attachments
 
 
-def attach_block_images(ctx, block: dict) -> str:
+def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
 	"""Render an image block's picture, and its dark-mode variant, for the model to
 	look at. Goes through the page renderer, so SVG, data: and remote images work
-	too. Returns a line for the read_block result saying what was attached."""
+	too. Returns a line for the read_page result saying what was attached."""
 	from builder.ai.models import ModelRegistry
 
 	attributes = block.get("attributes") or {}
