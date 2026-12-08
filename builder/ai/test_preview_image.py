@@ -3,13 +3,13 @@ import sys
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.tools.preview import render_page_image
 from builder.html_preview_image import render_full_page
 
 
-class TestRenderPageImage(FrappeTestCase):
+class TestRenderPageImage(UnitTestCase):
 	def test_renders_from_a_real_viewport_size(self):
 		page = Mock()
 		page.get_preview_html.return_value = "<p>Hi</p>"
@@ -20,7 +20,7 @@ class TestRenderPageImage(FrappeTestCase):
 		render.assert_called_once_with("<p>Hi</p>", width=390, height=844, max_height=8000)
 
 
-class TestFullPageCapture(FrappeTestCase):
+class TestFullPageCapture(UnitTestCase):
 	def setUp(self):
 		super().setUp()
 		self.generator = Mock(_devtools_url=None, _chromium_process=None)
@@ -106,7 +106,7 @@ class TestFullPageCapture(FrappeTestCase):
 		render.assert_called_once_with("<p>Hi</p>", width=390, height=8000)
 
 
-class TestPreviewPageErrors(FrappeTestCase):
+class TestPreviewPageErrors(IntegrationTestCase):
 	def test_a_page_that_raises_says_why_instead_of_blaming_the_renderer(self):
 		import frappe
 

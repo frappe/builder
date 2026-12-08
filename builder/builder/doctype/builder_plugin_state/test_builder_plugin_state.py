@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder.tests.plugin_fixtures import (
 	TEST_ROLE,
@@ -16,7 +16,7 @@ from builder.plugins.state import STATE_DOCTYPE, get_state, set_state, unset_sta
 PLUGIN = "acme/remembers"
 
 
-class TestPluginState(FrappeTestCase):
+class TestPluginState(IntegrationTestCase):
 	"""One user's drawer for one plugin."""
 
 	def setUp(self):

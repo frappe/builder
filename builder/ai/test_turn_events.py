@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
@@ -14,7 +14,7 @@ from builder.ai.session import AISession
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
 
-class TestTurnEvents(FrappeTestCase):
+class TestTurnEvents(UnitTestCase):
 	def setUp(self):
 		self.sent = []
 
@@ -79,8 +79,11 @@ class TestTurnEvents(FrappeTestCase):
 		self.assertEqual(events.raw_text, "")
 
 
-class TestTurnEventsInATurn(FrappeTestCase):
+class TestTurnEventsInATurn(IntegrationTestCase):
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
 		self.session_id = AISession.create({"page": self.page}).name
@@ -142,7 +145,7 @@ class TestTurnEventsInATurn(FrappeTestCase):
 		self.assertEqual(AISession.live_turn(self.session_id), {})
 
 
-class TestLiveTurn(FrappeTestCase):
+class TestLiveTurn(UnitTestCase):
 	"""What a chat that reloads mid-turn reads: saved at most every LIVE_SAVE_SECONDS."""
 
 	def setUp(self):
@@ -205,7 +208,7 @@ class TestLiveTurn(FrappeTestCase):
 		self.assertEqual(self.sent[-1]["text"], "Look at the hero")
 
 
-class TestStepLabels(FrappeTestCase):
+class TestStepLabels(IntegrationTestCase):
 	def test_every_tool_the_loop_runs_as_a_step_has_a_line_in_the_users_words(self):
 		registry = build_default_registry()
 		as_steps = [registry.get(name) for name in registry.names()]

@@ -5,7 +5,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.clone_onboarding import (
 	CLONE_USER,
@@ -25,7 +25,7 @@ SERVICE = "builder.clone_onboarding.call_service"
 SESSION = "builder.clone_onboarding.public_session"
 
 
-class CloneTestCase(FrappeTestCase):
+class CloneTestCase(IntegrationTestCase):
 	def setUp(self):
 		frappe.db.set_default(STATE_KEY, "")
 		# the module commits so the service can use the key mid-request; the class rollback must still undo it
@@ -80,14 +80,14 @@ class TestCloneStatus(CloneTestCase):
 		disable_clone_user()
 
 
-class TestConfirmCloneRequest(FrappeTestCase):
+class TestConfirmCloneRequest(UnitTestCase):
 	def test_a_nonce_confirms_once(self):
 		frappe.cache.set_value(nonce_key("abc"), 1)
 		self.assertTrue(confirm_clone_request("abc"))
 		self.assertFalse(confirm_clone_request("abc"))
 
 
-class TestCallService(FrappeTestCase):
+class TestCallService(UnitTestCase):
 	def service(self, status: int, body: dict) -> MagicMock:
 		response = MagicMock(status_code=status)
 		response.json.return_value = body

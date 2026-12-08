@@ -1,4 +1,4 @@
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.edits import EditScript, composition_notes
 from builder.ai.agent.tree import ComponentTree, WorkingTree
@@ -21,7 +21,7 @@ def page():
 	}
 
 
-class TestEditScript(FrappeTestCase):
+class TestEditScript(UnitTestCase):
 	def setUp(self):
 		self.tree = WorkingTree(page())
 
@@ -138,7 +138,7 @@ class TestEditScript(FrappeTestCase):
 		self.assertIn("<svg", self.tree.resolve("title1234")["innerHTML"])
 
 
-class TestCompositionNotes(FrappeTestCase):
+class TestCompositionNotes(IntegrationTestCase):
 	def test_flags_a_section_written_again_as_an_empty_copy(self):
 		hero = {
 			"blockId": "hero1234",
@@ -220,7 +220,7 @@ class TestCompositionNotes(FrappeTestCase):
 		self.assertEqual(composition_notes(root), "")
 
 
-class TestClosingReply(FrappeTestCase):
+class TestClosingReply(UnitTestCase):
 	def reply(self, ops, results):
 		from builder.ai.agent.loop import AgentRunner
 
