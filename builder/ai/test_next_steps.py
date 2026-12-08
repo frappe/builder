@@ -50,7 +50,11 @@ class TestNextStepsInATurn(IntegrationTestCase):
 
 		reply = iter([chunk(content=piece) for piece in pieces] + [chunk(finish_reason="stop")])
 		runner = AgentRunner(
-			"tidy the page", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+			"tidy the page",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(self.page)),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete_with_tools", lambda *a, **k: reply),

@@ -31,7 +31,7 @@ class TestTurnEvents(UnitTestCase):
 		self.assertEqual(self.sent[0]["page_id"], "page-open")
 
 	def test_a_turn_on_the_open_page_names_no_page(self):
-		workspace = PageWorkspace("page-open")
+		workspace = PageWorkspace(page_home("page-open"))
 		events = TurnEvents("Administrator", None, workspace.channel, workspace.event_tags)
 		with self.record():
 			events.emit("progress", message="Thinking")
@@ -90,7 +90,7 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 
 	def runner(self) -> AgentRunner:
 		return AgentRunner(
-			"read it", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+			"read it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
 		)
 
 	def turn(self, *rounds) -> AgentRunner:
@@ -221,7 +221,7 @@ class TestStepLabels(IntegrationTestCase):
 		tag = frappe.generate_hash(length=6)
 		open_page = make_page("Landing", f"sl-landing-{tag}", [])
 		other = make_page("Contact", f"sl-contact-{tag}", [])
-		ctx = SimpleNamespace(page_id=open_page, workspace=None)
+		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=open_page))
 		read_page = build_default_registry().get("read_page")
 
 		lines = {

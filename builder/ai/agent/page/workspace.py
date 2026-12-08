@@ -11,7 +11,7 @@ from builder.ai.agent.edits import EditScript
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
-from builder.ai.session import page_home
+from builder.ai.session import page_home, page_of
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 if TYPE_CHECKING:
@@ -36,12 +36,24 @@ SNAPSHOT_TOOLS = frozenset(
 )
 
 
+def on_pages(ctx: "AgentRunner") -> bool:
+	"""The `available` of every tool that works on pages: only a PageWorkspace has pages."""
+	return isinstance(ctx.workspace, PageWorkspace)
+
+
 class PageWorkspace(Workspace):
-	def __init__(self, page_id: str, open_page_id: str | None = None, next_builds: list[dict] | None = None):
-		self.page_id = page_id
-		# The page open in the user's editor, where the chat lives. It differs from page_id
-		# only while Bob builds a page the user approved, off screen.
-		self.open_page_id = open_page_id or page_id
+	def __init__(
+		self,
+		home: str,
+		context: dict | None = None,
+		page_id: str | None = None,
+		next_builds: list[dict] | None = None,
+	):
+		super().__init__(home, context)
+		# The page open in the user's editor, where the chat lives. The turn works on it,
+		# unless it builds a page the user approved.
+		self.open_page_id = page_of(home)
+		self.page_id = page_id or self.open_page_id
 		# The page an off-screen turn builds: every event names it, so the chat can show the
 		# whole turn as one line about that page.
 		self.build_page = page_row(page_id) if self.off_screen else None
@@ -66,8 +78,15 @@ class PageWorkspace(Workspace):
 		return self.page_id != self.open_page_id
 
 	@property
-	def channel(self) -> str:
-		return page_home(self.open_page_id)
+	def context_providers(self) -> tuple:
+		from builder.ai.agent.context import AgentContext, ScreenContext
+		from builder.ai.agent.page.context import PageContext
+
+		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
+
+	def is_available(self, tool: "Tool") -> bool:
+		# the client tools change the working page
+		return True
 
 	@property
 	def event_tags(self) -> dict:
@@ -95,6 +114,12 @@ class PageWorkspace(Workspace):
 		self.lock = (key, token)
 		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
 		self.pending_state = capture_page_state(self.page_id)
+
+	def new_page_skill(self, turn: "AgentRunner") -> str:
+		"""The build guide, when the working page is empty."""
+		if not self.page_id or (self.root and self.root.get("children")):
+			return ""
+		return turn.attach_skill("new-page", "For building on this empty page")
 
 	def close(self, turn: "AgentRunner") -> None:
 		if self.lock:

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -255,7 +256,7 @@ def attach_to_model(ctx: "AgentRunner", page, image: bytes, variant: str) -> tup
 def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 	from builder.ai.agent.tools.query import resolve_page_reference
 
-	page_id = ctx.page_id
+	page_id = ctx.workspace.page_id
 	if ref := (args.get("page_id") or "").strip():
 		page_id, why = resolve_page_reference(ref)
 		if page_id is None:
@@ -283,7 +284,7 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 			"Continue without the visual check — do not retry."
 		)
 	refresh_page_thumbnail(page)
-	note = contrast_note(unreadable) if page_id == ctx.page_id else ""
+	note = contrast_note(unreadable) if page_id == ctx.workspace.page_id else ""
 	# A text-only model can't receive the image — attaching it kills the whole turn
 	# (OpenRouter: "No endpoints found that support image input"). The screenshot
 	# still refreshed the page thumbnail above; just skip the visual review.
@@ -306,7 +307,7 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 		extent += " They stop before the end of the page; anything past that you have NOT seen."
 	# A screenshot of ANOTHER page is a reference to study, not a build to review —
 	# the self-review rubric below would send the model off editing blocks it can't reach.
-	if page_id != ctx.page_id:
+	if page_id != ctx.workspace.page_id:
 		return (
 			f"{extent} This is another page of the site, attached as a visual REFERENCE for "
 			"your eyes only. Study its design language — palette, typography, spacing rhythm, "
@@ -346,6 +347,7 @@ preview_page = Tool(
 	name="preview_page",
 	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
+	available=on_pages,
 	handler=run_preview_page,
 	description=(
 		"Render a page's draft to a screenshot attached to you so you can SEE what you "

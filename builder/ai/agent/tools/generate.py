@@ -56,7 +56,7 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> tuple[str, list[dict]]:
 		f"{lead}finish the build: add the page scripts the brief "
 		"calls for (set_page_script), preview_page it and fix what's broken with edit_page, "
 		"preview again only to confirm a layout fix, then finish with a short summary."
-		f"{script_hook_gap_note(ctx.page_id, root)}{composition_notes(root)}{dropped_lines_note(ctx)}\n"
+		f"{script_hook_gap_note(ctx.workspace.page_id, root)}{composition_notes(root)}{dropped_lines_note(ctx)}\n"
 		f"{render_page_context(root, sets=ctx.style_sets)}",
 		ops,
 	)
