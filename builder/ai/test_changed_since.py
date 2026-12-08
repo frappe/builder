@@ -34,7 +34,11 @@ class TestChangedSince(IntegrationTestCase):
 			return model()
 
 		runner = AgentRunner(
-			"go", "m", "k", workspace=PageWorkspace(page_id or self.page), session_id=self.session_id
+			"go",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(page_id or self.page)),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),

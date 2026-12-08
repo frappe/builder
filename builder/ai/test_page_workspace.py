@@ -30,7 +30,9 @@ class TestPageWorkspace(IntegrationTestCase):
 			self.model_calls += 1
 			return model()
 
-		runner = AgentRunner("go", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
@@ -61,7 +63,9 @@ class TestPageWorkspace(IntegrationTestCase):
 				raise error
 			return edit()
 
-		runner = AgentRunner("go", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
@@ -79,7 +83,9 @@ class TestPageWorkspace(IntegrationTestCase):
 		self.assertEqual(metadata["pageId"], self.page)
 
 	def opened(self) -> AgentRunner:
-		runner = AgentRunner("go", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		runner.workspace.open(runner)
 		self.addCleanup(runner.workspace.close, runner)
 		return runner
@@ -111,7 +117,9 @@ class TestPageWorkspace(IntegrationTestCase):
 			raise RuntimeError("model down")
 
 		with patch.object(llm, "complete_with_tools", fail), patch("frappe.publish_realtime"):
-			AgentRunner("go", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id).run()
+			AgentRunner(
+				"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			).run()
 
 		self.assert_page_is_free()
 

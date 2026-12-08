@@ -55,7 +55,8 @@ class TestLazySessions(IntegrationTestCase):
 
 
 class TestChatHomes(IntegrationTestCase):
-	"""A chat lives at a home, such as its page. Every chat of the user opens from any home."""
+	"""A chat lives at a home: its page, or a plugin's home. Every chat of the user opens
+	from any home."""
 
 	def send(self, prompt: str, home: str, session_id: str | None = None, **kwargs):
 		with (
@@ -77,11 +78,14 @@ class TestChatHomes(IntegrationTestCase):
 
 	def test_each_home_opens_its_own_last_chat_and_lists_every_chat(self):
 		first, second = self.make_page(), self.make_page()
-		on_first, on_second = (self.talked_to(page_home(page)) for page in (first, second))
+		on_first, on_second, blog = (
+			self.talked_to(home) for home in (page_home(first), page_home(second), "collection:blog")
+		)
 
 		self.assertEqual(api.get_ai_session(page_home(first))["session_id"], on_first)
 		self.assertEqual(api.get_ai_session(page_home(second))["session_id"], on_second)
-		self.assertTrue({on_first, on_second} <= {row["name"] for row in api.list_ai_sessions()})
+		self.assertEqual(api.get_ai_session("collection:blog")["session_id"], blog)
+		self.assertTrue({on_first, on_second, blog} <= {row["name"] for row in api.list_ai_sessions()})
 
 	def test_a_chat_goes_on_from_any_home_and_moves_there(self):
 		first, second = self.make_page(), self.make_page()
@@ -90,6 +94,23 @@ class TestChatHomes(IntegrationTestCase):
 		self.send("make it blue", page_home(second), chat.name)
 		self.assertEqual(frappe.db.get_value(AISession.DOCTYPE, chat.name, "home"), page_home(second))
 		self.assertEqual(api.get_ai_session(page_home(first), session_id=chat.name)["session_id"], chat.name)
+
+	def test_the_screen_context_goes_with_the_message_and_the_job(self):
+		session_id, enqueue = self.send(
+			"tidy this", page_home(self.make_page()), context={"entry": "hello-world"}
+		)
+
+		self.assertEqual(enqueue.call_args.kwargs["context"], {"entry": "hello-world"})
+		self.assertEqual(AISession.latest_turn_metadata(session_id)["context"], {"entry": "hello-world"})
+
+	def test_a_context_over_the_cap_is_refused_before_anything_is_saved(self):
+		page = self.make_page()
+		chats = frappe.db.count(AISession.DOCTYPE)
+
+		with self.assertRaises(frappe.ValidationError):
+			self.send("tidy this", page_home(page), context={"body": "x" * api.MAX_CONTEXT_CHARS})
+
+		self.assertEqual(frappe.db.count(AISession.DOCTYPE), chats)
 
 	def test_a_home_with_no_workspace_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):

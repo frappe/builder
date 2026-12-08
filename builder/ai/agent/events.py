@@ -3,7 +3,7 @@ with the reply, and the answer text streamed so far.
 
 Realtime event contract (consumed by the frontend). Every event name is
 suffixed with the CHANNEL, the chat's home (Workspace.channel), such as
-`page:<page id>`, or the session id with no workspace, e.g. `ai_chat_stream_<channel>`:
+`page:<page id>` or a plugin's home, e.g. `ai_chat_stream_<channel>`:
 
     ai_chat_progress       {message}
     ai_chat_stream         {chunk, kind?, replace?}  kind="page_blocks" {blocks} → live

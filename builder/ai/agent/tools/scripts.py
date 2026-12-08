@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -50,11 +51,11 @@ def page_scripts(page_id: str, script_type: str | None = None) -> list[dict]:
 
 
 def fetch_page_scripts(ctx: "AgentRunner", args: dict) -> str:
-	"""Return the scripts attached to ctx.page_id as a JSON string."""
-	if not ctx.page_id:
+	"""Return the scripts attached to ctx.workspace.page_id as a JSON string."""
+	if not ctx.workspace.page_id:
 		return json.dumps([])
 	try:
-		return json.dumps(page_scripts(ctx.page_id, args.get("script_type")))
+		return json.dumps(page_scripts(ctx.workspace.page_id, args.get("script_type")))
 	except Exception as e:
 		logger.warning(f"fetch_page_scripts failed: {e}")
 		return json.dumps([])
@@ -65,7 +66,7 @@ def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	the Builder Client Script (model's descriptive name when free) and attach it."""
 	from builder.ai.agent.tree import validate_script
 
-	if not ctx.page_id:
+	if not ctx.workspace.page_id:
 		return "FAILED: no page is open."
 	if (verdict := validate_script(args)) != "Applied.":
 		return verdict
@@ -79,7 +80,7 @@ def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	if name and frappe.db.exists("Builder Client Script", name):
 		name = f"{name}-{frappe.generate_hash(length=5)}"
 	doc = frappe.get_doc({**doc_fields, **({"name": name} if name else {})}).insert(ignore_permissions=True)
-	page = frappe.get_doc("Builder Page", ctx.page_id)
+	page = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 	page.append("client_scripts", {"builder_script": doc.name})
 	page.save(ignore_permissions=True)
 	# The created name rides the op back to the canvas (see SCRIPT_TWIN_TOOLS
@@ -92,7 +93,7 @@ def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Headless twin of the editor's attach_page_script apply: link an EXISTING
 	Builder Client Script doc to this page. Shared on purpose — one doc drives
 	every page attached to it, so the site's behaviour stays editable in one place."""
-	if not ctx.page_id:
+	if not ctx.workspace.page_id:
 		return "FAILED: no page is open."
 	name = (args.get("script_name") or "").strip()
 	if not name or not frappe.db.exists("Builder Client Script", name):
@@ -100,7 +101,7 @@ def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 			f"FAILED: script '{name}' not found — use the exact script name from "
 			"read_page's script listing or get_page_scripts."
 		)
-	page = frappe.get_doc("Builder Page", ctx.page_id)
+	page = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 	doc = frappe.db.get_value("Builder Client Script", name, ["script_type", "script"], as_dict=True)
 	# The content rides the op to the canvas so its script list picks it up.
 	args["script_type"] = doc.script_type
@@ -122,8 +123,8 @@ def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 	from builder.ai.agent.tree import validate_script
 
 	name = (args.get("script_name") or "").strip()
-	attached = {"parent": ctx.page_id, "parenttype": "Builder Page", "builder_script": name}
-	if not (name and ctx.page_id and frappe.db.exists("Builder Page Client Script", attached)):
+	attached = {"parent": ctx.workspace.page_id, "parenttype": "Builder Page", "builder_script": name}
+	if not (name and ctx.workspace.page_id and frappe.db.exists("Builder Page Client Script", attached)):
 		return (
 			f"FAILED: script '{name}' is not attached to this page. Call get_page_scripts and use "
 			"its exact script_name."
@@ -145,7 +146,7 @@ def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Unlink a script from the open page, like the editor's Remove: the doc stays, so
 	other pages using it keep working and the turn's revert can link it back."""
 	name = (args.get("script_name") or "").strip()
-	page = frappe.get_doc("Builder Page", ctx.page_id) if ctx.page_id else None
+	page = frappe.get_doc("Builder Page", ctx.workspace.page_id) if ctx.workspace.page_id else None
 	rows = [row for row in (page.get("client_scripts") or []) if row.builder_script == name] if page else []
 	if not rows:
 		return (
@@ -167,6 +168,7 @@ set_page_script = Tool(
 	name="set_page_script",
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="client",
+	available=on_pages,
 	handler=apply_set_page_script,  # used by HEADLESS turns only; the editor applies client-side
 	description=(
 		"Create a JavaScript or CSS script and attach it to the page, for page-level behaviour "
@@ -204,6 +206,7 @@ attach_page_script = Tool(
 	name="attach_page_script",
 	label=("Attaching a shared script", "Attached a shared script"),
 	side="client",
+	available=on_pages,
 	handler=apply_attach_page_script,  # the loop applies script ops server-side
 	description=(
 		"Attach an EXISTING client script doc (one another page of this site already uses) to "
@@ -233,6 +236,7 @@ update_script = Tool(
 	name="update_script",
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="client",
+	available=on_pages,
 	handler=apply_update_script,  # the loop applies script ops server-side
 	description=(
 		"Replace the source code of an existing page script. "
@@ -267,6 +271,7 @@ detach_page_script = Tool(
 	name="detach_page_script",
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="client",
+	available=on_pages,
 	handler=apply_detach_page_script,  # the loop applies script ops server-side
 	description=(
 		"Remove a script from this page, like the editor's Remove action: it stops running here "
@@ -290,6 +295,7 @@ get_page_scripts = Tool(
 	name="get_page_scripts",
 	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",
+	available=on_pages,
 	description=(
 		"Fetch the JavaScript and/or CSS scripts attached to this page. "
 		"Call this before using update_script so you can read the existing code. "
