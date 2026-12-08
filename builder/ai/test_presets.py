@@ -4,7 +4,7 @@ from importlib import import_module
 from unittest.mock import Mock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 from frappe.utils.password import get_decrypted_password
 
 import builder.ai
@@ -29,7 +29,7 @@ def site_config(cached: dict, files: dict | None = None):
 		yield read_files
 
 
-class TestMigrateWithoutLitellm(FrappeTestCase):
+class TestMigrateWithoutLitellm(UnitTestCase):
 	def test_the_model_upgrade_patch_loads_when_litellm_cannot(self):
 		with fresh_import_without_litellm(
 			"builder.builder.patches.upgrade_ai_models", "builder.ai.presets", "builder.ai.llm"
@@ -56,7 +56,7 @@ def fresh_import_without_litellm(*modules: str):
 		yield
 
 
-class TestSiteProvider(FrappeTestCase):
+class TestSiteProvider(IntegrationTestCase):
 	def setUp(self):
 		# a site with a real key already has the row: the class rollback brings it back
 		names = frappe.get_all("Builder AI Provider", filters={"from_site_config": 1}, pluck="name")
@@ -156,7 +156,7 @@ class TestSiteProvider(FrappeTestCase):
 			self.assertTrue(ai_setup_state()["configured"])
 
 
-class TestSiteAICredits(FrappeTestCase):
+class TestSiteAICredits(UnitTestCase):
 	def test_the_balance_is_read_with_the_site_config_key(self):
 		from builder.ai.api import get_site_ai_credits
 

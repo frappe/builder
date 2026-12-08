@@ -1,4 +1,4 @@
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
@@ -18,7 +18,7 @@ def runner_on(root) -> AgentRunner:
 	return runner
 
 
-class TestSkillBoundTools(FrappeTestCase):
+class TestSkillBoundTools(UnitTestCase):
 	def test_a_skill_bound_tool_is_offered_only_with_its_skill(self):
 		self.assertNotIn("connect_form", offered())
 		self.assertIn("connect_form", offered({"forms-and-data"}))

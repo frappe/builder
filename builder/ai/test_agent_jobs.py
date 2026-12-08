@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
 from builder.ai.agent.loop import run_agent_job
@@ -20,7 +20,7 @@ def chat_session() -> tuple[str, str]:
 	return page, session.insert().name
 
 
-class TestAgentJobs(FrappeTestCase):
+class TestAgentJobs(IntegrationTestCase):
 	def test_queued_jobs_never_carry_the_api_key(self):
 		page, session = chat_session()
 		for queue in (

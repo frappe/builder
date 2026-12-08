@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
@@ -20,7 +20,7 @@ def offered(ctx, skills=("forms-and-data",)):
 	return {s["function"]["name"] for s in registry.schemas(set(skills), registry.unavailable(ctx))}
 
 
-class TestToolAvailability(FrappeTestCase):
+class TestToolAvailability(UnitTestCase):
 	def test_research_needs_an_openrouter_model(self):
 		self.assertIn("research", offered(turn()))
 		self.assertNotIn("research", offered(turn("codex/gpt-x")))
@@ -55,7 +55,7 @@ class TestToolAvailability(FrappeTestCase):
 		self.assertTrue(out.startswith("FAILED: research isn't available"), out)
 
 
-class TestAppTools(FrappeTestCase):
+class TestAppTools(UnitTestCase):
 	"""An app gives Bob its own tools through the builder_agent_tools hook."""
 
 	def test_an_app_gives_bob_tools_through_the_hook(self):

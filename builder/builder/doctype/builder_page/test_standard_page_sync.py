@@ -8,12 +8,12 @@ import tempfile
 import unittest.mock as mock
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.utils import Block
 
 
-class TestStandardPageSync(FrappeTestCase):
+class TestStandardPageSync(IntegrationTestCase):
 	"""Verify that builder_files on disk stay in sync with DB operations.
 
 	Filesystem calls are mocked, so these test which files the sync decides to

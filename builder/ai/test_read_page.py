@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.page.context import FULL_CONTEXT_LIMIT, PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
@@ -17,7 +17,7 @@ from builder.ai.session import page_home
 from builder.utils import Block
 
 
-class TestReadPage(FrappeTestCase):
+class TestReadPage(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -141,7 +141,7 @@ class TestReadPage(FrappeTestCase):
 		self.assertIn("limit reached", run_read_page(ctx, {"page_id": self.page.name}))
 
 
-class TestResolvePageReference(FrappeTestCase):
+class TestResolvePageReference(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -201,7 +201,7 @@ class TestResolvePageReference(FrappeTestCase):
 		self.assertEqual(resolve_page_reference("collide-route")[0], live.name)
 
 
-class TestOpenPageContext(FrappeTestCase):
+class TestOpenPageContext(IntegrationTestCase):
 	def test_names_the_open_page_and_nothing_else(self):
 		from builder.ai.agent.loop import AgentRunner
 
@@ -290,7 +290,7 @@ class TestOpenPageContext(FrappeTestCase):
 		self.assertEqual(AISession.latest_turn_metadata(session_id).get("canvasTheme"), "dark")
 
 
-class TestComponentContract(FrappeTestCase):
+class TestComponentContract(IntegrationTestCase):
 	def test_lists_embedded_component_contracts(self):
 		component_id = frappe.generate_hash(length=12)
 		frappe.get_doc(

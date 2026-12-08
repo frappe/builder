@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
 from builder.ai.agent import next_steps
@@ -14,7 +14,7 @@ REPLY = "Moved the class schedule above the story."
 STEPS = "\n\n<next>Add a booking form that saves entries</next>\n<next>Show prices beside each class</next>"
 
 
-class TestSplitNextSteps(FrappeTestCase):
+class TestSplitNextSteps(UnitTestCase):
 	def test_takes_the_steps_off_the_reply(self):
 		text, steps = next_steps.split(REPLY + STEPS)
 
@@ -33,7 +33,7 @@ class TestSplitNextSteps(FrappeTestCase):
 		self.assertEqual(next_steps.split(REPLY), (REPLY, []))
 
 
-class TestNextStepsInATurn(FrappeTestCase):
+class TestNextStepsInATurn(IntegrationTestCase):
 	"""The steps never reach the chat as text: the stream stops short of them, and the
 	saved reply carries them as metadata the chat shows as buttons."""
 

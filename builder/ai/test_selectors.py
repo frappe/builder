@@ -1,4 +1,4 @@
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.selectors import design_digest, find_block, walk_blocks
 
@@ -22,7 +22,7 @@ PAGE = {
 }
 
 
-class TestWalking(FrappeTestCase):
+class TestWalking(UnitTestCase):
 	def test_yields_every_block_with_its_depth(self):
 		self.assertEqual(
 			[(b["blockId"], d) for b, d in walk_blocks(PAGE)],
@@ -69,7 +69,7 @@ STYLED_PAGE = {
 }
 
 
-class TestDesignDigest(FrappeTestCase):
+class TestDesignDigest(UnitTestCase):
 	def test_counts_fonts_colors_and_radii_across_the_tree(self):
 		digest = design_digest(STYLED_PAGE)
 

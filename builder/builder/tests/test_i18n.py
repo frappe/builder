@@ -5,14 +5,14 @@ from unittest.mock import patch
 import frappe
 from babel.messages.extract import DEFAULT_KEYWORDS, extract_from_dir
 from frappe.gettext.translate import get_method_map
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.www._builder import get_boot
 
 FRONTEND_SRC = os.path.join("frontend", "src")
 
 
-class TestI18n(FrappeTestCase):
+class TestI18n(UnitTestCase):
 	def test_frontend_strings_are_extractable(self):
 		expected_locations = {
 			"You do not have permission to access this page": {"frontend/src/router.ts"},

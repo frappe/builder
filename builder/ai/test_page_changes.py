@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm, locks
 from builder.ai.agent.edits import EditScript
@@ -72,7 +72,7 @@ class ScriptedModel:
 		return iter([chunk(tool_calls=calls, finish_reason="tool_calls")])
 
 
-class TestPageChanges(FrappeTestCase):
+class TestPageChanges(IntegrationTestCase):
 	def setUp(self):
 		self.open_page = make_page("Home", "mp-home", [heading("homehead1", "Welcome")], folder="")
 		self.other = make_page(
@@ -180,11 +180,14 @@ class TestPageChanges(FrappeTestCase):
 		self.assertIn("taken meanwhile", results[0]["detail"])
 
 
-class TestPageChangesInATurn(FrappeTestCase):
-	"""A turn checkpoints (commits) as it goes, so its pages outlive the test: every
-	route is unique to the run."""
+class TestPageChangesInATurn(IntegrationTestCase):
+	"""A turn commits every round (AgentRunner.checkpoint). The commit is patched out so the
+	class rollback removes what the turns write; until then rows stay, so routes are unique."""
 
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		self.tag = frappe.generate_hash(length=6)
 		self.open_page = make_page("Home", f"mpt-home-{self.tag}", [heading("homehead2", "Welcome")])
 		self.other = make_page("About", f"mpt-about-{self.tag}", [heading("abouthead2", "About us")])

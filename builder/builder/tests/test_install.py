@@ -1,5 +1,5 @@
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.install import (
 	WEBSITE_SIDEBAR_ITEM,
@@ -9,7 +9,7 @@ from builder.install import (
 )
 
 
-class TestWebsiteSidebar(FrappeTestCase):
+class TestWebsiteSidebar(IntegrationTestCase):
 	def setUp(self):
 		if not has_sidebar_layers():
 			self.skipTest("Sidebar layers need Frappe v17")

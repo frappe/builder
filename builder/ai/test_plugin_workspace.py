@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
@@ -37,7 +37,7 @@ def hooks(hook, *args, **kwargs):
 	return real_get_hooks(hook, *args, **kwargs)
 
 
-class TestPluginWorkspace(FrappeTestCase):
+class TestPluginWorkspace(IntegrationTestCase):
 	def runner(self, workspace) -> AgentRunner:
 		return AgentRunner("hi", model="m", api_key="k", workspace=workspace)
 
@@ -92,6 +92,8 @@ class TestPluginWorkspace(FrappeTestCase):
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
 			patch.object(AgentRunner, "maybe_name_session"),
+			# the turn commits every round; patched out so the test's rollback removes the chat
+			patch.object(frappe.db, "commit"),
 		):
 			runner.run()
 

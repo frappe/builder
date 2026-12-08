@@ -2,12 +2,12 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 PAGE_CACHE_KEY = "website_page::test-client-script-page"
 
 
-class TestBuilderClientScript(FrappeTestCase):
+class TestBuilderClientScript(IntegrationTestCase):
 	def test_saving_a_script_clears_the_pages_that_link_it(self):
 		script = frappe.get_doc(
 			{"doctype": "Builder Client Script", "script_type": "CSS", "script": ".a { color: red; }"}

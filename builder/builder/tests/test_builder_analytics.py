@@ -1,12 +1,12 @@
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder_analytics import CLICK_FIELDS, VIEW_FIELDS, DuckDBConnection, setup_table
 
 TEST_TABLE = "test_snapshot"
 
 
-class TestBuilderAnalytics(FrappeTestCase):
+class TestBuilderAnalytics(IntegrationTestCase):
 	def tearDown(self):
 		with DuckDBConnection() as db:
 			db.execute(f"DROP TABLE IF EXISTS {TEST_TABLE}")

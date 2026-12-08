@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder.tests.plugin_fixtures import (
 	INSTALLATION_DOCTYPE,
@@ -13,7 +13,7 @@ from builder.builder.tests.plugin_fixtures import (
 from builder.plugins.development import install_dev_plugin, remove_dev_plugin
 
 
-class TestDevPlugin(FrappeTestCase):
+class TestDevPlugin(IntegrationTestCase):
 	def setUp(self):
 		self.plugin = "acme/development"
 		drop_installations(self.plugin)
