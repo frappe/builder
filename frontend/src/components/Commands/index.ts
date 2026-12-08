@@ -237,16 +237,6 @@ commands.register({
 });
 
 commands.register({
-	name: "search-blocks",
-	title: __("Search Blocks"),
-	icon: "lucide-search",
-	group: "General",
-	inPalette: false,
-	keys: { combo: "Mod+Shift+F", description: __("Search Blocks") },
-	action: () => (builderStore.showSearchBlock = true),
-});
-
-commands.register({
 	name: "focus-property-search",
 	title: __("Focus Property Search"),
 	icon: "lucide-search",

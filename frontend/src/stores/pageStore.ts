@@ -136,7 +136,8 @@ const usePageStore = defineStore("pageStore", {
 					if (!componentStore.fetchingComponent.size) {
 						this.settingPage = false;
 						// the detached preview raises this tab by this name
-						if (!editorDemo && router.currentRoute.value.name === "builder") window.name = `editor-${pageName}`;
+						if (!editorDemo && router.currentRoute.value.name === "builder")
+							window.name = `editor-${pageName}`;
 						clearInterval(interval);
 						// detect pinned component instances whose live component drifted
 						componentStore.refreshComponentUpdates();
@@ -352,9 +353,11 @@ const usePageStore = defineStore("pageStore", {
 			}
 			// Optimistically update in-place so reactive bindings stay consistent
 			this.activePage[key] = value;
-			return webPages.setValue.submit({
-				name: this.activePage.name as string,
-				[key]: value,
+			const name = this.activePage.name;
+			return webPages.setValue.submit({ name: name as string, [key]: value }).then((page: BuilderPage) => {
+				// a write mirrored from elsewhere is checked against this, so the page's own writes keep it current
+				if (this.activePage?.name === name && page?.modified) this.activePage.modified = page.modified;
+				return page;
 			});
 		},
 

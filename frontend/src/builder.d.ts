@@ -109,6 +109,7 @@ declare type LeftSidebarTabOption =
 	| "Layers"
 	| "Assets"
 	| "Code"
+	| "Search"
 	| "Chat"
 	| "variables"
 	| (string & {});

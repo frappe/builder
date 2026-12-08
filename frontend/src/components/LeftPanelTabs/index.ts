@@ -3,6 +3,7 @@ import AssetsTab from "@/components/LeftPanelTabs/AssetsTab.vue";
 import BlocksTab from "@/components/LeftPanelTabs/BlocksTab.vue";
 import CodeTab from "@/components/LeftPanelTabs/CodeTab.vue";
 import LayersTab from "@/components/LeftPanelTabs/LayersTab.vue";
+import { openSearchPanel, SEARCH_TAB } from "@/components/Search/searchPanel";
 import useBuilderStore from "@/stores/builderStore";
 import { createRegistry, type RegistryItem } from "@/utils/createRegistry";
 import type { KeyboardShortcutCombo } from "frappe-ui";
@@ -57,6 +58,19 @@ leftPanelTabs.register({
 	icon: "lucide-box",
 	component: AssetsTab,
 	shortcut: "Mod+Shift+A",
+});
+
+leftPanelTabs.register({
+	name: SEARCH_TAB,
+	// clicking a result selects its block, and the results must stay in view
+	keepOpenOnSelection: true,
+	label: __("Search"),
+	icon: "lucide-search",
+	component: defineAsyncComponent(() => import("@/components/Search/SearchPanel.vue")),
+	shortcut: "Mod+Shift+F",
+	lazy: true,
+	// opens the tab itself, so a second press while it's open still focuses the Find input
+	action: openSearchPanel,
 });
 
 leftPanelTabs.register({

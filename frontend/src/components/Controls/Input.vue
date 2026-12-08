@@ -181,12 +181,12 @@ const commitBeforeSave = ($event: KeyboardEvent) => {
 	if (target.value !== String(data.value ?? "")) emit("update:modelValue", target.value);
 };
 
+// select() also focuses, so an input that lost focus before its timer ran would take it back, and two
+// inputs focused in one go would keep taking it from each other
 const handleFocus = ($event: Event) => {
 	if (props.selectOnFocus && !props.disabled && props.type !== "checkbox") {
 		const target = $event.target as HTMLInputElement;
-		setTimeout(() => {
-			target.select();
-		}, 0);
+		setTimeout(() => document.activeElement === target && target.select());
 	}
 };
 </script>
