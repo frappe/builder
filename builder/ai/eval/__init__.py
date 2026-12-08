@@ -154,9 +154,9 @@ class ScenarioRun:
 		return page
 
 	def run_turn(self, page):
-		from builder.ai.session import AISession
+		from builder.ai.session import AISession, page_home
 
-		session = AISession.create({"page": page.name}, self.model)
+		session = AISession.create({"home": page_home(page.name)}, self.model)
 		runner = self.send(session, page, self.scenario.prompt)
 		if self.scenario.follow_up:
 			self.first_reply = self.final_reply(session.name)

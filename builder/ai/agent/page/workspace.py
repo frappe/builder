@@ -11,6 +11,7 @@ from builder.ai.agent.edits import EditScript
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
+from builder.ai.session import page_home
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 if TYPE_CHECKING:
@@ -66,7 +67,7 @@ class PageWorkspace(Workspace):
 
 	@property
 	def channel(self) -> str:
-		return self.open_page_id
+		return page_home(self.open_page_id)
 
 	@property
 	def event_tags(self) -> dict:
@@ -76,7 +77,7 @@ class PageWorkspace(Workspace):
 	def emit_to_canvas(self, turn: "AgentRunner", suffix: str, **kwargs) -> None:
 		"""Canvas events reach the editor of the page they change, which is not the chat's
 		while Bob builds a page off screen: the user's canvas never shows it."""
-		turn.events.emit(suffix, channel=self.page_id, page_id=self.page_id, **kwargs)
+		turn.events.emit(suffix, channel=page_home(self.page_id), page_id=self.page_id, **kwargs)
 
 	@property
 	def root(self) -> dict | None:

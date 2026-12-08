@@ -19,7 +19,7 @@ from builder.ai.discovery import Discovery
 from builder.ai.llm import Effort, resolve_api_key, settings_api_key
 from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
 from builder.ai.presets import get_credits_url, get_site_ai_key
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_of
 from builder.utils import has_page_write
 
 logger = frappe.logger("builder.ai.api")
@@ -30,7 +30,7 @@ logger.setLevel(logging.INFO)
 @has_page_write()
 def run(
 	prompt: str,
-	page_id: str,
+	home: str,
 	model: str | None = None,
 	session_id: str | None = None,
 	selected_block_ids: list | None = None,
@@ -40,12 +40,16 @@ def run(
 	canvas_theme: str | None = None,
 	effort: str | None = None,
 ):
-	"""Single entry point: run the agent for one user turn of the in-editor chat.
+	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
+	"page:<id>" in the editor.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
 	accepted ops to the canvas.
 	"""
-	logger.info(f"run: page_id={page_id}, model={model}, session_id={session_id}")
+	logger.info(f"run: home={home}, model={model}, session_id={session_id}")
+	page_id = page_of(home)
+	if not page_id:
+		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
 
 	attached = TurnImages.from_request(images)
 	canvas_theme = canvas_theme if canvas_theme in ("light", "dark") else None
@@ -60,11 +64,11 @@ def run(
 	attached.save()
 
 	if not session_id:
-		session_id = AISession.create({"page": page_id}, model).name
+		session_id = AISession.create({"home": home}, model).name
 
 	if session_id:
-		session = AISession.get(session_id, page_id=page_id)
-		session.move_to(page_id)
+		session = AISession.get(session_id)
+		session.move_to(home)
 		# each message keeps the page it was sent from, since a chat goes on across pages
 		msg_meta: dict = {"selectedBlockContext": selected_block_context or [], "page": page_row(page_id)}
 		if canvas_theme:
@@ -181,9 +185,7 @@ def confirm_page_changes(msg, meta: dict, skip: list | None = None) -> dict:
 		frappe.throw(_("Bob is still working. Apply this once the current reply is done."))
 	outcome, pages = apply_page_changes(meta.get("payload") or {}, skip)
 	AISession.answer_card(msg.name, "action_applied", {**meta, "results": pages})
-	# the pages it changed list this chat, so opening one of them carries on here
 	changed = [p["page_id"] for p in pages if p["status"] in ("created", "changed")]
-	AISession(frappe.get_doc(AISession.DOCTYPE, msg.session)).add_pages(*changed)
 	# how the card left each page, so the next turn there tells the user's later edits from these
 	AISession.try_append_message(
 		msg.session,
@@ -233,9 +235,10 @@ def queue_page_build(session_id: str, builds: list[dict], user: str | None = Non
 
 def continue_session(session_id: str, prompt: str, page_id: str | None = None, **job) -> bool:
 	"""Queue a turn the server starts itself, on the session's model and effort. The
-	chat stays on the session's page; `page_id` is the page that turn works on."""
+	chat stays at its home; `page_id` is the page that turn works on."""
 	try:
-		open_page, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["page", "selected_model"])
+		home, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["home", "selected_model"])
+		open_page = page_of(home)
 		if not open_page:
 			return False
 		resolved_model = ModelRegistry.get_default(model or "openrouter")
@@ -303,7 +306,7 @@ def cancel(session_id: str):
 	# (the run crashed, timed out, or never started), tell the panel directly —
 	# otherwise "Cancelling…" spins forever.
 	if not locks.held(locks.session_key(session_id)):
-		channel = frappe.db.get_value("Builder AI Session", session_id, "page") or session_id
+		channel = frappe.db.get_value(AISession.DOCTYPE, session_id, "home")
 		frappe.publish_realtime(
 			f"{EVENT_PREFIX}_error_{channel}",
 			{"session_id": session_id, "message": "That run is no longer active."},
@@ -563,23 +566,24 @@ def finish_codex_login(redirect_url: str):
 
 @frappe.whitelist()
 @has_page_write()
-def get_ai_session(page_id: str, model: str | None = None, session_id: str | None = None):
-	"""One page can hold several parallel chat sessions. With `session_id` this loads
-	that specific session; without it, the page's most recently used one. Reading
-	never creates a session: a page nobody has chatted on gets a blank one, and
-	`run` creates the session with the chat's first message."""
-	if not page_id or page_id == "new" or not frappe.db.exists("Builder Page", page_id):
-		return blank_session(page_id, model)
+def get_ai_session(home: str, model: str | None = None, session_id: str | None = None):
+	"""With `session_id` this loads that chat, from any home: chats are global. Without
+	it, the most recently used chat that lives at the home. Reading never creates a
+	session: a home with no chat gets a blank one, and `run` creates the session with the
+	chat's first message."""
+	page_id = page_of(home)
+	if not (page_id and frappe.db.exists("Builder Page", page_id)):
+		return blank_session(home, model)
 
-	if not (session_id and AISession.can_open(session_id, page_id)):
-		session_id = AISession.last_used(AISession.on_page(page_id))
+	if not (session_id and AISession.can_open(session_id)):
+		session_id = AISession.last_used({"home": home, "session_user": frappe.session.user})
 	if not session_id:
-		return blank_session(page_id, model)
-	session = AISession.get(session_id, page_id=page_id)
+		return blank_session(home, model)
+	session = AISession.get(session_id)
 	is_running = AISession.is_session_running(session.name)
 	return {
 		"session_id": session.name,
-		"page_id": session.page,
+		"home": session.home,
 		"selected_model": session.selected_model,
 		"last_task_type": session.last_task_type,
 		"messages": session.get_messages(),
@@ -589,10 +593,10 @@ def get_ai_session(page_id: str, model: str | None = None, session_id: str | Non
 	}
 
 
-def blank_session(page_id: str, model: str | None) -> dict:
+def blank_session(home: str, model: str | None) -> dict:
 	return {
 		"session_id": "",
-		"page_id": page_id,
+		"home": home,
 		"selected_model": model or "",
 		"last_task_type": None,
 		"messages": [],
@@ -603,13 +607,11 @@ def blank_session(page_id: str, model: str | None) -> dict:
 
 @frappe.whitelist()
 @has_page_write()
-def list_page_ai_sessions(page_id: str, limit: int = 20):
-	"""This page's chat sessions for the current user — powers the session switcher."""
-	if not page_id or page_id == "new":
-		return []
+def list_ai_sessions(limit: int = 20):
+	"""The current user's chats, from every home. Powers the session switcher."""
 	rows = frappe.get_all(
 		AISession.DOCTYPE,
-		filters={**AISession.on_page(page_id), "status": "Active"},
+		filters={"session_user": frappe.session.user, "status": "Active"},
 		fields=["name", "title", "last_interaction_on"],
 		order_by="last_interaction_on desc",
 		limit=min(int(limit), 50),

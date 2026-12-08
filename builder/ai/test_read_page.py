@@ -273,7 +273,7 @@ class TestOpenPageContext(IntegrationTestCase):
 	def test_resume_recovers_the_latest_theme(self):
 		from builder.ai.session import AISession
 
-		session = AISession.create({"page": None})
+		session = AISession.create({"home": "dashboard"})
 		session_id = session._doc.name
 		for theme in ("light", "dark"):
 			AISession.try_append_message(session_id, "user", "hi", metadata={"canvasTheme": theme})

@@ -10,7 +10,7 @@ from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner, CancelledError
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.api import get_ai_session
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
 
@@ -86,7 +86,7 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 
 	def runner(self) -> AgentRunner:
 		return AgentRunner(
@@ -128,7 +128,7 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 		def complete(*args, **kwargs):
 			# the second model call comes after the read step: the user reloads here
 			if model.rounds == ["Done."]:
-				seen.append(get_ai_session(self.page, session_id=self.session_id))
+				seen.append(get_ai_session(page_home(self.page), session_id=self.session_id))
 			return model(*args, **kwargs)
 
 		runner = self.runner()
@@ -141,7 +141,7 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 
 		self.assertTrue(seen[0]["is_running"])
 		self.assertEqual([s.get("summary") for s in seen[0]["live_turn"]["steps"]], ["Read block: <h1>"])
-		self.assertEqual(get_ai_session(self.page, session_id=self.session_id)["live_turn"], {})
+		self.assertEqual(get_ai_session(page_home(self.page), session_id=self.session_id)["live_turn"], {})
 		self.assertEqual(AISession.live_turn(self.session_id), {})
 
 

@@ -6,6 +6,7 @@ from frappe.tests import IntegrationTestCase
 from builder.ai import api
 from builder.ai.agent.loop import run_agent_job
 from builder.ai.models import ModelRegistry
+from builder.ai.session import page_home
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
 
 SECRET = "sk-or-secret"
@@ -13,7 +14,9 @@ SECRET = "sk-or-secret"
 
 def chat_session() -> tuple[str, str]:
 	page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Bob job"}).insert().name
-	session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator", "page": page})
+	session = frappe.get_doc(
+		{"doctype": "Builder AI Session", "session_user": "Administrator", "home": page_home(page)}
+	)
 	return page, session.insert().name
 
 
@@ -21,7 +24,7 @@ class TestAgentJobs(IntegrationTestCase):
 	def test_queued_jobs_never_carry_the_api_key(self):
 		page, session = chat_session()
 		for queue in (
-			lambda: api.run("hi", page, model=MODEL["name"]),
+			lambda: api.run("hi", page_home(page), model=MODEL["name"]),
 			lambda: api.resume_after_action(session, "Applied."),
 		):
 			with (
@@ -41,7 +44,7 @@ class TestAgentJobs(IntegrationTestCase):
 			patch("builder.ai.api.resolve_api_key", return_value=SECRET),
 			patch("frappe.enqueue") as enqueue,
 		):
-			api.run("hi", page, model=MODEL["name"], session_id=session, effort="xhigh")
+			api.run("hi", page_home(page), model=MODEL["name"], session_id=session, effort="xhigh")
 			api.resume_after_action(session, "Applied.")
 
 		self.assertEqual(
@@ -56,7 +59,7 @@ class TestAgentJobs(IntegrationTestCase):
 			patch("frappe.enqueue"),
 			patch("builder.ai.api.capture") as capture,
 		):
-			api.run("hi", page, model=MODEL["name"], session_id=session)
+			api.run("hi", page_home(page), model=MODEL["name"], session_id=session)
 			api.resume_after_action(session, "Applied.")
 
 		capture.assert_called_once_with("builder_ai_used", "builder")
