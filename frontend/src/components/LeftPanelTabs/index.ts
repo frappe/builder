@@ -92,6 +92,7 @@ leftPanelTabs.register({
 	icon: "lucide-sparkle",
 	// the panel brings its own markdown, yaml and sanitiser stack, so it waits to be opened
 	component: defineAsyncComponent(() => import("@/components/BuilderAIChatPanel.vue")),
+	props: () => ({ onPage: true }),
 	shortcut: "Mod+Shift+O",
 	// the composer's controls and the chat bubbles stop fitting below this
 	minWidth: 300,
