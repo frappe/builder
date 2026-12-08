@@ -55,11 +55,13 @@ export function useCanvasHistory(source: Ref<Block>, selectedBlockIds: Ref<Set<s
 		resume: resumeSelectionWatcher,
 	} = pausableFilter();
 
+	// while paused the watcher doesn't track the tree, so a batch of writes isn't one deep walk per write
+	const suspended = ref(false);
 	const {
 		ignoreUpdates: ignoreBlockUpdates,
 		ignorePrevAsyncUpdates: ignorePrevAsyncBlockUpdates,
 		stop: stopBlockWatcher,
-	} = watchIgnorable(source, commit, {
+	} = watchIgnorable(() => (suspended.value ? null : source.value), commit, {
 		deep: true,
 		flush: "sync",
 		eventFilter: blockWatcherFilter,
@@ -197,12 +199,16 @@ export function useCanvasHistory(source: Ref<Block>, selectedBlockIds: Ref<Set<s
 	function pause() {
 		pauseBlockWatcher();
 		pauseSelectionWatcher();
+		suspended.value = true;
 		const pauseId = generateId() as PauseId;
 		pauseIdSet.add(pauseId);
 		return pauseId as PauseId;
 	}
 
 	function resumeTracking() {
+		// tracks the tree again while the filter still drops the callback: what was written while
+		// paused is recorded by commitNow or the next edit, never by a debounced commit
+		suspended.value = false;
 		resumeBlockWatcher();
 		resumeSelectionWatcher();
 	}
@@ -242,6 +248,8 @@ export function useCanvasHistory(source: Ref<Block>, selectedBlockIds: Ref<Set<s
 		flush: commit,
 		canUndo,
 		canRedo,
+		// the state the canvas is in, as the next undo records it
+		current: () => last.value,
 		lastUndoAt: () => undoStack.value[0]?.at ?? 0,
 		lastRedoAt: () => redoStack.value[0]?.at ?? 0,
 		dispose,
