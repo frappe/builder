@@ -55,8 +55,8 @@ class TestLazySessions(IntegrationTestCase):
 
 
 class TestChatHomes(IntegrationTestCase):
-	"""A chat lives at a home: its page, or a plugin's home. Every chat of the user opens
-	from any home."""
+	"""A chat lives at a home: its page, the dashboard, or a plugin's home. Every chat of the
+	user opens from any home."""
 
 	def send(self, prompt: str, home: str, session_id: str | None = None, **kwargs):
 		with (
@@ -70,6 +70,34 @@ class TestChatHomes(IntegrationTestCase):
 
 	def make_page(self) -> str:
 		return frappe.get_doc({"doctype": "Builder Page", "page_title": "Any Page"}).insert().name
+
+	def test_a_dashboard_message_starts_a_chat_with_no_page(self):
+		session_id, enqueue = self.send("make a blog collection", "dashboard")
+
+		self.assertEqual(frappe.db.get_value(AISession.DOCTYPE, session_id, "home"), "dashboard")
+		self.assertEqual(enqueue.call_args.kwargs["home"], "dashboard")
+		self.assertEqual(api.get_ai_session("dashboard")["session_id"], session_id)
+		self.assertIn(session_id, [row["name"] for row in api.list_ai_sessions()])
+
+	def test_a_page_chat_goes_on_in_the_dashboard(self):
+		chat = AISession.create({"home": page_home(self.make_page())})
+
+		self.send("and the next one", "dashboard", chat.name)
+
+		self.assertEqual(frappe.db.get_value(AISession.DOCTYPE, chat.name, "home"), "dashboard")
+
+	def test_a_decided_card_resumes_the_dashboard_chat(self):
+		chat = AISession.create({"home": "dashboard"}, "test/model")
+
+		with (
+			patch.object(api.ModelRegistry, "get_default", return_value="test/model"),
+			patch.object(api, "resolve_api_key", return_value="key"),
+			patch.object(api.frappe, "enqueue") as enqueue,
+		):
+			self.assertTrue(api.resume_after_action(chat.name, "Deleted 3 entries."))
+
+		job = enqueue.call_args.kwargs
+		self.assertEqual((job["home"], job["page_id"]), ("dashboard", None))
 
 	def talked_to(self, home: str) -> str:
 		chat = AISession.create({"home": home})

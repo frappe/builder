@@ -47,8 +47,8 @@ def run(
 	context: dict | None = None,
 ):
 	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
-	"page:<id>" in the editor or a plugin's home. `context` is what the panel says about the
-	user's screen, for the home's workspace.
+	"page:<id>" in the editor, "dashboard" or a plugin's home. `context` is what the panel
+	says about the user's screen, for the home's workspace.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
 	accepted ops to the canvas.

@@ -1,6 +1,8 @@
 """The page a turn works on and changes: its working tree, the page lock, the Revert
 snapshot, and the client ops the model applies to it. Edits to other pages and new
-pages wait for the user's OK on a card at the end of the turn (page_changes.py)."""
+pages wait for the user's OK on a card at the end of the turn (page_changes.py).
+A chat at another home, such as the dashboard or a plugin's screen, starts with no page
+and can take one to work on (take). A plugin's workspace subclasses this one to keep that."""
 
 from typing import TYPE_CHECKING
 
@@ -50,15 +52,19 @@ class PageWorkspace(Workspace):
 		next_builds: list[dict] | None = None,
 	):
 		super().__init__(home, context)
-		# The page open in the user's editor, where the chat lives. The turn works on it,
-		# unless it builds a page the user approved.
+		# The page open in the user's editor, where the chat lives, or None for a chat at
+		# another home. The turn works on it, unless it builds a page the user approved.
 		self.open_page_id = page_of(home)
 		self.page_id = page_id or self.open_page_id
 		# The page an off-screen turn builds: every event names it, so the chat can show the
 		# whole turn as one line about that page.
-		self.build_page = page_row(page_id) if self.off_screen else None
+		self.build_page = page_row(page_id) if page_id and self.off_screen else None
 		# New pages go in the folder of the page open in the editor.
-		folder = frappe.db.get_value("Builder Page", self.open_page_id, "project_folder")
+		folder = (
+			frappe.db.get_value("Builder Page", self.open_page_id, "project_folder")
+			if self.open_page_id
+			else ""
+		)
 		self.page_changes = PageChanges(folder)
 		# New pages the user approved that are still to build, one turn each.
 		self.next_builds = next_builds or []
@@ -85,12 +91,12 @@ class PageWorkspace(Workspace):
 		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
 
 	def is_available(self, tool: "Tool") -> bool:
-		# the client tools change the working page
-		return True
+		# a client tool changes the working page, and a chat off the editor starts with none
+		return tool.side != "client" or bool(self.page_id)
 
 	@property
 	def event_tags(self) -> dict:
-		tags = {"page_id": self.open_page_id}
+		tags = {"page_id": self.open_page_id} if self.open_page_id else {}
 		return {**tags, "build_page": self.build_page} if self.build_page else tags
 
 	def emit_to_canvas(self, turn: "AgentRunner", suffix: str, **kwargs) -> None:
@@ -107,6 +113,8 @@ class PageWorkspace(Workspace):
 		one page, load the tree, and capture the state before any edit for Revert."""
 		from builder.ai import page_writer
 
+		if not self.page_id:
+			return
 		key = locks.page_key(self.page_id)
 		token = locks.acquire(key, turn.effort.lock_ttl)
 		if token is None:
@@ -120,6 +128,27 @@ class PageWorkspace(Workspace):
 		if not self.page_id or (self.root and self.root.get("children")):
 			return ""
 		return turn.attach_skill("new-page", "For building on this empty page")
+
+	def take(self, turn: "AgentRunner", page_id: str) -> str:
+		"""Take a page as the working page of a turn off the editor, and return what the model
+		reads about it. A turn keeps one Revert snapshot, so it takes one page."""
+		from builder.ai.agent.context import AgentContext
+		from builder.ai.agent.page.context import PageContext
+
+		if self.page_id == page_id:
+			return f"'{page_row(page_id)['title']}' is already this turn's working page."
+		if self.page_id:
+			return "FAILED: this turn has its working page. Finish there; the next turn can take another."
+		self.page_id = page_id
+		try:
+			self.open(turn)
+		except TurnBlocked as blocked:
+			self.page_id = None
+			return f"FAILED: {blocked}"
+		# the page's own tools work from here on
+		turn.unavailable_tools = turn.registry.unavailable(turn)
+		parts = (PageContext(self).text(turn), AgentContext(page_id).text(turn))
+		return "\n\n".join(part for part in parts if part)
 
 	def close(self, turn: "AgentRunner") -> None:
 		if self.lock:
@@ -223,6 +252,9 @@ class PageWorkspace(Workspace):
 		# A chat goes on across pages, and a snapshot only restores onto its own.
 		if self.revert_snapshot and not self.build_page:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
+		if self.page_id and not self.open_page_id and not self.build_page:
+			# the next turn off the editor starts with no page again, and is told of this one
+			metadata["workingPage"] = page_row(self.page_id)
 		return metadata
 
 	def after_reply(self, turn: "AgentRunner") -> None:

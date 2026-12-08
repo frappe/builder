@@ -219,6 +219,7 @@ add_to_apps_screen = [
 # adds a kind for its own screens.
 builder_agent_workspaces = {
 	"page": "builder.ai.agent.page.workspace.PageWorkspace",
+	"dashboard": "builder.ai.agent.page.workspace.PageWorkspace",
 }
 
 # Expose method source code through the API discovery endpoints. Safe for open

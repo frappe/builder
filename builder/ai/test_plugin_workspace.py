@@ -5,9 +5,20 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.workspace import Workspace, get_workspace_class
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import ScriptedModel
+
+
+class CollectionWorkspace(PageWorkspace):
+	"""A plugin's workspace with page work, which keeps Bob off other pages."""
+
+	def screen_text(self) -> str:
+		return f"The user is editing the entry '{self.context['entry']}' of the {self.home} collection."
+
+	def is_available(self, tool) -> bool:
+		return tool.name not in ("work_on_page", "edit_other_page") and super().is_available(tool)
 
 
 class NotesWorkspace(Workspace):
@@ -22,7 +33,10 @@ real_get_hooks = frappe.get_hooks
 
 def hooks(hook, *args, **kwargs):
 	if hook == "builder_agent_workspaces":
-		return {"notes": [f"{__name__}.NotesWorkspace"]}
+		return {
+			"notes": [f"{__name__}.NotesWorkspace"],
+			"collection": [f"{__name__}.CollectionWorkspace"],
+		}
 	return real_get_hooks(hook, *args, **kwargs)
 
 
@@ -50,11 +64,27 @@ class TestPluginWorkspace(IntegrationTestCase):
 		self.assertIn('"tab": "drafts"', workspace.screen_text())
 		self.assertEqual(Workspace("notes:1").screen_text(), "")
 
+	def test_a_plugin_page_workspace_starts_with_no_page(self):
+		with patch("frappe.get_hooks", side_effect=hooks):
+			workspace = get_workspace_class("collection:blog")("collection:blog", context={"entry": "hi"})
+
+		self.assertIsInstance(workspace, CollectionWorkspace)
+		self.assertEqual((workspace.channel, workspace.page_id), ("collection:blog", None))
+
+	def test_the_plugin_decides_the_tools_bob_gets(self):
+		plugin = self.runner(CollectionWorkspace("collection:blog"))
+		dashboard = self.runner(PageWorkspace("dashboard"))
+		hidden = plugin.registry.unavailable(plugin)
+		offered = dashboard.registry.unavailable(dashboard)
+
+		self.assertTrue({"work_on_page", "edit_other_page", "edit_page"} <= hidden)
+		self.assertFalse({"work_on_page", "edit_other_page"} & offered)
+
 	def test_a_plugin_with_no_page_work_gets_no_page_tools(self):
 		runner = self.runner(NotesWorkspace("notes:1"))
 		hidden = runner.registry.unavailable(runner)
 
-		page_tools = {"read_page", "create_page", "edit_other_page", "edit_page", "set_page_script"}
+		page_tools = {"read_page", "create_page", "edit_other_page", "work_on_page", "set_page_script"}
 		self.assertTrue(page_tools <= hidden)
 		self.assertFalse({"run_python", "query_records", "remember"} & hidden)
 
@@ -77,5 +107,6 @@ class TestPluginWorkspace(IntegrationTestCase):
 		):
 			runner.run()
 
-		self.assertTrue(any("The user reads their notes." in str(m["content"]) for m in sent[0]))
+		context = next(m["content"] for m in sent[0] if "The user reads their notes." in str(m["content"]))
+		self.assertNotIn("No page is open", context)
 		self.assertEqual(AISession.get(session_id).get_messages()[-1]["content"], "Hello.")

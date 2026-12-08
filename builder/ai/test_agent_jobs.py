@@ -120,3 +120,13 @@ class TestAgentJobs(IntegrationTestCase):
 		workspace_class.return_value.assert_called_once_with(
 			"page:home", context=None, page_id="new-page", next_builds=None
 		)
+
+	def test_a_dashboard_job_gets_a_workspace_with_no_page(self):
+		with (
+			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
+			patch("builder.ai.agent.loop.AgentRunner") as runner,
+		):
+			run_agent_job("hi", MODEL["name"], home="dashboard")
+
+		workspace = runner.call_args.kwargs["workspace"]
+		self.assertEqual((workspace.page_id, workspace.channel), (None, "dashboard"))

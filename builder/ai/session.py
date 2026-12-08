@@ -11,7 +11,7 @@ from builder.ai.attachments import TurnImages
 RECENT_SESSION_SCAN = 20
 
 # A chat's home is the place it lives, as "<kind>:<name>" or a bare "<kind>". Builder has
-# the "page" kind. A plugin adds its own (builder_agent_workspaces hook).
+# the "page" and "dashboard" kinds. A plugin adds its own (builder_agent_workspaces hook).
 PAGE_KIND = "page"
 
 
@@ -196,6 +196,19 @@ class AISession:
 			order_by="creation desc",
 		)
 		return cls.load_metadata(metadata_json)
+
+	@classmethod
+	def last_working_page(cls, session_id: str | None) -> dict | None:
+		"""The page the latest reply of a dashboard chat worked on, if any."""
+		if not session_id:
+			return None
+		metadata_json = frappe.db.get_value(
+			cls.MESSAGE_DOCTYPE,
+			{"session": session_id, "role": "assistant"},
+			"metadata_json",
+			order_by="creation desc",
+		)
+		return cls.load_metadata(metadata_json).get("workingPage")
 
 	@staticmethod
 	def row_to_message(row: dict) -> dict:
