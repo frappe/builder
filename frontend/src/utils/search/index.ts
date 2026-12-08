@@ -1,0 +1,10 @@
+export { SearchDocument, SearchResults } from "./document";
+export { Exclusions } from "./exclusions";
+export type { DocumentOptions, FieldFilter, FieldMatch, SearchOccurrence } from "./document";
+export type { Breakpoint, SearchField } from "./fields";
+export { applyOpsToBlocks, buildOps, invertOp, ReplacePlan } from "./ops";
+export type { ApplyResult, FieldOp } from "./ops";
+export { buildOverview } from "./overview";
+export type { OverviewItem, OverviewSection, OverviewSectionId } from "./overview";
+export { defaultSearchOptions, SearchQuery, snippet } from "./query";
+export type { FieldKind, QueryInput, ReplacementInput, SearchOptions, TextRange } from "./query";

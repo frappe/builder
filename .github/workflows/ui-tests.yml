@@ -109,6 +109,9 @@ jobs:
           bench --site builder.test execute frappe.utils.install.complete_setup_wizard
           bench --site builder.test execute frappe.tests.ui_test_helpers.create_test_user
 
+      - name: Unit Tests
+        run: cd ~/frappe-bench/apps/builder/frontend && yarn test:unit
+
       - name: UI Tests
         run: cd ~/frappe-bench/apps/builder/frontend && yarn test
 
