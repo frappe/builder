@@ -1,13 +1,14 @@
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 from rq.timeouts import JobTimeoutException
 
 from builder.ai import llm
 from builder.ai.agent import clock
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import chunk, heading, make_page, tool_call
@@ -27,7 +28,7 @@ def timeout_wrapped_by_the_provider() -> APIConnectionError:
 		return wrapped
 
 
-class TestTurnClock(FrappeTestCase):
+class TestTurnClock(UnitTestCase):
 	def test_a_round_starts_only_while_the_longest_one_so_far_still_fits(self):
 		turn = TurnClock(600)
 		with patch.object(clock.time, "monotonic", return_value=turn.deadline - 600):
@@ -52,7 +53,7 @@ class TestTurnClock(FrappeTestCase):
 			self.assertRaises(OutOfTime, turn.start_generation)
 
 
-class TestJobTimeout(FrappeTestCase):
+class TestJobTimeout(UnitTestCase):
 	def test_the_jobs_timeout_is_known_however_the_provider_wraps_it(self):
 		self.assertTrue(llm.is_job_timeout(timeout_wrapped_by_the_provider()))
 		self.assertFalse(llm.is_job_timeout(APIConnectionError("connection reset")))
@@ -72,7 +73,7 @@ class TestJobTimeout(FrappeTestCase):
 			self.assertGreaterEqual(effort.turn_budget, 25 * 60)
 
 
-class TestOutOfTimeTurn(FrappeTestCase):
+class TestOutOfTimeTurn(IntegrationTestCase):
 	"""A turn that runs out of time keeps what it did and says how to go on, instead of
 	being killed with the chat left working."""
 
@@ -80,7 +81,9 @@ class TestOutOfTimeTurn(FrappeTestCase):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Atlas", f"turn-clock-{tag}", [heading("tchead", "Remapping")])
 		self.session_id = AISession.create({"page": self.page}).name
-		self.runner = AgentRunner("make it bolder", "m", "k", page_id=self.page, session_id=self.session_id)
+		self.runner = AgentRunner(
+			"make it bolder", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+		)
 
 	def run_turn(self, complete) -> dict:
 		with (

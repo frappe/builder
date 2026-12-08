@@ -1,11 +1,12 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.context import AgentContext, ContextProvider
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
 
@@ -24,9 +25,9 @@ def hooks(hook, *args, **kwargs):
 	return []
 
 
-class TestAgentContext(FrappeTestCase):
+class TestAgentContext(UnitTestCase):
 	def test_apps_add_instructions_for_the_open_page(self):
-		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("page-x"))
 		with patch("frappe.get_hooks", side_effect=hooks):
 			self.assertEqual(AgentContext().text(runner), "Instructions for page-x")
 
@@ -44,7 +45,7 @@ class Fixed(ContextProvider):
 		return self.value
 
 
-class TestContextProviders(FrappeTestCase):
+class TestContextProviders(UnitTestCase):
 	def test_the_context_joins_each_providers_text_in_order(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.loop_model = "m"
@@ -58,7 +59,7 @@ class TestContextProviders(FrappeTestCase):
 EMPTY = {"blockId": "root", "element": "div", "children": []}
 
 
-class TestHomePageNudge(FrappeTestCase):
+class TestHomePageNudge(IntegrationTestCase):
 	"""A site with no home page, whose first page Bob is about to build (each test rolls back)."""
 
 	def setUp(self):
@@ -68,7 +69,11 @@ class TestHomePageNudge(FrappeTestCase):
 
 	def nudge(self, root=EMPTY, registry=None) -> str:
 		runner = AgentRunner(
-			"Build my bakery's site", model="m", api_key="k", page_id="page-x", registry=registry
+			"Build my bakery's site",
+			model="m",
+			api_key="k",
+			workspace=PageWorkspace("page-x"),
+			registry=registry,
 		)
 		runner.workspace.tree = WorkingTree(root)
 		return PageContext(runner.workspace).home_page_text(runner)

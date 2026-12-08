@@ -1,6 +1,6 @@
 import json
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.eval import ScenarioRun
 from builder.ai.eval.measures import PageMeasure, card_measures, is_reflex, reply_measures
@@ -21,7 +21,7 @@ def page(*sections) -> dict:
 	return {"element": "div", "baseStyles": {"backgroundColor": "#F4F0E8"}, "children": list(sections)}
 
 
-class TestPageMeasures(FrappeTestCase):
+class TestPageMeasures(UnitTestCase):
 	def test_counts_a_band_with_only_labels_or_nothing_as_empty(self):
 		root = page(
 			section(LABEL, backgroundColor="#23201C"),
@@ -45,7 +45,7 @@ class TestPageMeasures(FrappeTestCase):
 		self.assertEqual(reply_measures(reply)["process_talk"], 2)
 
 
-class TestCardMeasures(FrappeTestCase):
+class TestCardMeasures(UnitTestCase):
 	def test_counts_colour_questions_and_tiles_on_the_stock_cream(self):
 		ui = [
 			{"kind": "color_input", "colors": [{"label": "Background", "value": "#F5F1E8"}]},
@@ -63,7 +63,7 @@ class TestCardMeasures(FrappeTestCase):
 		self.assertEqual((card["colour_steps"], card["stock_tiles"]), (1, 1))
 
 
-class TestScenarioGates(FrappeTestCase):
+class TestScenarioGates(UnitTestCase):
 	def broke(self, result: dict, **scenario) -> list[str]:
 		run = ScenarioRun(Scenario("s", "p", **scenario), "m", None, "/tmp")
 		return run.broke(result)

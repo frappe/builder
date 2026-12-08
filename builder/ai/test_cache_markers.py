@@ -1,4 +1,4 @@
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import (
 	SYSTEM_CACHE_CONTROL,
@@ -16,7 +16,7 @@ def tool_call_msg():
 	return {"role": "assistant", "content": None, "tool_calls": [{"id": "t1"}]}
 
 
-class TestCacheMarkers(FrappeTestCase):
+class TestCacheMarkers(UnitTestCase):
 	def refresh(self, messages, history_end, prompt):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.history_end_index = history_end

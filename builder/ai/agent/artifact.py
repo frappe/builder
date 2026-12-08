@@ -244,7 +244,7 @@ class PagePreview:
 		sections = [s for s in blocks[0].get("children") or [] if isinstance(s, dict)]
 		if sections:
 			self.step["summary"] = f"Section {len(sections)}: {block_label(sections[-1])}"
-			self.ctx.events.emit("step", **self.step)
+			self.ctx.events.publish_step(self.step)
 
 
 def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dict]:

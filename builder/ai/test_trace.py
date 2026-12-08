@@ -1,11 +1,11 @@
 import json
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 
 
-class TestTraceRedaction(FrappeTestCase):
+class TestTraceRedaction(UnitTestCase):
 	def recorded_args(self, args: dict) -> str:
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.record_round(0, [{"tool_name": "write_page_data_script", "args": args}], "")
@@ -26,7 +26,7 @@ class TestTraceRedaction(FrappeTestCase):
 		self.assertEqual(self.recorded_args(args), json.dumps(args))
 
 
-class TestOutOfRoom(FrappeTestCase):
+class TestOutOfRoom(UnitTestCase):
 	def test_nudges_a_step_that_thought_until_max_tokens(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.finish_reasons = ["length"]

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.desk.form.load import getdoc
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request
 from frappe.website.serve import get_response, get_response_content
 
@@ -70,7 +70,7 @@ def insert_page(route, heading):
 	).insert()
 
 
-class TestBuilderPage(FrappeTestCase):
+class TestBuilderPage(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.page = frappe.get_doc(

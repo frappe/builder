@@ -4,13 +4,13 @@
 import shutil
 import unittest
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.plugins.bob import syntax_error
 
 
 @unittest.skipUnless(shutil.which("node"), "the check runs only where node is installed")
-class TestPluginSyntaxCheck(FrappeTestCase):
+class TestPluginSyntaxCheck(UnitTestCase):
 	def test_valid_code_passes(self):
 		self.assertIsNone(syntax_error("export default { install() {} }"))
 
