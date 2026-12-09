@@ -296,14 +296,16 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			workspace=PageWorkspace("dashboard"),
 			session_id=AISession.create({"home": "dashboard"}).name,
 		)
+		runner.workspace.start(runner)
 		self.addCleanup(lambda: runner.workspace.end(runner))
+		self.assertIn("generate_page", runner.tool_context.held_back)
 
-		context = runner.workspace.take(runner, self.other)
-		second = runner.workspace.take(runner, self.open_page)
+		context = runner.workspace.take(runner.tool_context, self.other)
+		second = runner.workspace.take(runner.tool_context, self.open_page)
 
 		self.assertIn(f"id {self.other}", context)
 		self.assertIn("outside the editor", context)
-		self.assertNotIn("generate_page", runner.tool_context.unavailable_tools)
+		self.assertNotIn("generate_page", runner.tool_context.held_back)
 		self.assertIn("FAILED", second)
 		self.assertEqual(runner.workspace.page_id, self.other)
 

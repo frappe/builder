@@ -33,14 +33,13 @@ class TestToolAvailability(UnitTestCase):
 		self.assertNotIn("connect_form", tools)
 		self.assertIn("write_page_data_script", tools)
 
-	def test_a_chat_with_no_page_gets_no_canvas_tools(self):
-		tools = offered(turn(page_id=None))
+	def test_a_chat_with_no_page_holds_back_the_canvas_tools_but_keeps_their_schemas(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner.workspace.start(runner)
 
-		self.assertIn("generate_page", offered(turn()))
-		self.assertNotIn("generate_page", tools)
-		self.assertNotIn("edit_page", tools)
-		self.assertIn("create_page", tools)
-		self.assertIn("edit_other_page", tools)
+		self.assertEqual(offered(turn(page_id=None)), offered(turn()) | {"work_on_page"})
+		out = runner.run_op({"tool_name": "edit_page", "args": {"ops": "@a {color:red}"}})
+		self.assertTrue(out.startswith("FAILED: this turn has no working page yet"), out)
 
 	def test_only_a_dashboard_chat_takes_a_working_page(self):
 		self.assertIn("work_on_page", offered(turn(page_id=None)))

@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import has_page
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -174,7 +173,6 @@ set_page_script = Tool(
 	name="set_page_script",
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="server",
-	available=has_page,
 	handler=apply_set_page_script,
 	description=(
 		"Create a JavaScript or CSS script and attach it to the page, for page-level behaviour "
@@ -212,7 +210,6 @@ attach_page_script = Tool(
 	name="attach_page_script",
 	label=("Attaching a shared script", "Attached a shared script"),
 	side="server",
-	available=has_page,
 	handler=apply_attach_page_script,
 	description=(
 		"Attach an EXISTING client script doc (one another page of this site already uses) to "
@@ -242,7 +239,6 @@ update_script = Tool(
 	name="update_script",
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="server",
-	available=has_page,
 	handler=apply_update_script,
 	description=(
 		"Replace the source code of an existing page script. "
@@ -277,7 +273,6 @@ detach_page_script = Tool(
 	name="detach_page_script",
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="server",
-	available=has_page,
 	handler=apply_detach_page_script,
 	description=(
 		"Remove a script from this page, like the editor's Remove action: it stops running here "

@@ -33,10 +33,20 @@ HELD_CARD = (
 EDITOR_SCREEN = ("selected_block_ids", "canvas_theme")
 
 
-def has_page(ctx: "ToolContext") -> bool:
-	"""The `available` of a tool that changes the working page: a chat off the editor
-	starts with none."""
-	return bool(ctx.workspace.page_id)
+# The tools that change the working page. A chat off the editor starts with none, so they
+# wait for work_on_page. They stay in the schemas, which open the prompt the provider caches.
+PAGE_CHANGING_TOOLS = (
+	"generate_page",
+	"edit_page",
+	"set_page_script",
+	"attach_page_script",
+	"update_script",
+	"detach_page_script",
+)
+NO_PAGE = (
+	"FAILED: this turn has no working page yet. Take one with work_on_page first, or "
+	"propose a new page with create_page."
+)
 
 
 def build_page_registry() -> ToolRegistry:
@@ -140,6 +150,8 @@ class PageWorkspace(Workspace):
 
 	def start(self, turn: "AgentRunner") -> None:
 		turn.events.tags.update(self.event_tags)
+		if not self.page_id:
+			turn.tool_context.held_back.update(dict.fromkeys(PAGE_CHANGING_TOOLS, NO_PAGE))
 		self.open_working_page(turn)
 
 	def open_working_page(self, turn: "ToolContext") -> None:
@@ -180,7 +192,8 @@ class PageWorkspace(Workspace):
 			self.page_id = None
 			return f"FAILED: {blocked}"
 		# the page's own tools work from here on
-		turn.unavailable_tools = turn.registry.unavailable(turn)
+		for name in PAGE_CHANGING_TOOLS:
+			turn.held_back.pop(name, None)
 		parts = (PageContext(self).text(turn), AgentContext(page_id).text(turn))
 		return "\n\n".join(part for part in parts if part)
 
