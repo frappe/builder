@@ -64,6 +64,11 @@ describe("what can be attached", () => {
 		}
 	});
 
+	it("takes the common 3D scene formats and 3D apps' own files as documents", () => {
+		for (const ext of ["glb", "gltf", "fbx", "usd", "usdz", "blend", "max", "ma", "mb", "c4d", "skp", "ztl"])
+			expect(kindOf(file(`model.${ext}`)), ext).toBe("document");
+	});
+
 	it("names a document by an extension the server reads", () => {
 		expect(documentName(file("menu.pdf", "application/pdf"))).toBe("menu.pdf");
 		expect(documentName(file("", "text/plain"))).toBe("pasted.txt");
