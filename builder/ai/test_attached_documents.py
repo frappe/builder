@@ -239,6 +239,65 @@ class TestDocumentParts(IntegrationTestCase):
 		self.assertTrue(prompt[1]["text"].startswith("Attached file 1: menu.pdf"))
 
 
+class Test3DFiles(IntegrationTestCase):
+	def saved_model(self, name: str = "chair.glb") -> TurnDocuments:
+		# bytes of their own: a File with the same content as an earlier one gets that one's address
+		content = b"glTF" + frappe.generate_hash().encode()
+		turn = TurnDocuments.from_request([request(name, content, "model/gltf-binary")], vision=False)
+		turn.save()
+		return turn
+
+	def test_each_3d_kind_is_taken_without_reading_it(self):
+		for name in (
+			"a.glb", "a.gltf", "a.fbx", "a.usd", "a.usda", "a.usdc", "a.USDZ",
+			"a.blend", "a.max", "a.ma", "a.mb", "a.c4d", "a.skp", "a.ztl",
+		):  # fmt: skip
+			with self.subTest(name=name):
+				document = read(name, b"\x00\x01 not a document")
+				self.assertTrue(document.is_model)
+				self.assertEqual((document.kind, document.text), (name.rsplit(".", 1)[1].lower(), ""))
+
+	def test_other_3d_formats_are_still_refused(self):
+		for name in ("part.stl", "mesh.obj", "scan.ply", "body.step", "scene.dae"):
+			with self.subTest(name=name), self.assertRaises(frappe.ValidationError):
+				read(name, b"solid")
+
+	def test_a_3d_file_is_saved_private_and_named_like_an_attached_image(self):
+		turn = self.saved_model()
+		file = frappe.get_doc("File", {"file_url": turn.documents[0].url})
+		self.assertRegex(file.file_name, r"^ai-attachment-\w{10}\.glb$")
+		self.assertEqual((file.is_private, file.folder), (1, "Home/Builder Uploads"))
+
+	def test_the_model_is_told_what_the_file_is_and_where_it_is(self):
+		turn = self.saved_model()
+		[part] = TurnDocuments.from_payload(turn.payload()).parts()
+		url = turn.documents[0].url
+		self.assertTrue(
+			part["text"].startswith(f"Attached file 1: chair.glb (glTF binary 3D model, saved at {url})")
+		)
+		self.assertIn("can't see inside it", part["text"])
+		self.assertNotIn("<document>", part["text"])
+
+	def test_a_3d_file_that_could_not_be_saved_is_not_offered_for_the_page(self):
+		[part] = TurnDocuments.from_request([request("chair.fbx", b"Kaydara")], vision=False).parts()
+		self.assertIn("couldn't be saved", part["text"])
+
+	def test_replay_keeps_its_kind_for_the_chip_and_the_label(self):
+		turn = self.saved_model("room.usdz")
+		[meta] = turn.metadata()
+		self.assertEqual((meta["kind"], meta["chars"]), ("usdz", 0))
+		[document] = TurnDocuments.from_metadata({"attachedDocuments": [meta]}).documents
+		self.assertTrue(document.is_model)
+		self.assertIn("USDZ 3D model", document.label(1))
+
+	def test_placing_it_on_a_page_publishes_a_copy(self):
+		from builder.ai.public_files import publish_attachments
+
+		url = self.saved_model().documents[0].url
+		public = publish_attachments(f'<a href="{url}">Download</a>')
+		self.assertRegex(public, r'href="/files/ai-asset-\w+\.glb"')
+
+
 class TestDocumentReplay(IntegrationTestCase):
 	def session(self) -> AISession:
 		return AISession(frappe.new_doc("Builder AI Session"))
