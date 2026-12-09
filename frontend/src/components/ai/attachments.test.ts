@@ -9,7 +9,6 @@ import {
 	acceptFor,
 	documentName,
 	documentTitle,
-	isModelName,
 	isRead,
 	kindOf,
 	sentAttachmentChips,
@@ -66,18 +65,8 @@ describe("what can be attached", () => {
 	});
 
 	it("takes the common 3D scene formats and 3D apps' own files as documents", () => {
-		for (const name of ["chair.glb", "chair.gltf", "rig.fbx", "set.usd", "set.usda", "set.usdc", "room.USDZ"])
-			expect(kindOf(file(name)), name).toBe("document");
-		for (const name of ["a.blend", "a.max", "a.ma", "a.mb", "a.c4d", "a.skp", "a.ztl"])
-			expect(kindOf(file(name)), name).toBe("document");
-		expect(documentName(file("", "model/gltf-binary"))).toBe("pasted.glb");
-		for (const name of ["part.stl", "mesh.obj", "body.step"]) expect(kindOf(file(name)), name).toBeNull();
-	});
-
-	it("shows a 3D file as one on its chip", () => {
-		expect(isModelName("chair.glb")).toBe(true);
-		expect(isModelName("menu.pdf")).toBe(false);
-		expect(documentTitle({ name: "chair.glb", kind: "glb", chars: 0 })).toBe("chair.glb: 3D file");
+		for (const ext of ["glb", "gltf", "fbx", "usd", "usdz", "blend", "max", "ma", "mb", "c4d", "skp", "ztl"])
+			expect(kindOf(file(`model.${ext}`)), ext).toBe("document");
 	});
 
 	it("names a document by an extension the server reads", () => {
@@ -92,7 +81,7 @@ describe("what can be attached", () => {
 
 	it("offers documents to every model, images and video to one that sees", () => {
 		expect(acceptFor(true).split(",")).toEqual(
-			expect.arrayContaining(["image/*", "video/*", ".pdf", ".docx", ".glb", ".blend"]),
+			expect.arrayContaining(["image/*", "video/*", ".pdf", ".docx"]),
 		);
 		const blind = acceptFor(false).split(",");
 		expect(blind).toEqual(

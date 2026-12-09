@@ -522,7 +522,7 @@
 							<template v-if="isVisionModel">
 								{{ __("Drop images, a video, documents or 3D files to attach") }}
 							</template>
-							<template v-else>{{ __("Drop documents or 3D files to attach") }}</template>
+							<template v-else>{{ __("Drop files to attach") }}</template>
 						</div>
 					</div>
 				</Transition>
