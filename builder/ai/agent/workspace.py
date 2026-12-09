@@ -59,7 +59,7 @@ class Workspace:
 		override keeps super()'s, or the apps' builder_agent_context text goes."""
 		from builder.ai.agent.context import AgentContext, ScreenContext
 
-		return (ScreenContext(self), AgentContext())
+		return (ScreenContext(self.context), AgentContext())
 
 	@property
 	def prompt(self) -> str:

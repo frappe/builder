@@ -10,7 +10,6 @@ from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.workspace import Workspace
 
 
 class ContextProvider:
@@ -63,13 +62,13 @@ class PluginsContext(ContextProvider):
 class ScreenContext(ContextProvider):
 	"""What the user's screen shows, as the chat panel sent it with the message."""
 
-	def __init__(self, workspace: "Workspace"):
-		self.workspace = workspace
+	def __init__(self, screen: dict):
+		self.screen = screen
 
 	def text(self, turn: "AgentRunner") -> str:
-		if not self.workspace.context:
+		if not self.screen:
 			return ""
-		return f"The chat panel describes the user's screen:\n{json.dumps(self.workspace.context, indent=1)}"
+		return f"The chat panel describes the user's screen:\n{json.dumps(self.screen, indent=1)}"
 
 
 # Every turn has these. The turn's workspace puts its own (Workspace.context_providers) before

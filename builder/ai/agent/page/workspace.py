@@ -22,6 +22,10 @@ if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
 
 
+# What the editor sends of the screen in `context`, told by the page context.
+EDITOR_SCREEN = ("selected_block_ids", "canvas_theme")
+
+
 def has_page(ctx: "AgentRunner") -> bool:
 	"""The `available` of a tool that changes the working page: a chat off the editor
 	starts with none."""
@@ -58,6 +62,10 @@ class PageWorkspace(Workspace):
 		next_builds: list[dict] | None = None,
 	):
 		super().__init__(home, context)
+		# The editor's part of the screen, which the page context tells in its own words.
+		self.selected_block_ids: list[str] = self.context.get("selected_block_ids") or []
+		theme = self.context.get("canvas_theme")
+		self.canvas_theme = theme if theme in ("light", "dark") else None
 		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
 		# references), so an edit script can spread them by name.
 		self.style_sets: dict[str, dict] = {}
@@ -112,7 +120,8 @@ class PageWorkspace(Workspace):
 		from builder.ai.agent.context import AgentContext, ScreenContext
 		from builder.ai.agent.page.context import PageContext
 
-		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
+		rest = {key: value for key, value in self.context.items() if key not in EDITOR_SCREEN}
+		return (PageContext(self), ScreenContext(rest), AgentContext(self.page_id))
 
 	@property
 	def prompt(self) -> str:

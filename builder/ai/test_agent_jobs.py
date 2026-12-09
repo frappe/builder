@@ -120,3 +120,18 @@ class TestAgentJobs(IntegrationTestCase):
 		workspace_class.return_value.assert_called_once_with(
 			"page:home", context=None, page_id="new-page", next_builds=None
 		)
+
+	def test_a_job_queued_before_the_screen_went_in_context_keeps_it(self):
+		with (
+			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
+			patch("builder.ai.agent.loop.get_workspace_class") as workspace_class,
+			patch("builder.ai.agent.loop.AgentRunner") as runner,
+		):
+			run_agent_job(
+				"hi", MODEL["name"], home="page:home", canvas_theme="dark", selected_block_ids=["a"]
+			)
+
+		workspace_class.return_value.assert_called_once_with(
+			"page:home", context={"canvas_theme": "dark", "selected_block_ids": ["a"]}
+		)
+		self.assertNotIn("canvas_theme", runner.call_args.kwargs)

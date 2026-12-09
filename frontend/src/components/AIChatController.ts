@@ -979,7 +979,6 @@ export class AIChatController {
 		this.clearTurnTimers();
 		// a home or chat switch resets liveSend, and this send must then stand down
 		const stillOwned = () => this.home.value === home && this.liveSend === turn;
-		const context = this.screenContext?.();
 
 		const userText = this.prompt.value.trim();
 		this.prompt.value = "";
@@ -988,6 +987,13 @@ export class AIChatController {
 		const selectedBlockContext = this.attachedBlocks.value.map((b) => ({ id: b.id, label: b.label }));
 		const selectedIds = this.attachedBlocks.value.map((b) => b.id);
 		this.attachedBlocks.value = [];
+		// what the user's screen shows: the editor's selection and theme, or the panel's own
+		const screen = {
+			...this.screenContext?.(),
+			...(selectedIds.length ? { selected_block_ids: selectedIds } : {}),
+			...(this.onPage ? { canvas_theme: this.builderStore.canvasDarkMode ? "dark" : "light" } : {}),
+		};
+		const context = Object.keys(screen).length ? screen : undefined;
 		const images = this.attachments.take();
 
 		const displayText = this.pendingDisplayText;
@@ -1025,11 +1031,9 @@ export class AIChatController {
 					...(context ? { context } : {}),
 					model: this.selectedModel.value,
 					session_id: sessionId,
-					...(selectedIds.length ? { selected_block_ids: selectedIds } : {}),
 					...(selectedBlockContext.length ? { selected_block_context: selectedBlockContext } : {}),
 					...(images.length ? { images } : {}),
 					...(displayText ? { display_text: displayText } : {}),
-					...(this.onPage ? { canvas_theme: this.builderStore.canvasDarkMode ? "dark" : "light" } : {}),
 					...(this.selectedEffort.value ? { effort: this.selectedEffort.value } : {}),
 				}),
 			}).submit();

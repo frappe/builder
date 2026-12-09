@@ -119,9 +119,7 @@ class AgentRunner:
 		user: str | None = None,
 		workspace: Workspace,
 		session_id: str | None = None,
-		selected_block_ids: list[str] | None = None,
 		images: list[dict] | None = None,
-		canvas_theme: str | None = None,
 		effort: str | None = None,
 		registry: ToolRegistry | None = None,
 		system_prompt: str | None = None,
@@ -134,9 +132,7 @@ class AgentRunner:
 		self.session_id = session_id
 		self.events = TurnEvents(self.user, session_id, workspace.home)
 		self.context_providers = (*workspace.context_providers, *CONTEXT_PROVIDERS)
-		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
-		self.canvas_theme = canvas_theme
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
 		self.clock = TurnClock(self.effort.turn_budget)
@@ -664,7 +660,7 @@ class AgentRunner:
 				note,
 				message_type="chat",
 				task_type="agent",
-				metadata={"canvasTheme": self.canvas_theme, "effort": self.effort.level},
+				metadata={"context": self.workspace.context, "effort": self.effort.level},
 			)
 			messages.append({"role": "user", "content": f"(Sent while you were working.)\n{note}"})
 			self.events.emit("note", text=note)
@@ -1025,6 +1021,11 @@ def run_agent_job(
 	if image := kwargs.pop("image_url", None):
 		kwargs["images"] = [{"data": image, "url": kwargs.get("image_file_url") or ""}]
 	kwargs.pop("image_file_url", None)
+	# ...and jobs queued before the editor sent its screen in `context` pass it on its own.
+	screen = {
+		key: value for key in ("selected_block_ids", "canvas_theme") if (value := kwargs.pop(key, None))
+	}
+	context = {**(context or {}), **screen} if screen else context
 	# ...and jobs queued before chats had homes name the open page.
 	home = home or page_home(kwargs.pop("open_page_id", None) or page_id)
 	# The queue carries ids. The workspace reads the database, so the job builds it.

@@ -275,9 +275,8 @@ class TestOpenPageContext(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner(
-			"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(page.name)), canvas_theme="dark"
-		)
+		workspace = PageWorkspace(page_home(page.name), context={"canvas_theme": "dark"})
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
 
 		self.assertIn(
 			"viewing it in dark mode in the editor", PageContext(runner.workspace).open_page_text(runner)
@@ -289,9 +288,10 @@ class TestOpenPageContext(IntegrationTestCase):
 		session = AISession.create({"home": "dashboard"})
 		session_id = session._doc.name
 		for theme in ("light", "dark"):
-			AISession.try_append_message(session_id, "user", "hi", metadata={"canvasTheme": theme})
+			metadata = {"context": {"canvas_theme": theme}}
+			AISession.try_append_message(session_id, "user", "hi", metadata=metadata)
 
-		self.assertEqual(AISession.latest_turn_metadata(session_id).get("canvasTheme"), "dark")
+		self.assertEqual(AISession.latest_turn_metadata(session_id)["context"]["canvas_theme"], "dark")
 
 
 class TestComponentContract(IntegrationTestCase):

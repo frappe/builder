@@ -159,6 +159,6 @@ class TestPageWorkspace(IntegrationTestCase):
 		page = PageContext(runner.workspace)
 		self.assertEqual(page.user_prompt_addon(runner), "")
 
-		runner.selected_block_ids = ["pchead"]
+		runner.workspace.selected_block_ids = ["pchead"]
 		self.assertIn("ATTACHED BLOCKS", page.user_prompt_addon(runner))
 		self.assertIn("pchead (<h1>)", page.user_prompt_addon(runner))

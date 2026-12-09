@@ -136,11 +136,11 @@ class PageContext(ContextProvider):
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a
 		bare ref gives the model nothing to anchor the request's nouns to."""
-		if not turn.selected_block_ids:
+		if not self.workspace.selected_block_ids:
 			return ""
 		root = self.workspace.root
 		labelled = []
-		for ref in turn.selected_block_ids:
+		for ref in self.workspace.selected_block_ids:
 			block = find_block(root, ref) if root else None
 			labelled.append(f"{ref} ({block_label(block)})" if block else ref)
 		return (
@@ -173,10 +173,10 @@ class PageContext(ContextProvider):
 		context = (
 			f"Open page: '{row.page_title or self.page_id}' — id {self.page_id}, route {route}, {state}."
 		)
-		if turn.canvas_theme:
+		if self.workspace.canvas_theme:
 			context += (
-				f" The user is viewing it in {turn.canvas_theme} mode in the editor, so what they "
-				f"describe seeing is the {turn.canvas_theme}-mode rendering."
+				f" The user is viewing it in {self.workspace.canvas_theme} mode in the editor, so what they "
+				f"describe seeing is the {self.workspace.canvas_theme}-mode rendering."
 			)
 		return context
 
@@ -201,7 +201,7 @@ class PageContext(ContextProvider):
 		root = self.workspace.root
 		if not (root and root.get("children")):
 			return "The open page is empty.\n\n" + self.workspace.new_page_skill(turn)
-		context = render_page_context(root, turn.selected_block_ids, self.workspace.style_sets)
+		context = render_page_context(root, self.workspace.selected_block_ids, self.workspace.style_sets)
 		if any(block.get("extendedFromComponent") for block, _ in walk_blocks(root)):
 			context += "\n\n" + turn.attach_skill("components", "This page embeds components")
 		if context.startswith(PAGE_PREAMBLE):
@@ -209,7 +209,7 @@ class PageContext(ContextProvider):
 		return (
 			f"The open page is large; read_page('{self.page_id}') returns its outline. Editor plugins "
 			"can use the page API at runtime without reading this page's blocks.\n\n"
-			+ render_selected_context(root, turn.selected_block_ids)
+			+ render_selected_context(root, self.workspace.selected_block_ids)
 		)
 
 	def home_page_text(self, turn: "AgentRunner") -> str:

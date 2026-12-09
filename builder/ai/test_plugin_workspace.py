@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
+from builder.ai.agent.context import ScreenContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.workspace import Workspace, get_workspace_class
@@ -28,6 +29,16 @@ class TestPluginWorkspace(IntegrationTestCase):
 				self.assertIs(type(workspace), PageWorkspace)
 				self.assertEqual((workspace.home, workspace.page_id), (home, None))
 				self.assertEqual(workspace.context, {"tab": "drafts"})
+
+	def test_the_editors_screen_is_told_by_the_page_context_alone(self):
+		screen = {"selected_block_ids": ["hero"], "canvas_theme": "dark", "tab": "drafts"}
+		workspace = PageWorkspace(PLUGIN, context=screen)
+		turn = self.runner(workspace)
+
+		told = next(p for p in workspace.context_providers if isinstance(p, ScreenContext)).text(turn)
+		self.assertNotIn("canvas_theme", told)
+		self.assertIn('"tab": "drafts"', told)
+		self.assertEqual((workspace.selected_block_ids, workspace.canvas_theme), (["hero"], "dark"))
 
 	def test_a_workspace_with_no_pages_has_no_page_tools(self):
 		names = set(Workspace(PLUGIN).registry.names())

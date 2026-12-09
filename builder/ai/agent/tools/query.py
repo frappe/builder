@@ -84,7 +84,9 @@ def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 		)
 	if page_id == ctx.workspace.page_id:
 		parts = [
-			render_page_context(ctx.workspace.root, ctx.selected_block_ids, ctx.workspace.style_sets),
+			render_page_context(
+				ctx.workspace.root, ctx.workspace.selected_block_ids, ctx.workspace.style_sets
+			),
 			render_scripts(page_id),
 			ctx.workspace.new_page_skill(ctx),
 		]

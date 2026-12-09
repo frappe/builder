@@ -38,11 +38,9 @@ def run(
 	home: str,
 	model: str | None = None,
 	session_id: str | None = None,
-	selected_block_ids: list | None = None,
 	images: list | None = None,
 	selected_block_context: list | None = None,
 	display_text: str | None = None,
-	canvas_theme: str | None = None,
 	effort: str | None = None,
 	context: dict | None = None,
 ):
@@ -64,7 +62,6 @@ def run(
 	page_id = page_of(home)
 
 	attached = TurnImages.from_request(images)
-	canvas_theme = canvas_theme if canvas_theme in ("light", "dark") else None
 	thinking = Effort(effort)
 
 	# Guard concurrency for an established session first — nothing may persist on the
@@ -85,8 +82,6 @@ def run(
 		msg_meta: dict = {"selectedBlockContext": selected_block_context or []}
 		if page_id:
 			msg_meta["page"] = page_row(page_id)
-		if canvas_theme:
-			msg_meta["canvasTheme"] = canvas_theme
 		if context:
 			msg_meta["context"] = context
 		if thinking.level:
@@ -126,9 +121,7 @@ def run(
 		context=context,
 		session_id=session_id,
 		enqueue_after_commit=True,
-		selected_block_ids=selected_block_ids,
 		images=attached.payload(),
-		canvas_theme=canvas_theme,
 		effort=thinking.level,
 	)
 	capture("builder_ai_used", "builder")
@@ -271,7 +264,6 @@ def continue_session(session_id: str, prompt: str, page_id: str | None = None, *
 			context=turn.get("context"),
 			page_id=page_id,
 			session_id=session_id,
-			canvas_theme=turn.get("canvasTheme"),
 			effort=thinking.level,
 			enqueue_after_commit=True,
 			**job,
