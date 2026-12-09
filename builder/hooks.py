@@ -215,13 +215,6 @@ add_to_apps_screen = [
 	}
 ]
 
-# Bob's workspace for each kind of chat home (builder/ai/agent/workspace.py). A plugin
-# adds a kind for its own screens.
-builder_agent_workspaces = {
-	"page": "builder.ai.agent.page.workspace.PageWorkspace",
-	"dashboard": "builder.ai.agent.page.workspace.PageWorkspace",
-}
-
 # Expose method source code through the API discovery endpoints. Safe for open
 # source apps and helps API clients understand what a method does.
 expose_discovery_source = True

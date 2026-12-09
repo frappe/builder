@@ -2,8 +2,8 @@
 it before the turn, sends it the client ops of each round, and closes it when the turn
 ends, however the turn ends.
 
-A chat's home decides its workspace. Each home kind maps to a Workspace class through the
-builder_agent_workspaces hook, so a plugin gives Bob a workspace for its own screens."""
+A chat's home decides its workspace. Builder's own kinds map to their Workspace class. Any
+other kind is the name of an enabled plugin, and its homes work as the dashboard does."""
 
 import json
 from dataclasses import dataclass
@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 import frappe
 from frappe import _
 
-from builder.ai.session import home_kind
+from builder.ai.session import PAGE_KIND, home_kind
+from builder.plugins.access import find_installation
 
 if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
@@ -33,13 +34,19 @@ class Card:
 	metadata: dict
 
 
+PAGE_WORKSPACE = "builder.ai.agent.page.workspace.PageWorkspace"
+WORKSPACES = {PAGE_KIND: PAGE_WORKSPACE, "dashboard": PAGE_WORKSPACE}
+PLUGIN_WORKSPACE = PAGE_WORKSPACE
+
+
 def get_workspace_class(home: str) -> type["Workspace"]:
-	"""The Workspace class of the home's kind, from the builder_agent_workspaces hook. The
-	last installed app wins, so a plugin can replace one of Builder's own."""
-	paths = frappe.get_hooks("builder_agent_workspaces").get(home_kind(home))
-	if not paths:
+	kind = home_kind(home)
+	path = WORKSPACES.get(kind)
+	if not path and find_installation(kind, enabled_only=True):
+		path = PLUGIN_WORKSPACE
+	if not path:
 		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
-	return frappe.get_attr(paths[-1])
+	return frappe.get_attr(path)
 
 
 class Workspace:

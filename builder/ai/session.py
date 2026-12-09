@@ -11,7 +11,7 @@ from builder.ai.attachments import TurnImages
 RECENT_SESSION_SCAN = 20
 
 # A chat's home is the place it lives, as "<kind>:<name>" or a bare "<kind>". Builder has
-# the "page" and "dashboard" kinds. A plugin adds its own (builder_agent_workspaces hook).
+# the "page" and "dashboard" kinds. A plugin's kind is its name, as "<publisher>/<plugin>".
 PAGE_KIND = "page"
 
 

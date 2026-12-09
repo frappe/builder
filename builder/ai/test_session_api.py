@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
 from builder.ai.session import AISession, page_home
+from builder.builder.tests.plugin_fixtures import make_installation
 from builder.utils import Block
 
 
@@ -106,13 +107,14 @@ class TestChatHomes(IntegrationTestCase):
 
 	def test_each_home_opens_its_own_last_chat_and_lists_every_chat(self):
 		first, second = self.make_page(), self.make_page()
+		make_installation("acme/blog")
 		on_first, on_second, blog = (
-			self.talked_to(home) for home in (page_home(first), page_home(second), "collection:blog")
+			self.talked_to(home) for home in (page_home(first), page_home(second), "acme/blog:posts")
 		)
 
 		self.assertEqual(api.get_ai_session(page_home(first))["session_id"], on_first)
 		self.assertEqual(api.get_ai_session(page_home(second))["session_id"], on_second)
-		self.assertEqual(api.get_ai_session("collection:blog")["session_id"], blog)
+		self.assertEqual(api.get_ai_session("acme/blog:posts")["session_id"], blog)
 		self.assertTrue({on_first, on_second, blog} <= {row["name"] for row in api.list_ai_sessions()})
 
 	def test_a_chat_goes_on_from_any_home_and_moves_there(self):
@@ -141,8 +143,10 @@ class TestChatHomes(IntegrationTestCase):
 		self.assertEqual(frappe.db.count(AISession.DOCTYPE), chats)
 
 	def test_a_home_with_no_workspace_is_refused(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.send("hi", "nowhere:1")
+		make_installation("acme/off", enabled=0)
+		for home in ("nowhere:1", "acme/off:1"):
+			with self.subTest(home=home), self.assertRaises(frappe.ValidationError):
+				self.send("hi", home)
 
 	def test_another_users_chat_never_opens(self):
 		chat = AISession.create({"home": page_home(self.make_page())})
