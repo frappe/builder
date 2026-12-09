@@ -122,9 +122,7 @@ class ToolRegistry:
 
 	def unavailable(self, ctx: "AgentRunner") -> frozenset[str]:
 		return frozenset(
-			tool.name
-			for tool in self._tools.values()
-			if (tool.available and not tool.available(ctx)) or not ctx.workspace.is_available(tool)
+			tool.name for tool in self._tools.values() if tool.available and not tool.available(ctx)
 		)
 
 	def names(self) -> list[str]:
@@ -132,47 +130,23 @@ class ToolRegistry:
 
 
 def build_default_registry() -> ToolRegistry:
-	"""Assemble the registry from the tool modules. Imported lazily to avoid
-	import cycles (tool handlers reference the agent context type)."""
+	"""The tools of every workspace: the shared ones and those installed apps give Bob,
+	through the builder_agent_tools hook. Imported lazily, as tool handlers import the loop."""
 	from builder.ai.agent.tools import (
-		blocks,
-		components,
 		conversation,
 		data,
-		forms,
-		generate,
 		images,
 		memory,
-		pages,
 		plugins,
-		preview,
 		python,
-		query,
-		scripts,
 		settings,
 		skills,
 		web,
 	)
 
 	registry = ToolRegistry()
-	registry.extend(generate.TOOLS)
-	registry.extend(blocks.TOOLS)
-	registry.extend(pages.TOOLS)
-	registry.extend(query.TOOLS)
-	registry.extend(scripts.TOOLS)
-	registry.extend(conversation.TOOLS)
-	registry.extend(memory.TOOLS)
-	registry.extend(data.TOOLS)
-	registry.extend(python.TOOLS)
-	registry.extend(forms.TOOLS)
-	registry.extend(settings.TOOLS)
-	registry.extend(images.TOOLS)
-	registry.extend(web.TOOLS)
-	registry.extend(preview.TOOLS)
-	registry.extend(components.TOOLS)
-	registry.extend(skills.TOOLS)
-	registry.extend(plugins.TOOLS)
-	# the tools installed apps give Bob, through the builder_agent_tools hook
+	for module in (conversation, memory, data, python, settings, images, web, skills, plugins):
+		registry.extend(module.TOOLS)
 	for method in frappe.get_hooks("builder_agent_tools"):
 		registry.extend(frappe.get_attr(method)())
 	return registry

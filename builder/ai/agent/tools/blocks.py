@@ -2,7 +2,7 @@
 page: the workspace applies it to the WorkingTree and mirrors the accepted ops to the canvas.
 edit_other_page changes another page: the edit waits for the user's OK on a card."""
 
-from builder.ai.agent.page.workspace import on_pages
+from builder.ai.agent.page.workspace import has_page
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
@@ -53,7 +53,7 @@ edit_page = Tool(
 	reply_arg="reply",
 	changes_page=True,
 	side="server",
-	available=on_pages,
+	available=has_page,
 	handler=run_edit_page,
 	label=("Editing the page", "Edited the page"),
 	description=(
@@ -84,7 +84,6 @@ edit_other_page = Tool(
 	name="edit_other_page",
 	describe=describe_edit_other_page,
 	side="server",
-	available=on_pages,
 	description=(
 		"Change another page of this site with an edit_page script, using refs from a read_page "
 		"of it this turn. The edits are held, not applied: the user confirms them on a card when "
@@ -101,4 +100,4 @@ edit_other_page = Tool(
 	handler=hold_other_page_edit,
 )
 
-TOOLS = [edit_page, edit_other_page]
+PAGE_TOOLS = [edit_page, edit_other_page]

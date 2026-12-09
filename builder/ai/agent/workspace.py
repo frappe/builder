@@ -16,7 +16,7 @@ from builder.plugins.access import find_installation
 if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.registry import Tool
+	from builder.ai.agent.registry import Tool, ToolRegistry
 
 
 class TurnBlocked(Exception):
@@ -61,9 +61,12 @@ class Workspace:
 
 		return (ScreenContext(self), AgentContext())
 
-	def is_available(self, tool: "Tool") -> bool:
-		"""Whether the model gets the tool in this place. One that changes a page needs one."""
-		return not tool.changes_page
+	@property
+	def registry(self) -> "ToolRegistry":
+		"""The tools Bob may call in this place."""
+		from builder.ai.agent.registry import build_default_registry
+
+		return build_default_registry()
 
 	@property
 	def event_tags(self) -> dict:

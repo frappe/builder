@@ -6,8 +6,8 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from builder.ai.agent.context import AgentContext, ContextProvider
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
-from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.registry import ToolRegistry, build_default_registry
+from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
+from builder.ai.agent.registry import ToolRegistry
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import Workspace
 from builder.ai.session import page_home
@@ -103,7 +103,7 @@ class TestHomePageNudge(IntegrationTestCase):
 		self.assertEqual(self.nudge(), "")
 
 	def test_a_registry_without_set_home_page_gets_none(self):
-		default = build_default_registry()
+		default = build_page_registry()
 		registry = ToolRegistry()
 		registry.extend([default.get(name) for name in default.names() if name != "set_home_page"])
 

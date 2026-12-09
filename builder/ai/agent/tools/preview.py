@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -351,7 +350,6 @@ preview_page = Tool(
 	reads_only=True,
 	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
-	available=on_pages,
 	handler=run_preview_page,
 	description=(
 		"Render a page's draft to a screenshot attached to you so you can SEE what you "
@@ -479,4 +477,4 @@ def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
 	return f"Attached below: the block's {' and '.join(sources)}."
 
 
-TOOLS = [preview_page]
+PAGE_TOOLS = [preview_page]

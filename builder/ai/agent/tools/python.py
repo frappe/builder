@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -140,7 +139,7 @@ def run_python(ctx: "AgentRunner", args: dict) -> str:
 		return "FAILED: pass `script` — Python that assigns the answer to `result`."
 	if not is_safe_exec_enabled():
 		return "FAILED: the script sandbox is disabled on this bench — use the other read tools."
-	_locals = {"page_id": ctx.workspace.page_id if on_pages(ctx) else None, "result": None}
+	_locals = {"page_id": getattr(ctx.workspace, "page_id", None), "result": None}
 	frappe.db.savepoint(SAVEPOINT)
 	try:
 		# Audited dynamic execution, the point of this tool. Read-only namespace

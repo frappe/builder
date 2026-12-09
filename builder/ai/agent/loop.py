@@ -26,7 +26,7 @@ from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
-from builder.ai.agent.registry import ToolRegistry, build_default_registry
+from builder.ai.agent.registry import ToolRegistry
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
@@ -141,7 +141,7 @@ class AgentRunner:
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
 		self.clock = TurnClock(self.effort.turn_budget)
-		self.registry = registry or build_default_registry()
+		self.registry = registry or workspace.registry
 		# Skills in context, including read_skill results; reset on every turn.
 		self.attached_skills: set[str] = set()
 		self.round_skills: set[str] = set()

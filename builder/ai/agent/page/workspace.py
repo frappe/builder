@@ -12,6 +12,7 @@ from builder.ai import locks
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.page.summary import describe_changes
 from builder.ai.agent.page_changes import PageChanges, page_row
+from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
 from builder.ai.session import page_home, page_of
@@ -22,9 +23,31 @@ if TYPE_CHECKING:
 	from builder.ai.agent.registry import Tool
 
 
-def on_pages(ctx: "AgentRunner") -> bool:
-	"""The `available` of every tool that works on pages: only a PageWorkspace has pages."""
-	return isinstance(ctx.workspace, PageWorkspace)
+def has_page(ctx: "AgentRunner") -> bool:
+	"""The `available` of a tool that changes the working page: a chat off the editor
+	starts with none."""
+	return bool(ctx.workspace.page_id)
+
+
+def build_page_registry() -> ToolRegistry:
+	"""The shared tools and the page tools: every tool Builder has."""
+	from builder.ai.agent.tools import (
+		blocks,
+		components,
+		data,
+		forms,
+		generate,
+		pages,
+		preview,
+		query,
+		scripts,
+		settings,
+	)
+
+	registry = build_default_registry()
+	for module in (generate, blocks, pages, query, scripts, data, forms, settings, preview, components):
+		registry.extend(module.PAGE_TOOLS)
+	return registry
 
 
 class PageWorkspace(Workspace):
@@ -73,9 +96,9 @@ class PageWorkspace(Workspace):
 
 		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
 
-	def is_available(self, tool: "Tool") -> bool:
-		# a chat off the editor starts with no page to change
-		return not tool.changes_page or bool(self.page_id)
+	@property
+	def registry(self) -> ToolRegistry:
+		return build_page_registry()
 
 	@property
 	def event_tags(self) -> dict:

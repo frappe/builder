@@ -1,6 +1,7 @@
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.edits import EditScript, composition_notes
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tree import ComponentTree, WorkingTree
 from builder.ai.agent.workspace import Workspace
 
@@ -225,7 +226,7 @@ class TestClosingReply(UnitTestCase):
 	def reply(self, ops, results):
 		from builder.ai.agent.loop import AgentRunner
 
-		return AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test")).closing_reply(
+		return AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard")).closing_reply(
 			ops, results
 		)
 
@@ -251,7 +252,7 @@ class TestClosingReply(UnitTestCase):
 	def test_a_reply_waits_for_a_preview_of_a_page_built_this_turn(self):
 		from builder.ai.agent.loop import AgentRunner
 
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
 		runner.unreviewed_build = True
 		self.assertEqual(runner.turn_reply([self.edit("Done.")], ["Applied 1 op(s)."]), "")
 		runner.unreviewed_build = False

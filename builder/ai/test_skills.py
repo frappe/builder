@@ -2,14 +2,13 @@ from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
-from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.session import page_home
 
 
 def offered(skills=None) -> set[str]:
-	return {schema["function"]["name"] for schema in build_default_registry().schemas(skills)}
+	return {schema["function"]["name"] for schema in build_page_registry().schemas(skills)}
 
 
 def runner_on(root) -> AgentRunner:

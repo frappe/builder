@@ -20,7 +20,6 @@ import frappe
 from frappe.model import child_table_fields, default_fields
 
 from builder.ai.agent import pending
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 
@@ -210,7 +209,7 @@ connect_form_tool = Tool(
 	},
 	handler=pending.apply_connect_form,
 	needs_approval=request_connect_form,
-	available=lambda ctx: on_pages(ctx) and pending.can_create_doctypes(ctx),
+	available=pending.can_create_doctypes,
 )
 
-TOOLS = [connect_form_tool]
+PAGE_TOOLS = [connect_form_tool]

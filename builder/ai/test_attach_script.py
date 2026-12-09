@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.page.summary import describe_changes
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.page.workspace import build_page_registry
 from builder.ai.agent.tools.scripts import (
 	apply_attach_page_script,
 	apply_detach_page_script,
@@ -117,9 +117,7 @@ class TestDetachPageScript(IntegrationTestCase):
 
 	def test_reads_as_a_removal_in_the_chat(self):
 		self.assertEqual(
-			build_default_registry()
-			.get("detach_page_script")
-			.step_labels(None, {"script_name": "Hero Motion"}),
+			build_page_registry().get("detach_page_script").step_labels(None, {"script_name": "Hero Motion"}),
 			("Removing script: Hero Motion", "Removed script: Hero Motion"),
 		)
 		self.assertEqual(describe_changes([{"tool_name": "detach_page_script"}]), "Removed a script")

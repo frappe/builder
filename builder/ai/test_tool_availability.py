@@ -4,8 +4,7 @@ from unittest.mock import patch
 from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
-from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
 from builder.ai.agent.workspace import Workspace
 from builder.ai.session import page_home
 
@@ -17,7 +16,7 @@ def turn(model="openrouter/test-model", page_id="page-x"):
 
 
 def offered(ctx, skills=("forms-and-data",)):
-	registry = build_default_registry()
+	registry = build_page_registry()
 	return {s["function"]["name"] for s in registry.schemas(set(skills), registry.unavailable(ctx))}
 
 

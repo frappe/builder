@@ -16,7 +16,6 @@ from urllib.parse import urlparse
 import frappe
 
 from builder.ai.agent import pending
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
@@ -238,7 +237,6 @@ set_page_settings_tool = Tool(
 	name="set_page_settings",
 	label=("Updating page settings", "Updated page settings"),
 	side="server",
-	available=on_pages,
 	description="Update the current page's SEO/meta and page-level settings (title, URL route, meta description, meta image, canonical URL, language, custom head/body HTML, disable indexing). Applies immediately.",
 	parameters={
 		"type": "object",
@@ -316,7 +314,6 @@ set_home_page_tool = Tool(
 	name="set_home_page",
 	label=("Setting the home page", "Set the home page"),
 	side="terminal",
-	available=on_pages,
 	description="Propose making a route the site's home page (served at /). SENSITIVE — ends your turn and asks the user to confirm before changing the global setting.",
 	parameters={
 		"type": "object",
@@ -338,7 +335,6 @@ publish_page_tool = Tool(
 	name="publish_page",
 	describe=describe_publish_page,
 	side="server",
-	available=on_pages,
 	description=(
 		"Publish pages, as the editor's Publish button does: each page's current draft goes live at its "
 		"route for every visitor. Only when the user asks to publish or go live, never on your own "
@@ -391,10 +387,5 @@ edit_global_settings_tool = Tool(
 	needs_approval=request_edit_global_settings,
 )
 
-TOOLS = [
-	set_page_settings_tool,
-	set_design_token_tool,
-	set_home_page_tool,
-	publish_page_tool,
-	edit_global_settings_tool,
-]
+TOOLS = [set_design_token_tool, edit_global_settings_tool]
+PAGE_TOOLS = [set_page_settings_tool, set_home_page_tool, publish_page_tool]

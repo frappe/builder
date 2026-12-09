@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.page.workspace import build_page_registry
 from builder.ai.session import AISession
 
 if TYPE_CHECKING:
@@ -80,7 +80,7 @@ def apply_pending_action(kind: str, payload: dict) -> str:
 	endpoint (user-triggered), with the confirming user's own permissions, since the
 	model wrote the payload. Returns a short human summary of what happened."""
 	# the kind is the name of the tool that asked, and only a tool that needs approval has cards
-	tool = build_default_registry().get(kind)
+	tool = build_page_registry().get(kind)
 	if not (tool and tool.needs_approval):
 		frappe.throw(frappe._("Unknown pending action: {0}").format(kind))
 	# there is no turn by then: the card's args hold all the handler needs

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -31,7 +30,6 @@ create_page = Tool(
 	describe=describe_create_page,
 	label=("Proposing a new page", "Proposed a new page"),
 	side="server",
-	available=on_pages,
 	handler=run_create_page,
 	description=(
 		"Propose a NEW page for this site, only when the user asks for another page (an empty open "
@@ -72,7 +70,7 @@ work_on_page = Tool(
 	name="work_on_page",
 	side="server",
 	handler=run_work_on_page,
-	available=lambda ctx: on_pages(ctx) and not ctx.workspace.open_page_id,
+	available=lambda ctx: not ctx.workspace.open_page_id,
 	label=("Opening a page to work on", "Opened a page to work on"),
 	description=(
 		"Make an existing page this turn's working page, as if it were open in the editor. Every "
@@ -92,4 +90,4 @@ work_on_page = Tool(
 	},
 )
 
-TOOLS = [create_page, work_on_page]
+PAGE_TOOLS = [create_page, work_on_page]
