@@ -6,7 +6,7 @@ import traceback
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api, test_presets
 from builder.ai.models import SITE_KEY_LISTING_KEY
@@ -16,7 +16,7 @@ HOST = "grove.test"
 LISTED = ["openai/gpt-6-luna"]
 
 
-class TestSiteGateway(FrappeTestCase):
+class TestSiteGateway(IntegrationTestCase):
 	def setUp(self):
 		test_presets.TestSiteProviderIsLocked.setUp(self)
 		frappe.cache.delete(frappe.cache.make_key(SITE_KEY_LISTING_KEY))

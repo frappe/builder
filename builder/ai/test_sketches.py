@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.sketches import Sketch
 
@@ -12,7 +12,7 @@ def card(*options) -> list[dict]:
 SHELF = "<div style=\"background:#1B1916;color:#d4a24c;font-family:'Fraunces', serif\">Spines</div>"
 
 
-class TestSketches(FrappeTestCase):
+class TestSketches(IntegrationTestCase):
 	@patch(
 		"builder.ai.agent.tools.sketches.save_image",
 		side_effect=lambda image: f"/private/files/{image.decode()}.webp",

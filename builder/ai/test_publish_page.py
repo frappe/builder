@@ -7,7 +7,7 @@ turn is building, as his other writes to a page do."""
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import locks
 from builder.ai.agent.loop import AgentRunner
@@ -25,7 +25,7 @@ def host_save_hooks(*validate):
 	return patch.object(frappe.local, "doc_events_hooks", hooks, create=True)
 
 
-class TestPublishPage(FrappeTestCase):
+class TestPublishPage(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		self.route = f"pub-{frappe.generate_hash(length=6)}"

@@ -4,7 +4,7 @@ editor page tools only, and a call to any other tool must be refused, not run.""
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.context import WithheldContext
 from builder.ai.agent.loop import AgentRunner
@@ -21,7 +21,7 @@ def offered(**hooks) -> set[str]:
 		return set(build_default_registry().names())
 
 
-class TestAgentToolsHook(FrappeTestCase):
+class TestAgentToolsHook(IntegrationTestCase):
 	def test_every_tool_is_offered_without_a_hook_that_limits_them(self):
 		every_tool = offered(builder_allowed_agent_tools=[])
 

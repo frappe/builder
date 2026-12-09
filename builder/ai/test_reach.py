@@ -6,7 +6,7 @@ a scope question, and he has no other way to get them. frappe.page's own site wi
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import page_writer
 from builder.ai.agent import reach
@@ -16,7 +16,7 @@ from builder.ai.agent.tree import WorkingTree
 from builder.builder.tests.hosting_hooks import hosting_hooks, page_tools, search_tools, without_save_hooks
 
 
-class TestReach(FrappeTestCase):
+class TestReach(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		# Builder's own pages, whatever routes or states an installed host refuses on save

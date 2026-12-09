@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api, turns
 from builder.ai.agent.loop import run_agent_job
@@ -42,7 +42,7 @@ class RoomMeter:
 			raise UsageLimitError(SPENT)
 
 
-class TurnsTestCase(FrappeTestCase):
+class TurnsTestCase(IntegrationTestCase):
 	def setUp(self):
 		# keys of their own, so a test never touches the site's real tickets
 		suffix = frappe.generate_hash(length=6)

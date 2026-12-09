@@ -6,7 +6,7 @@ builder_is_isolated hook: its editor shares the origin with every member's dashb
 not ship may run there, and no ChatGPT plan login is stored on the shared host."""
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request
 
 from builder.ai import api
@@ -17,7 +17,7 @@ from builder.plugins.development import install_dev_plugin
 CALLBACK = "http://localhost:1455/auth/callback?code=abc&state=xyz"
 
 
-class TestIsolatedSite(FrappeTestCase):
+class TestIsolatedSite(IntegrationTestCase):
 	def setUp(self):
 		# no X-FP-Mount header: only the hook isolates this site
 		set_request(method="GET", path="/")
