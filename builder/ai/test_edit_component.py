@@ -40,9 +40,9 @@ def make_page(component):
 
 
 def make_ctx(page_id=None):
-	queued = []
-	workspace = SimpleNamespace(page_id=page_id, queue_client_op=queued.append)
-	return SimpleNamespace(workspace=workspace, queued=queued)
+	replaced = []
+	workspace = SimpleNamespace(page_id=page_id, replace_blocks=lambda turn, blocks: replaced.append(blocks))
+	return SimpleNamespace(workspace=workspace, replaced=replaced)
 
 
 def definition(component_id: str) -> dict:
@@ -70,7 +70,7 @@ class TestEditComponent(IntegrationTestCase):
 		pinned = resolve_component(component.name, instance_on(other_page.name, "blocks")["componentVersion"])
 		link = frappe.parse_json(pinned["block"])["children"][0]
 		self.assertEqual((link["innerHTML"], link["attributes"]["href"]), ("Legal", "/terms"))
-		self.assertEqual(ctx.queued[0]["tool_name"], "set_page_blocks")
+		self.assertEqual(len(ctx.replaced), 1)
 
 	def test_added_block_is_mirrored_into_embedding_pages(self):
 		component = make_component()

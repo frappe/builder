@@ -3,9 +3,6 @@
 Every capability the agent has is a `Tool`. A tool declares its OpenAI-style
 function schema and a *side* that tells the loop how to handle a call to it:
 
-  - "client":   a page edit (block ops). The loop applies it to the
-                authoritative server-side WorkingTree first, then mirrors the
-                accepted ops to the editor canvas (a live view).
   - "server":   the loop runs `handler(ctx, args)` immediately and feeds the
                 returned string back to the model as a tool result, then loops.
   - "terminal": the call ends the turn and hands control back to the user
@@ -35,7 +32,7 @@ if TYPE_CHECKING:
 	# pending imports this module, so its PendingAction is for type checkers only
 	from builder.ai.agent.pending import PendingAction
 
-ToolSide = Literal["client", "server", "terminal"]
+ToolSide = Literal["server", "terminal"]
 
 
 @dataclass
@@ -44,8 +41,7 @@ class Tool:
 	side: ToolSide
 	description: str
 	parameters: dict
-	# Required for "server" and "terminal" tools; ignored for "client" tools.
-	# Signature: handler(ctx, args: dict) -> str | None
+	# Signature: handler(ctx, args: dict) -> str | None. An artifact tool has a generator instead.
 	handler: Callable | None = None
 	# When set, this tool produces a streamed artifact of the given kind (e.g.
 	# "page_markup"). The loop runs `generator(ctx, args) -> (result, ops)` instead of
@@ -77,8 +73,6 @@ class Tool:
 	# The argument that may carry the model's final reply: the turn ends on it when every
 	# call of the round landed.
 	reply_arg: str | None = None
-	# A server tool whose call the canvas mirrors, so the editor's own lists follow it.
-	mirrors_to_canvas: bool = False
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs
@@ -118,10 +112,6 @@ class ToolRegistry:
 
 	def get(self, name: str) -> Tool | None:
 		return self._tools.get(name)
-
-	def side(self, name: str) -> ToolSide:
-		tool = self._tools.get(name)
-		return tool.side if tool else "client"
 
 	def schemas(self, skills: set[str] | None = None, hidden: frozenset[str] = frozenset()) -> list[dict]:
 		return [

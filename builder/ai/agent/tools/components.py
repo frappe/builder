@@ -63,7 +63,7 @@ def run_extract_component(ctx: "AgentRunner", args: dict) -> str:
 	# instance, and keeps "Component Missing" for good if the row isn't committed yet.
 	# Nothing after this may raise: the loop's savepoint is gone.
 	frappe.db.commit()  # nosemgrep
-	ctx.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": tree}})
+	ctx.workspace.replace_blocks(ctx, tree)
 	return (
 		f"Extracted '{name}' as Builder Component {component_id}; the block is now an instance of it. "
 		f"Embed it on any page as a block `div use({component_id})`; its inner blocks are no longer "
@@ -126,7 +126,7 @@ def refresh_open_page(ctx: "AgentRunner", synced_pages: list[str]) -> None:
 
 	page_id = ctx.workspace.page_id
 	if page_id in synced_pages and (root := load_page_root(page_id)):
-		ctx.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
+		ctx.workspace.replace_blocks(ctx, root)
 
 
 edit_component_tool = Tool(

@@ -83,9 +83,8 @@ def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	page = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 	page.append("client_scripts", {"builder_script": doc.name})
 	page.save(ignore_permissions=True)
-	# The created name rides the op back to the canvas (mirrors_to_canvas), so its
-	# script list and undo tracking pick it up.
-	args["script_name"] = doc.name
+	# the created name rides the op to the canvas, so its script list and undo follow
+	ctx.workspace.mirror(ctx, "set_page_script", {**args, "script_name": doc.name})
 	return f"Created {script_type} script '{doc.name}' and attached it to the page.{LIVE_NOTE}"
 
 
@@ -110,6 +109,7 @@ def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 		return f"Script '{name}' is already attached to this page."
 	page.append("client_scripts", {"builder_script": name})
 	page.save(ignore_permissions=True)
+	ctx.workspace.mirror(ctx, "attach_page_script", args)
 	return (
 		f"Attached shared {doc.script_type} script '{name}'. It is the SAME doc the other page "
 		"uses — editing it changes every page it is attached to; to diverge later, create a "
@@ -139,6 +139,7 @@ def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 	# the published page serves and bumps its cache-busting URL — a bare column
 	# write leaves every published page running the OLD script.
 	doc.save(ignore_permissions=True)
+	ctx.workspace.mirror(ctx, "update_script", args)
 	return f"Updated script '{name}'.{LIVE_NOTE}"
 
 
@@ -156,6 +157,7 @@ def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	for row in rows:
 		page.remove(row)
 	page.save(ignore_permissions=True)
+	ctx.workspace.mirror(ctx, "detach_page_script", args)
 	return f"Removed script '{name}' from this page; the script itself is kept.{LIVE_NOTE}"
 
 
@@ -169,7 +171,6 @@ set_page_script = Tool(
 	changes_page=True,
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="server",
-	mirrors_to_canvas=True,
 	available=on_pages,
 	handler=apply_set_page_script,
 	description=(
@@ -209,7 +210,6 @@ attach_page_script = Tool(
 	changes_page=True,
 	label=("Attaching a shared script", "Attached a shared script"),
 	side="server",
-	mirrors_to_canvas=True,
 	available=on_pages,
 	handler=apply_attach_page_script,
 	description=(
@@ -241,7 +241,6 @@ update_script = Tool(
 	changes_page=True,
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="server",
-	mirrors_to_canvas=True,
 	available=on_pages,
 	handler=apply_update_script,
 	description=(
@@ -278,7 +277,6 @@ detach_page_script = Tool(
 	changes_page=True,
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="server",
-	mirrors_to_canvas=True,
 	available=on_pages,
 	handler=apply_detach_page_script,
 	description=(

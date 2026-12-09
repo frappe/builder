@@ -51,7 +51,7 @@ class TestToolAvailability(UnitTestCase):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
 		runner.unavailable_tools = frozenset({"research"})
 
-		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}}, {})
+		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}})
 
 		self.assertTrue(out.startswith("FAILED: research isn't available"), out)
 

@@ -1,5 +1,5 @@
 """Block editing with a markup edit script (agent/edits.py). edit_page changes the working
-page: the loop applies it to the WorkingTree and mirrors the accepted ops to the canvas.
+page: the workspace applies it to the WorkingTree and mirrors the accepted ops to the canvas.
 edit_other_page changes another page: the edit waits for the user's OK on a card."""
 
 from builder.ai.agent.page.workspace import on_pages
@@ -19,6 +19,10 @@ EDIT_OPS_DOC = (
 	"remove @ref [@ref ...]\n"
 	"$name {css}: a style set for the lines after it (sets read_page showed work too)."
 )
+
+
+def run_edit_page(ctx, args: dict) -> str:
+	return ctx.workspace.edit(ctx, args.get("ops") or "")
 
 
 def describe_edit_other_page(ctx, args: dict) -> tuple[str, str]:
@@ -48,7 +52,10 @@ edit_page = Tool(
 	name="edit_page",
 	reply_arg="reply",
 	changes_page=True,
-	side="client",
+	side="server",
+	available=on_pages,
+	handler=run_edit_page,
+	label=("Editing the page", "Edited the page"),
 	description=(
 		"Change the open page's blocks with a markup script. Put every edit of the round in "
 		"ONE script: each round costs a model call, so a section, a restyle of twenty "

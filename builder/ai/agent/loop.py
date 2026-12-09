@@ -578,27 +578,14 @@ class AgentRunner:
 
 	def op_kind(self, op: dict) -> str:
 		"""How the loop must handle one tool call: "artifact" (streamed generation),
-		"terminal" (ends the turn), "server" (run the handler now), or "client"
-		(apply to the working tree + mirror to the canvas). "unavailable": a tool this
-		user or model can't use."""
+		"terminal" (ends the turn), or "server" (run the handler now). "unavailable": a
+		tool this user or model can't use, "unknown": no tool of that name."""
 		if op["tool_name"] in self.unavailable_tools:
 			return "unavailable"
 		tool = self.registry.get(op["tool_name"])
 		if tool and tool.artifact:
 			return "artifact"
-		return tool.side if tool else "client"
-
-	def apply_client_ops(self, ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
-		"""Apply this round's client ops to the page, and record what it accepted and
-		refused. Returns (tool result per op, accepted ops)."""
-		results, applied = self.workspace.apply_ops(self, ops)
-		for op in ops:
-			# A correction the model is now being asked to make: record + log it.
-			if "FAILED" in (content := results[id(op)]) or "NOT FOUND" in content:
-				self.tool_failures.append(f"{op['tool_name']}: {content}")
-				logger.warning("Client op rejected — %s: %s", op["tool_name"], content)
-		self.applied_operations.extend(applied)
-		return results, applied
+		return tool.side if tool else "unknown"
 
 	def skill_missing(self, tool) -> str | None:
 		"""A skill-bound tool called before its skill reached the model (it named one
@@ -629,13 +616,23 @@ class AgentRunner:
 			logger.warning(f"tool {op['tool_name']} raised: {e}", exc_info=True)
 			return f"FAILED: {op['tool_name']} errored ({type(e).__name__}: {e}). Adjust and try again."
 
-	def run_op(self, op: dict, client_results: dict[int, str]) -> str | None:
-		"""Produce one tool call's result string. Client ops were already applied by
-		apply_client_ops; server ops run their handler here. Returns None when a
-		terminal tool ended the turn (its handler emitted the card and persisted it)."""
+	def run_round(self, ops: list[dict]) -> list[str] | None:
+		"""Each call's result, in call order. A terminal tool runs last, so a card can't
+		discard the round's other work. None when a terminal tool ended the turn."""
+		results: dict[int, str] = {}
+		terminal_last = sorted(range(len(ops)), key=lambda i: self.op_kind(ops[i]) == "terminal")
+		for index in terminal_last:
+			if (content := self.run_op(ops[index])) is None:
+				return None
+			results[index] = content
+		return [results[index] for index in range(len(ops))]
+
+	def run_op(self, op: dict) -> str | None:
+		"""Produce one tool call's result string. Returns None when a terminal tool ended
+		the turn (its handler emitted the card and persisted it)."""
 		kind = self.op_kind(op)
-		if kind == "client":
-			return client_results[id(op)]
+		if kind == "unknown":
+			return f"FAILED: there is no tool named {op['tool_name']}. Use the tools you were given."
 		if kind == "unavailable":
 			return (
 				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
@@ -650,37 +647,20 @@ class AgentRunner:
 			# Generation is a STEP of the turn: the generator streams the page live (the
 			# canvas preview), persists the page, and the loop continues — so the model
 			# can add scripts, verify, and refine in the same turn.
-			content, ops = tool.generator(self, op["args"])
-			self.unreviewed_build = self.unreviewed_build or bool(ops)
-			self.applied_operations.extend(ops)
-			if ops:
-				# The authoritative op replaces the throwaway streamed preview with
-				# the server's block tree (shared ids).
-				self.workspace.emit_to_canvas(self, "tool_batch", operations=ops)
-			return content
+			return tool.generator(self, op["args"])
 		entry = self.events.begin_activity(tool.name, *tool.step_labels(self, op["args"]))
 		refusal = self.workspace.before_tool(self, tool)
 		content = refusal or self.run_handler(tool, op)
 		self.events.end_activity(entry)
-		self.applied_operations.extend(self.workspace.after_tool(self, op["tool_name"]))
 		if not tool.reads_only and not str(content).startswith("FAILED"):
 			self.server_mutations += 1
-			if tool.mirrors_to_canvas:
-				# flagged so the canvas does no database work
-				op["args"]["server_applied"] = True
-				self.applied_operations.append(op)
-				self.workspace.emit_to_canvas(self, "tool_batch", operations=[op])
 		return content
 
-	def commit_round_text(self, text: str, applied: list[dict]) -> None:
+	def commit_round_text(self, text: str) -> None:
 		"""Close off a tool-calling round's narration. The words were already streamed
 		as they were written; this fixes them in the timeline so the next round starts
-		with a clean slate, and stands in with a description of the ops when the model
-		called tools without saying anything."""
-		note = next_steps.split(text or "")[0].strip()
-		if not note and applied:
-			note = self.workspace.describe_changes(applied)
-		self.events.add_narration(note)
+		with a clean slate. A silent round's tool steps speak for it."""
+		self.events.add_narration(next_steps.split(text or "")[0].strip())
 
 	def flush_pending_images(self, messages: list[dict]) -> None:
 		"""Images a tool captured this round (preview_page screenshots) ride a
@@ -814,29 +794,21 @@ class AgentRunner:
 					self.stop_reason = "model_finished"
 					break
 
-				# Apply block/script ops FIRST — the canvas updates live, and a terminal
-				# tool in the same round can no longer silently discard them.
-				client_ops = [op for op in tool_operations if self.op_kind(op) == "client"]
-				client_results, applied = self.apply_client_ops(client_ops)
-
 				# Committed for a terminal round too: the sentence the model writes
 				# before a card ("I'll settle the direction first…") is part of the
 				# conversation, and present_ui persists the timeline with the card.
-				self.commit_round_text(summary_text, applied)
+				self.commit_round_text(summary_text)
 
 				messages.append(
 					{"role": "assistant", "content": summary_text or None, "tool_calls": raw_tool_calls}
 				)
-				turn_over = False
-				for tc, op in zip(raw_tool_calls, tool_operations, strict=True):
-					content = self.run_op(op, client_results)
-					if content is None:
-						turn_over = True  # terminal card emitted + persisted
-						break
-					messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
-				if turn_over:
-					return
-				results = [m["content"] for m in messages[-len(raw_tool_calls) :]]
+				results = self.run_round(tool_operations)
+				if results is None:
+					return  # terminal card emitted + persisted
+				messages.extend(
+					{"role": "tool", "tool_call_id": tc["id"], "content": content}
+					for tc, content in zip(raw_tool_calls, results, strict=True)
+				)
 				if reply := self.turn_reply(tool_operations, results):
 					summary_text = reply
 					self.stop_reason = "model_finished"

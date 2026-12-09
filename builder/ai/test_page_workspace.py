@@ -141,18 +141,16 @@ class TestPageWorkspace(IntegrationTestCase):
 		runner.workspace.before_tool(runner, runner.registry.get("set_page_script"))
 		self.assertTrue(runner.workspace.revert_snapshot)
 
-	def test_a_tree_a_tool_queued_lands_after_the_tool(self):
+	def test_a_tree_a_tool_wrote_reaches_the_tree_and_the_draft(self):
 		runner = self.opened()
-		root = {"blockId": "root", "element": "div", "children": [heading("pchead", "Queued")]}
-		runner.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
+		root = {"blockId": "root", "element": "div", "children": [heading("pchead", "Replaced")]}
 
 		with patch("frappe.publish_realtime"):
-			applied = runner.workspace.after_tool(runner, "extract_component")
+			runner.workspace.replace_blocks(runner, root)
 
-		self.assertEqual([op["tool_name"] for op in applied], ["set_page_blocks"])
-		self.assertEqual(texts(self.page)["pchead"], "Queued")
+		self.assertEqual([op["tool_name"] for op in runner.applied_operations], ["set_page_blocks"])
+		self.assertEqual(texts(self.page)["pchead"], "Replaced")
 		self.assertTrue(runner.workspace.revert_snapshot)
-		self.assertEqual(runner.workspace.after_tool(runner, "extract_component"), [])
 
 	def test_attached_blocks_go_under_the_prompt(self):
 		runner = self.opened()

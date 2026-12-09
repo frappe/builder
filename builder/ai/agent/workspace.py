@@ -1,6 +1,5 @@
-"""What a turn works on and changes. A turn has at most one workspace: the runner opens
-it before the turn, sends it the client ops of each round, and closes it when the turn
-ends, however the turn ends.
+"""What a turn works on and changes. A turn has one workspace: the runner opens it before
+the turn and closes it when the turn ends, however the turn ends.
 
 A chat's home decides its workspace. Builder's own kinds map to their Workspace class. Any
 other kind is the name of an enabled plugin, and its homes work as the dashboard does."""
@@ -63,8 +62,8 @@ class Workspace:
 		return (ScreenContext(self), AgentContext())
 
 	def is_available(self, tool: "Tool") -> bool:
-		"""Whether the model gets the tool in this place. A client tool needs apply_ops."""
-		return tool.side != "client"
+		"""Whether the model gets the tool in this place. One that changes a page needs one."""
+		return not tool.changes_page
 
 	@property
 	def event_tags(self) -> dict:
@@ -74,17 +73,9 @@ class Workspace:
 	def open(self, turn: "AgentRunner") -> None:
 		"""Take what the turn needs, such as a lock and a working copy."""
 
-	def apply_ops(self, turn: "AgentRunner", ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
-		"""Apply a round's client ops. Returns (tool result per op, accepted ops)."""
-		raise NotImplementedError
-
 	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
 		"""Runs before a server or terminal tool's handler, for example to snapshot what it
 		may change. Returns why the tool must not run now, or None."""
-
-	def after_tool(self, turn: "AgentRunner", tool_name: str) -> list[dict]:
-		"""Runs after a server tool's handler. Returns the client ops it applied."""
-		return []
 
 	def describe_changes(self, operations: list[dict]) -> str:
 		"""What the turn's changes did, in words, for a round or a reply with none of its own."""

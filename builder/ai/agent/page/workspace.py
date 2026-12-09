@@ -61,7 +61,6 @@ class PageWorkspace(Workspace):
 		self.pending_state: dict | None = None
 		self.revert_snapshot: str | None = None
 		# Client ops a server tool queued mid-handler (extract_component's new page tree).
-		self.queued_ops: list[dict] = []
 
 	@property
 	def off_screen(self) -> bool:
@@ -76,7 +75,7 @@ class PageWorkspace(Workspace):
 
 	def is_available(self, tool: "Tool") -> bool:
 		# a chat off the editor starts with no page to change
-		return not (tool.changes_page or tool.side == "client") or bool(self.page_id)
+		return not tool.changes_page or bool(self.page_id)
 
 	@property
 	def event_tags(self) -> dict:
@@ -149,30 +148,42 @@ class PageWorkspace(Workspace):
 		if snapshot := save_revert_snapshot(self.page_id, state):
 			self.revert_snapshot = snapshot
 
-	def apply_ops(self, turn: "AgentRunner", ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
-		"""Apply a round's client ops to the tree, the source of truth, then mirror the
-		ACCEPTED ones to the canvas and save the draft. Rejected ops are never emitted,
-		so the canvas can't apply an edit the server refused. An edit_page script
-		expands into the block ops it compiled to. Returns (tool result per op, accepted ops)."""
-		results: dict[int, str] = {}
-		applied: list[dict] = []
-		if ops:
-			self.ensure_revert_snapshot()
-		for op in ops:
-			if op["tool_name"] == "edit_page":
-				content, accepted = EditScript(self.tree, turn.style_sets).run(op["args"].get("ops") or "")
-			else:
-				content = self.tree.apply(op["tool_name"], op["args"])
-				accepted = [] if content.startswith("FAILED") else [op]
-			results[id(op)] = content
-			applied.extend(accepted)
-		if applied:
-			# after_commit: an op can reference a doc this round created (a component
-			# extract). Mirrored early, the canvas fetches it before the checkpoint
-			# commit lands and caches a Missing placeholder.
-			self.emit_to_canvas(turn, "tool_batch", operations=applied, after_commit=True)
-			self.save_draft()
-		return results, applied
+	def edit(self, turn: "AgentRunner", script: str) -> str:
+		"""Run an edit_page script on the tree, the source of truth. The block ops it
+		compiled to and the tree accepted reach the canvas: a refused op never does."""
+		self.ensure_revert_snapshot()
+		content, accepted = EditScript(self.tree, turn.style_sets).run(script)
+		if accepted:
+			turn.events.set_done_summary(describe_changes(accepted))
+		self.publish(turn, accepted)
+		return content
+
+	def replace_blocks(self, turn: "AgentRunner", blocks: dict) -> None:
+		"""Point the tree and the canvas at a new block tree a tool wrote to the page."""
+		from builder.ai import page_writer
+
+		self.ensure_revert_snapshot()
+		# childless component instances render as nothing, in the editor and published
+		self.tree.root = page_writer.normalize_component_instances(blocks)
+		self.publish(turn, [{"tool_name": "set_page_blocks", "args": {"blocks": self.tree.root}}])
+
+	def mirror(self, turn: "AgentRunner", tool_name: str, args: dict) -> None:
+		"""Mirror a change the server already made, such as a script, so the editor's own
+		lists and undo follow it. Flagged so the canvas does no database work."""
+		op = {"tool_name": tool_name, "args": {**args, "server_applied": True}}
+		turn.applied_operations.append(op)
+		self.emit_to_canvas(turn, "tool_batch", operations=[op])
+
+	def publish(self, turn: "AgentRunner", ops: list[dict]) -> None:
+		"""Mirror applied ops to the canvas and save the draft, so a cancel or crash keeps
+		the work so far."""
+		if not ops:
+			return
+		# after_commit: an op can name a doc this round created (a component extract), which
+		# the canvas would fetch before the round's commit and cache as missing
+		self.emit_to_canvas(turn, "tool_batch", operations=ops, after_commit=True)
+		self.save_draft()
+		turn.applied_operations.extend(ops)
 
 	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
 		if tool.side == "terminal" and self.page_changes:
@@ -184,30 +195,6 @@ class PageWorkspace(Workspace):
 		if tool.changes_page:
 			self.ensure_revert_snapshot()
 		return None
-
-	def queue_client_op(self, op: dict) -> None:
-		"""Called by a server tool mid-handler. Applied after the handler, so the canvas
-		gets the op after the handler's commit."""
-		self.queued_ops.append(op)
-
-	def after_tool(self, turn: "AgentRunner", tool_name: str) -> list[dict]:
-		"""Apply the ops the tool queued: snapshot, point the tree at them, save, emit,
-		so the canvas updates live and later tools see the tree they already changed."""
-		from builder.ai import page_writer
-
-		ops, self.queued_ops = self.queued_ops, []
-		if not ops:
-			return []
-		self.ensure_revert_snapshot()
-		for op in ops:
-			if op["tool_name"] == "set_page_blocks":
-				# Repair childless component instances or they render as nothing
-				# (editor + published alike).
-				op["args"]["blocks"] = page_writer.normalize_component_instances(op["args"]["blocks"])
-				self.tree.root = op["args"]["blocks"]
-		self.emit_to_canvas(turn, "tool_batch", operations=ops)
-		self.save_draft()
-		return ops
 
 	def describe_changes(self, operations: list[dict]) -> str:
 		return describe_changes(operations)
