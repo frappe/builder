@@ -549,12 +549,13 @@ import { linkParts, renderMarkdown } from "@/components/ai/markdown";
 import { pageBuilds } from "@/components/ai/pageChanges";
 import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
+import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
 import { onClickOutside } from "@vueuse/core";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 type Suggestion = { label: string; prompt: string };
 
@@ -564,17 +565,24 @@ const props = defineProps<{
 	/** What an empty chat offers. The label shows, and a click puts the prompt in the composer. */
 	suggestions?: Suggestion[];
 	placeholder?: string;
-	/** Where the chat lives off the editor, as "<kind>:<name>". The panel opens its last chat. */
+	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
 	home?: string;
-	/** What the user's screen shows, sent with each message. The home's workspace tells Bob about it. */
+	/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
 	context?: () => Record<string, unknown>;
 }>();
 
-const chat = new AIChatController(
-	props.onPage,
-	() => props.home || "dashboard",
-	() => props.context?.(),
-);
+// the plugin whose view shows the panel, from the registry that rendered the view
+const plugin = inject(PLUGIN_KEY, null);
+if (!props.onPage && !plugin)
+	console.warn(
+		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
+	);
+const panelHome = () => {
+	if (!plugin) return "dashboard";
+	return props.home ? `${plugin}:${props.home}` : plugin;
+};
+
+const chat = new AIChatController(props.onPage, panelHome, () => props.context?.());
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;

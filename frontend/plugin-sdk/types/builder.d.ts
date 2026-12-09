@@ -171,9 +171,9 @@ declare module "builder" {
 		{
 			suggestions?: AIChatSuggestion[];
 			placeholder?: string;
-			/** Where the chat lives, as "<kind>:<name>". The app's builder_agent_workspaces hook maps the kind to Bob's workspace. Defaults to "dashboard". */
+			/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front: "blog" gives "<plugin>:blog". Defaults to the plugin's one home. */
 			home?: string;
-			/** What the user's screen shows, sent with each message. The workspace tells Bob about it. */
+			/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
 			context?: () => Record<string, unknown>;
 		},
 		{},

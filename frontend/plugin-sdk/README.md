@@ -87,7 +87,7 @@ The `context` gives:
 
 ```vue
 <AIChatPanel
-	home="collection:blog"
+	home="blog"
 	:context="() => ({ entry: entry.name })"
 	:suggestions="[{ label: 'List the drafts', prompt: 'List the drafts.' }]">
 	<template #actions>
@@ -98,7 +98,7 @@ The `context` gives:
 
 | Prop or slot  | What it gives                                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
-| `home`        | Where the chat lives, as `<kind>:<name>`. The panel opens the last chat of this home. Default: `dashboard` |
+| `home`        | Which of the plugin's places the chat lives at. The panel opens the last chat of this home. Default: the plugin's one home |
 | `context`     | A function that returns what the user's screen shows. The panel sends it with each message. A context over 4,000 characters of JSON is refused. |
 | `suggestions` | What an empty chat offers. A click puts the suggestion's `prompt` in the composer.                     |
 | `placeholder` | The composer's placeholder                                                                             |
@@ -106,38 +106,15 @@ The `context` gives:
 
 The panel fills its container, which needs a height and a width of 300 pixels or more. The user needs write permission on Builder Page.
 
-The user's chats are global: the panel lists all of them, wherever they live. A chat lives at one home, and moves to the home where the user goes on with it. Builder's homes are `page:<page id>` and `dashboard`.
+#### Where the chat lives
 
-#### Bob's workspace for a home
+A chat's home starts with the plugin's name. Builder adds it, because it knows which plugin registered the view that shows the panel. In the plugin `acme/notes`, `home="drafts"` gives the home `acme/notes:drafts`, and no `home` gives `acme/notes`. The panel must be in a component that the plugin registers, such as a dashboard item, a left panel tab or a settings item, or in a child of one.
 
-The home's kind decides Bob's workspace for the turn. To add a kind, map it to a workspace class in the app's `hooks.py`:
+The user's chats are global: the panel lists all of them, wherever they live. A chat lives at one home, and moves to the home where the user goes on with it. Builder's own homes are `page:<page id>` and `dashboard`.
 
-```python
-builder_agent_workspaces = {"collection": "builder_collections.agent.workspace.CollectionWorkspace"}
-```
+#### What Bob gets at the plugin's home
 
-Pick the base class by what Bob may do at the home:
-
-- `Workspace`: Bob gets no page tools, and his context does not tell him about pages.
-- `PageWorkspace`: Bob can read pages, propose new pages and changes, and work on one page per turn, as in the dashboard.
-
-```python
-from builder.ai.agent.workspace import Workspace
-
-
-class CollectionWorkspace(Workspace):
-	def screen_text(self) -> str:
-		# self.context is what the panel's `context` returned
-		return f"The user edits the entry {self.context.get('entry')} of {self.home}."
-```
-
-| Member               | What it does                                                                                                                    |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `screen_text()`      | Tells Bob about the screen. By default, Bob gets the context as JSON.                                                           |
-| `is_available(tool)` | Decides which tools Bob gets at this home. Call `super()` to keep the base class's rule.                                        |
-| `context_providers`  | The parts of the turn's context that come from this place. Keep `super()`'s, which give the apps' `builder_agent_context` text. |
-
-The app's `builder_agent_tools` hook gives Bob tools. Its `builder_agent_context` hook gives Bob text, and gets `None` for a chat without a page. To change a page, Bob takes it as the turn's working page.
+Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. He gets the screen's `context` as JSON. The app's `builder_agent_tools` hook gives Bob tools, and its `builder_agent_context` hook gives him text, with `None` for a chat without a page.
 
 In the editor, use the Chat tab, which is on the open page: `useBuilderStore().leftPanelActiveTab = "Chat"`.
 
