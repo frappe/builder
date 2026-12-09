@@ -79,6 +79,7 @@ def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	}
 	if name and frappe.db.exists("Builder Client Script", name):
 		name = f"{name}-{frappe.generate_hash(length=5)}"
+	ctx.workspace.ensure_revert_snapshot()
 	doc = frappe.get_doc({**doc_fields, **({"name": name} if name else {})}).insert(ignore_permissions=True)
 	page = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 	page.append("client_scripts", {"builder_script": doc.name})
@@ -107,6 +108,7 @@ def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	args["script"] = doc.script
 	if any(row.builder_script == name for row in page.get("client_scripts") or []):
 		return f"Script '{name}' is already attached to this page."
+	ctx.workspace.ensure_revert_snapshot()
 	page.append("client_scripts", {"builder_script": name})
 	page.save(ignore_permissions=True)
 	ctx.workspace.mirror(ctx, "attach_page_script", args)
@@ -131,6 +133,7 @@ def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 		)
 	if (verdict := validate_script(args)) != "Applied.":
 		return verdict
+	ctx.workspace.ensure_revert_snapshot()
 	doc = frappe.get_doc("Builder Client Script", name)
 	doc.script = args.get("script") or ""
 	if args.get("script_type"):
@@ -154,6 +157,7 @@ def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
 			f"FAILED: script '{name}' is not attached to this page. Call get_page_scripts and use "
 			"its exact script_name."
 		)
+	ctx.workspace.ensure_revert_snapshot()
 	for row in rows:
 		page.remove(row)
 	page.save(ignore_permissions=True)
@@ -168,7 +172,6 @@ def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
 
 set_page_script = Tool(
 	name="set_page_script",
-	changes_page=True,
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="server",
 	available=has_page,
@@ -207,7 +210,6 @@ set_page_script = Tool(
 
 attach_page_script = Tool(
 	name="attach_page_script",
-	changes_page=True,
 	label=("Attaching a shared script", "Attached a shared script"),
 	side="server",
 	available=has_page,
@@ -238,7 +240,6 @@ attach_page_script = Tool(
 
 update_script = Tool(
 	name="update_script",
-	changes_page=True,
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="server",
 	available=has_page,
@@ -274,7 +275,6 @@ update_script = Tool(
 
 detach_page_script = Tool(
 	name="detach_page_script",
-	changes_page=True,
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="server",
 	available=has_page,

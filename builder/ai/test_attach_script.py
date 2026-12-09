@@ -35,7 +35,12 @@ class TestAttachPageScript(IntegrationTestCase):
 		page, script = make_page(), make_script()
 		args = {"script_name": script.name}
 		out = apply_attach_page_script(
-			SimpleNamespace(workspace=SimpleNamespace(page_id=page.name, mirror=lambda *args: None)), args
+			SimpleNamespace(
+				workspace=SimpleNamespace(
+					page_id=page.name, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+				)
+			),
+			args,
 		)
 		self.assertIn("Attached shared CSS script", out)
 		self.assertEqual(attached_scripts(page.name), [script.name])
@@ -45,7 +50,11 @@ class TestAttachPageScript(IntegrationTestCase):
 
 	def test_attach_is_idempotent(self):
 		page, script = make_page(), make_script()
-		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=page.name, mirror=lambda *args: None))
+		ctx = SimpleNamespace(
+			workspace=SimpleNamespace(
+				page_id=page.name, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+			)
+		)
 		apply_attach_page_script(ctx, {"script_name": script.name})
 		out = apply_attach_page_script(ctx, {"script_name": script.name})
 		self.assertIn("already attached", out)
@@ -54,7 +63,11 @@ class TestAttachPageScript(IntegrationTestCase):
 	def test_unknown_script_fails(self):
 		page = make_page()
 		out = apply_attach_page_script(
-			SimpleNamespace(workspace=SimpleNamespace(page_id=page.name, mirror=lambda *args: None)),
+			SimpleNamespace(
+				workspace=SimpleNamespace(
+					page_id=page.name, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+				)
+			),
 			{"script_name": "nope"},
 		)
 		self.assertTrue(out.startswith("FAILED"))
@@ -70,7 +83,11 @@ class TestAttachPageScript(IntegrationTestCase):
 class TestUpdateScript(IntegrationTestCase):
 	def test_updates_a_script_attached_to_the_page(self):
 		page, script = make_page(), make_script()
-		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=page.name, mirror=lambda *args: None))
+		ctx = SimpleNamespace(
+			workspace=SimpleNamespace(
+				page_id=page.name, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+			)
+		)
 		apply_attach_page_script(ctx, {"script_name": script.name})
 
 		out = apply_update_script(ctx, {"script_name": script.name, "script": ".hero { opacity: 0; }"})
@@ -85,7 +102,11 @@ class TestUpdateScript(IntegrationTestCase):
 		page, script = make_page(), make_script()
 		for page_id in (page.name, None):
 			out = apply_update_script(
-				SimpleNamespace(workspace=SimpleNamespace(page_id=page_id, mirror=lambda *args: None)),
+				SimpleNamespace(
+					workspace=SimpleNamespace(
+						page_id=page_id, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+					)
+				),
 				{"script_name": script.name, "script": ".a {}"},
 			)
 
@@ -96,7 +117,11 @@ class TestUpdateScript(IntegrationTestCase):
 class TestDetachPageScript(IntegrationTestCase):
 	def test_unlinks_the_script_and_keeps_the_doc(self):
 		page, script = make_page(), make_script()
-		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=page.name, mirror=lambda *args: None))
+		ctx = SimpleNamespace(
+			workspace=SimpleNamespace(
+				page_id=page.name, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+			)
+		)
 		apply_attach_page_script(ctx, {"script_name": script.name})
 
 		out = apply_detach_page_script(ctx, {"script_name": script.name})
@@ -109,7 +134,11 @@ class TestDetachPageScript(IntegrationTestCase):
 		page, script = make_page(), make_script()
 		for page_id in (page.name, None):
 			out = apply_detach_page_script(
-				SimpleNamespace(workspace=SimpleNamespace(page_id=page_id, mirror=lambda *args: None)),
+				SimpleNamespace(
+					workspace=SimpleNamespace(
+						page_id=page_id, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+					)
+				),
 				{"script_name": script.name},
 			)
 

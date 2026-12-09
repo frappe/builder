@@ -89,8 +89,7 @@ class Workspace:
 		"""Take what the turn needs, such as a lock and a working copy."""
 
 	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
-		"""Runs before a server or terminal tool's handler, for example to snapshot what it
-		may change. Returns why the tool must not run now, or None."""
+		"""Why the tool must not run now, or None. Runs before each tool's handler."""
 
 	def describe_changes(self, operations: list[dict]) -> str:
 		"""What the turn's changes did, in words, for a round or a reply with none of its own."""

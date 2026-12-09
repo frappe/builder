@@ -53,7 +53,6 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 edit_page = Tool(
 	name="edit_page",
 	reply_arg="reply",
-	changes_page=True,
 	side="server",
 	available=has_page,
 	handler=run_edit_page,

@@ -68,8 +68,6 @@ class Tool:
 	# Only reads. A read is not work the reply may claim, and a round with one goes on, so
 	# the model sees what it read before the turn ends.
 	reads_only: bool = False
-	# Changes the working page, so it needs one, and Revert can undo it.
-	changes_page: bool = False
 	# The argument that may carry the model's final reply: the turn ends on it when every
 	# call of the round landed.
 	reply_arg: str | None = None

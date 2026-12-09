@@ -365,6 +365,7 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 			"FAILED: a test run of this data script raised the error below. Nothing was saved, so "
 			f"the page keeps its previous script.\n{ScriptError(trial.error, script)}"
 		)
+	ctx.workspace.ensure_revert_snapshot()
 	frappe.db.set_value("Builder Page", ctx.workspace.page_id, "page_data_script", script)
 	from builder.ai.agent.tools.settings import emit_refetch
 
@@ -565,7 +566,6 @@ get_document_tool = Tool(
 
 write_page_data_script_tool = Tool(
 	name="write_page_data_script",
-	changes_page=True,
 	label=("Connecting the page to data", "Connected the page to data"),
 	skill="forms-and-data",
 	side="server",

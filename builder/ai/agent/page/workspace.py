@@ -241,8 +241,6 @@ class PageWorkspace(Workspace):
 				"confirm them only appears when the turn ends normally. Finish with your reply now; "
 				"ask anything else on your next turn."
 			)
-		if tool.changes_page:
-			self.ensure_revert_snapshot()
 		return None
 
 	def describe_changes(self, operations: list[dict]) -> str:

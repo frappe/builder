@@ -123,7 +123,6 @@ def script_hook_gap_note(page_id: str, root: dict) -> str:
 
 generate_page = Tool(
 	name="generate_page",
-	changes_page=True,
 	available=has_page,
 	label=("Building the page", "Built the page"),
 	side="server",
