@@ -292,7 +292,10 @@
 							:key="chip.key"
 							:title="chip.title"
 							class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-6">
-							<span v-if="chip.kind === 'document'" class="lucide-file-text size-2.5" />
+							<span
+								v-if="chip.kind === 'document'"
+								:class="isModelName(chip.label) ? 'lucide-box' : 'lucide-file-text'"
+								class="size-2.5" />
 							<img v-else :src="siteFileURL(chip.thumb)" class="h-3 w-3 rounded-4 object-cover" alt="" />
 							<span class="max-w-[140px] truncate">{{ chip.label }}</span>
 						</span>
@@ -362,7 +365,10 @@
 						:key="item.id"
 						class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-xs text-ink-gray-7">
 						<span v-if="!isRead(item)" class="lucide-loader-circle h-3 w-3 animate-spin" />
-						<span v-else-if="item.kind === 'document'" class="lucide-file-text h-3 w-3 text-ink-gray-5" />
+						<span
+							v-else-if="item.kind === 'document'"
+							:class="isModelName(item.name) ? 'lucide-box' : 'lucide-file-text'"
+							class="h-3 w-3 text-ink-gray-5" />
 						<img v-else :src="item.images[0].data" class="h-3 w-3 rounded-4 object-cover" alt="" />
 						<span v-if="item.kind === 'video'" class="lucide-film h-3 w-3 text-ink-gray-5" />
 						<span class="max-w-[120px] truncate">{{ item.name }}</span>
@@ -513,9 +519,9 @@
 						<div class="flex items-center gap-1.5 text-xs font-medium text-ink-blue-4">
 							<span class="lucide-paperclip h-3.5 w-3.5" />
 							<template v-if="isVisionModel">
-								{{ __("Drop images, a video or documents to attach") }}
+								{{ __("Drop images, a video, documents or 3D files to attach") }}
 							</template>
-							<template v-else>{{ __("Drop PDF, Word, text, Markdown or CSV files to attach") }}</template>
+							<template v-else>{{ __("Drop documents or 3D files to attach") }}</template>
 						</div>
 					</div>
 				</Transition>
@@ -537,7 +543,7 @@ import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
 import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
-import { acceptFor, isRead, sentAttachmentChips } from "@/components/ai/attachments";
+import { acceptFor, isModelName, isRead, sentAttachmentChips } from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
 import { commandToken } from "@/components/ai/slashCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
