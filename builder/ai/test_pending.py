@@ -17,11 +17,11 @@ from builder.ai.session import AISession
 
 def user_with_role(role: str) -> str:
 	email = f"bob-pending-{frappe.scrub(role).replace('_', '-')}@example.com"
-	if not frappe.db.exists("User", email):
-		frappe.get_doc(
-			{"doctype": "User", "email": email, "first_name": "Bob Test", "roles": [{"role": role}]}
-		).insert(ignore_permissions=True)
-	return email
+	user = {"doctype": "User", "email": email, "first_name": "Bob Test", "roles": [{"role": role}]}
+	return (
+		frappe.db.get_value("User", {"email": email})
+		or frappe.get_doc(user).insert(ignore_permissions=True).name
+	)
 
 
 def form_payload(doctype: str) -> dict:
@@ -81,7 +81,7 @@ class TestApplyPendingAction(IntegrationTestCase):
 				self.assertRaises(frappe.PermissionError),
 			):
 				pending.apply_pending_action(kind, payload)
-		self.assertFalse(frappe.db.exists("User", "bob-seeded@example.com"))
+		self.assertFalse(frappe.db.exists("User", {"email": "bob-seeded@example.com"}))
 		self.assertFalse(frappe.db.exists("DocType", "Bob Forbidden Type"))
 		self.assertFalse(frappe.db.exists("DocType", "Bob Forbidden Submission"))
 
