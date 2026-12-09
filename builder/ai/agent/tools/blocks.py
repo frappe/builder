@@ -22,7 +22,12 @@ EDIT_OPS_DOC = (
 
 
 def run_edit_page(ctx, args: dict) -> str:
-	return ctx.workspace.edit(ctx, args.get("ops") or "")
+	content = ctx.workspace.edit(ctx, args.get("ops") or "")
+	# a page built this turn gets a preview before the turn may end: its self-review
+	# catches empty rows and fonts that never loaded
+	if not ctx.workspace.unreviewed_build:
+		ctx.propose_reply(str(args.get("reply") or ""))
+	return content
 
 
 def describe_edit_other_page(ctx, args: dict) -> tuple[str, str]:
@@ -46,13 +51,13 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 	if "FAILED" in content:
 		ctx.tool_failures.append(f"edit_other_page({page_id}): {content}")
 	if changes:
+		ctx.workspace.hide_cards(ctx)
 		ctx.events.set_done_summary(f"Prepared for {page_row(page_id)['title']}: {'; '.join(changes)}")
 	return content
 
 
 edit_page = Tool(
 	name="edit_page",
-	reply_arg="reply",
 	side="server",
 	available=has_page,
 	handler=run_edit_page,

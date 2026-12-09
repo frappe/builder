@@ -68,9 +68,6 @@ class Tool:
 	# Only reads. A read is not work the reply may claim, and a round with one goes on, so
 	# the model sees what it read before the turn ends.
 	reads_only: bool = False
-	# The argument that may carry the model's final reply: the turn ends on it when every
-	# call of the round landed.
-	reply_arg: str | None = None
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs

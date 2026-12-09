@@ -31,7 +31,7 @@ suffixed with the CHANNEL, the chat's home (Workspace.home), such as
     ai_chat_complete       {message}
     ai_chat_error          {message}
 
-All events also carry {session_id} and the workspace's tags (Workspace.event_tags),
+All events also carry {session_id} and the tags the workspace sets at start,
 such as {page_id} for a page chat. Clarify messages are persisted+committed
 before the event fires, so a session reload on receipt is race-free.
 """
@@ -55,7 +55,7 @@ class TurnEvents:
 		self.session_id = session_id
 		# The workspace's home, else the session's.
 		self.channel = channel or session_id
-		# Fields every event carries, from the workspace (Workspace.event_tags).
+		# Fields every event carries, which the workspace sets at start.
 		self.tags = tags or {}
 		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
 		# on the final message: what the model thought about, the tools it ran, and the

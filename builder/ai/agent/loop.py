@@ -132,7 +132,7 @@ class AgentRunner:
 		self.user = user or frappe.session.user
 		self.workspace = workspace
 		self.session_id = session_id
-		self.events = TurnEvents(self.user, session_id, workspace.home, workspace.event_tags)
+		self.events = TurnEvents(self.user, session_id, workspace.home)
 		self.context_providers = (*workspace.context_providers, *CONTEXT_PROVIDERS)
 		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
@@ -164,8 +164,8 @@ class AgentRunner:
 		# Successful WRITE-side server-tool calls this turn (settings, scripts, data,
 		# page creation…) — counts as real work for the no-op-claim guards.
 		self.server_mutations = 0
-		# Every client op the tree accepted this turn (block edits, scripts, generation).
-		self.applied_operations: list[dict] = []
+		# The final reply a tool offered this round (propose_reply).
+		self.proposed_reply = ""
 		# Per-turn debug trace (one entry per round) + why the turn ended. Persisted on
 		# the assistant message so the agent debugger can explain what the model did and
 		# why it stopped (e.g. "model_finished after 1 round, 2 tool calls").
@@ -613,9 +613,7 @@ class AgentRunner:
 		if kind == "unknown":
 			return f"FAILED: there is no tool named {op['tool_name']}. Use the tools you were given."
 		if kind == "unavailable":
-			return (
-				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
-			)
+			return f"FAILED: {op['tool_name']} isn't available here now. Use the other tools."
 		tool = self.registry.get(op["tool_name"])
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
@@ -628,8 +626,7 @@ class AgentRunner:
 			# can add scripts, verify, and refine in the same turn.
 			return tool.generator(self, op["args"])
 		entry = self.events.begin_activity(tool.name, *tool.step_labels(self, op["args"]))
-		refusal = self.workspace.before_tool(self, tool)
-		content = refusal or self.run_handler(tool, op)
+		content = self.run_handler(tool, op)
 		self.events.end_activity(entry)
 		if not tool.reads_only and not str(content).startswith("FAILED"):
 			self.server_mutations += 1
@@ -675,8 +672,7 @@ class AgentRunner:
 	# --- orchestration ----------------------------------------------------
 
 	def emit_cancelled(self) -> None:
-		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
-		msg, metadata, card = self.workspace.reply(self, msg, "cancelled")
+		msg, metadata, card = self.workspace.reply(self, "Cancelled.", "cancelled")
 		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
@@ -729,13 +725,13 @@ class AgentRunner:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
 			AISession.clear_notes(self.session_id)
-			self.workspace.close(self)
+			self.workspace.end(self)
 			if self.session_id:
 				AISession.end_run(self.session_id, self.run_token)
 
 	def run_turn(self, started: float):
 		try:
-			self.workspace.open(self)
+			self.workspace.start(self)
 		except TurnBlocked as blocked:
 			self.fail_turn(str(blocked))
 			return
@@ -788,7 +784,7 @@ class AgentRunner:
 					{"role": "tool", "tool_call_id": tc["id"], "content": content}
 					for tc, content in zip(raw_tool_calls, results, strict=True)
 				)
-				if reply := self.turn_reply(tool_operations, results):
+				if reply := self.closing_reply(tool_operations, results):
 					summary_text = reply
 					self.stop_reason = "model_finished"
 					self.checkpoint()
@@ -829,25 +825,18 @@ class AgentRunner:
 		self.out_of_room_nudges += 1
 		return True
 
-	def turn_reply(self, ops: list[dict], results: list[str]) -> str:
-		"""The reply that ends the turn now, if any: never while the workspace has a step left."""
-		return "" if self.workspace.has_unfinished_work else self.closing_reply(ops, results)
+	def propose_reply(self, text: str) -> None:
+		"""A tool offers the turn's final reply, which the model wrote with its call."""
+		self.proposed_reply = text.strip()
 
 	def closing_reply(self, ops: list[dict], results: list[str]) -> str:
-		"""A reply in a tool's reply_arg ends the turn without another round when nothing in
-		the round still needs a look: every call landed, and none was a read whose result
-		the model has yet to see."""
-		tools = [self.registry.get(op["tool_name"]) for op in ops]
-		if any(tool and tool.reads_only for tool in tools):
+		"""The reply a tool proposed this round ends the turn without another round when
+		nothing in the round still needs a look: every call landed, and none was a read
+		whose result the model has yet to see."""
+		reply, self.proposed_reply = self.proposed_reply, ""
+		if any((tool := self.registry.get(op["tool_name"])) and tool.reads_only for op in ops):
 			return ""
-		replies = [
-			reply
-			for tool, op in zip(tools, ops, strict=True)
-			if tool and tool.reply_arg and (reply := str(op["args"].get(tool.reply_arg) or "").strip())
-		]
-		if not replies or any("FAILED" in str(result) for result in results):
-			return ""
-		return replies[-1]
+		return "" if any("FAILED" in str(result) for result in results) else reply
 
 	def checkpoint(self) -> None:
 		"""Make this round's work durable. A turn runs as a background job, and a job
@@ -863,7 +852,7 @@ class AgentRunner:
 		summary_text, suggestions = next_steps.split(summary_text)
 		summary_text, reply_metadata, card = self.workspace.reply(self, summary_text, "complete")
 		unfinished = UNFINISHED_NOTES.get(self.stop_reason)
-		if not self.applied_operations and not summary_text and not unfinished:
+		if not summary_text and not unfinished:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
 			# and just failed to write its reply. Warn — and persist, so the turn doesn't
 			# vanish on reload.
@@ -885,11 +874,6 @@ class AgentRunner:
 			self.events.emit("error", message=note, warning=True, after_commit=True)
 			return
 
-		# Block/script edits and generation ops were already emitted incrementally inside
-		# the loop (live canvas progress); nothing more to emit here.
-		if not summary_text and (self.applied_operations or not unfinished):
-			# the workspace says what changed, so no second model call is needed
-			summary_text = self.workspace.describe_changes(self.applied_operations)
 		# The final round's words already reached the chat as they were written. Only
 		# say it again when it is NOT what the user is looking at — a synthesised
 		# summary, or one of the guards above having replaced what the model wrote.
@@ -926,7 +910,6 @@ class AgentRunner:
 			"status": "complete",
 			"model": self.model,
 			**reply_metadata,
-			"operations": len(self.applied_operations),
 			# Trace for the agent debugger: why the turn ended + what the model did each
 			# round. Explains cases like "only 2 blocks updated" at a glance.
 			"debug": {
@@ -959,13 +942,12 @@ class AgentRunner:
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
-			summary_text or f"Applying {len(self.applied_operations)} change(s).",
+			summary_text,
 			message_type="chat",
 			task_type="agent",
 			metadata=final_metadata,
 		)
 		self.post_card(card)
-		self.workspace.after_reply(self)
 		self.maybe_name_session()
 		self.events.emit("complete", message=summary_text or "Done", after_commit=True)
 
@@ -1014,8 +996,6 @@ class AgentRunner:
 		tool = self.registry.get(op["tool_name"])
 		if missing := self.skill_missing(tool):
 			return missing
-		if refusal := self.workspace.before_tool(self, tool):
-			return refusal
 		if not (tool and tool.handler):
 			return None
 		if tool.needs_approval:

@@ -16,11 +16,11 @@ from builder.plugins.access import find_installation
 if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.registry import Tool, ToolRegistry
+	from builder.ai.agent.registry import ToolRegistry
 
 
 class TurnBlocked(Exception):
-	"""Raised by Workspace.open when the turn can't start. The message is shown to the user."""
+	"""Raised by Workspace.start when the turn can't start. The message is shown to the user."""
 
 
 @dataclass
@@ -62,11 +62,6 @@ class Workspace:
 		return (ScreenContext(self), AgentContext())
 
 	@property
-	def has_unfinished_work(self) -> bool:
-		"""A step the turn must take before a closing reply may end it."""
-		return False
-
-	@property
 	def prompt(self) -> str:
 		"""Bob's system prompt in this place: who Bob is, how Bob works, what the place is for."""
 		from builder.ai.prompts import Prompts
@@ -80,21 +75,9 @@ class Workspace:
 
 		return build_default_registry()
 
-	@property
-	def event_tags(self) -> dict:
-		"""Fields every event of the turn carries."""
-		return {}
-
-	def open(self, turn: "AgentRunner") -> None:
-		"""Take what the turn needs, such as a lock and a working copy."""
-
-	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
-		"""Why the tool must not run now, or None. Runs before each tool's handler."""
-
-	def describe_changes(self, operations: list[dict]) -> str:
-		"""What the turn's changes did, in words, for a round or a reply with none of its own."""
-		n = len(operations)
-		return f"Made {n} change{'s' if n != 1 else ''}"
+	def start(self, turn: "AgentRunner") -> None:
+		"""Take what the turn needs, such as a lock and a working copy. Raise TurnBlocked
+		when the turn can't start."""
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""The turn's reply as the workspace tells it: the text, what to add to its metadata,
@@ -102,8 +85,5 @@ class Workspace:
 		"cancelled" or "error"."""
 		return text, {}, None
 
-	def after_reply(self, turn: "AgentRunner") -> None:
-		"""Runs after the reply of a turn that completed."""
-
-	def close(self, turn: "AgentRunner") -> None:
-		"""Free what open took."""
+	def end(self, turn: "AgentRunner") -> None:
+		"""Free what start took. Runs however the turn ended."""

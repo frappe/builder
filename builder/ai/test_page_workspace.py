@@ -86,8 +86,8 @@ class TestPageWorkspace(IntegrationTestCase):
 		runner = AgentRunner(
 			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
 		)
-		runner.workspace.open(runner)
-		self.addCleanup(runner.workspace.close, runner)
+		runner.workspace.start(runner)
+		self.addCleanup(runner.workspace.end, runner)
 		return runner
 
 	def test_an_edit_lands_on_the_page_and_the_lock_is_freed(self):
@@ -150,7 +150,7 @@ class TestPageWorkspace(IntegrationTestCase):
 		with patch("frappe.publish_realtime"):
 			runner.workspace.replace_blocks(runner, root)
 
-		self.assertEqual([op["tool_name"] for op in runner.applied_operations], ["set_page_blocks"])
+		self.assertEqual([op["tool_name"] for op in runner.workspace.applied_operations], ["set_page_blocks"])
 		self.assertEqual(texts(self.page)["pchead"], "Replaced")
 		self.assertTrue(runner.workspace.revert_snapshot)
 

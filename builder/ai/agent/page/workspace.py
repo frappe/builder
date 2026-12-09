@@ -20,7 +20,6 @@ from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.registry import Tool
 
 
 def has_page(ctx: "AgentRunner") -> bool:
@@ -74,6 +73,10 @@ class PageWorkspace(Workspace):
 		# and the layout of every reference page read this turn.
 		self.found_images: list[dict] = []
 		self.reference_reads: list[str] = []
+		# The ops the turn applied to the working page and mirrored to the canvas.
+		self.applied_operations: list[dict] = []
+		# Set by a complete reply: only then does end hand on the approved builds.
+		self.is_complete = False
 		# The page open in the user's editor, where the chat lives, or None for a chat at
 		# another home. The turn works on it, unless it builds a page the user approved.
 		self.open_page_id = page_of(home)
@@ -112,11 +115,6 @@ class PageWorkspace(Workspace):
 		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
 
 	@property
-	def has_unfinished_work(self) -> bool:
-		# the preview's self-review catches empty rows and fonts that never loaded
-		return self.unreviewed_build
-
-	@property
 	def prompt(self) -> str:
 		from builder.ai.prompts import Prompts
 
@@ -140,7 +138,11 @@ class PageWorkspace(Workspace):
 	def root(self) -> dict | None:
 		return self.tree.root if self.tree else None
 
-	def open(self, turn: "AgentRunner") -> None:
+	def start(self, turn: "AgentRunner") -> None:
+		turn.events.tags.update(self.event_tags)
+		self.open_working_page(turn)
+
+	def open_working_page(self, turn: "AgentRunner") -> None:
 		"""Take the page lock for the rest of the turn, so two AI turns can't fight over
 		one page, load the tree, and capture the state before any edit for Revert."""
 		from builder.ai import page_writer
@@ -173,7 +175,7 @@ class PageWorkspace(Workspace):
 			return "FAILED: this turn has its working page. Finish there; the next turn can take another."
 		self.page_id = page_id
 		try:
-			self.open(turn)
+			self.open_working_page(turn)
 		except TurnBlocked as blocked:
 			self.page_id = None
 			return f"FAILED: {blocked}"
@@ -182,10 +184,16 @@ class PageWorkspace(Workspace):
 		parts = (PageContext(self).text(turn), AgentContext(page_id).text(turn))
 		return "\n\n".join(part for part in parts if part)
 
-	def close(self, turn: "AgentRunner") -> None:
+	def end(self, turn: "AgentRunner") -> None:
+		"""Free the page, then hand on the rest of the approved builds when the turn
+		completed without a card."""
+		from builder.ai.api import queue_page_build
+
 		if self.lock:
 			locks.release(*self.lock)
 			self.lock = None
+		if self.is_complete and self.next_builds and not self.page_changes:
+			queue_page_build(turn.session_id, self.next_builds, turn.user)
 
 	def ensure_revert_snapshot(self) -> None:
 		"""Snapshot the page's pre-turn state the first time the turn changes it, before
@@ -220,7 +228,7 @@ class PageWorkspace(Workspace):
 		"""Mirror a change the server already made, such as a script, so the editor's own
 		lists and undo follow it. Flagged so the canvas does no database work."""
 		op = {"tool_name": tool_name, "args": {**args, "server_applied": True}}
-		turn.applied_operations.append(op)
+		self.applied_operations.append(op)
 		self.emit_to_canvas(turn, "tool_batch", operations=[op])
 
 	def publish(self, turn: "AgentRunner", ops: list[dict]) -> None:
@@ -232,19 +240,14 @@ class PageWorkspace(Workspace):
 		# the canvas would fetch before the round's commit and cache as missing
 		self.emit_to_canvas(turn, "tool_batch", operations=ops, after_commit=True)
 		self.save_draft()
-		turn.applied_operations.extend(ops)
+		self.applied_operations.extend(ops)
 
-	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
-		if tool.side == "terminal" and self.page_changes:
-			return (
-				"FAILED: this turn prepared changes to other pages, and the card asking the user to "
-				"confirm them only appears when the turn ends normally. Finish with your reply now; "
-				"ask anything else on your next turn."
-			)
-		return None
-
-	def describe_changes(self, operations: list[dict]) -> str:
-		return describe_changes(operations)
+	def hide_cards(self, turn: "AgentRunner") -> None:
+		"""Changes held for the user's OK end the turn on their own card, and only the chat's
+		last message takes a click: the tools that end a turn on another card go."""
+		registry = turn.registry
+		terminal = {name for name in registry.names() if registry.get(name).side == "terminal"}
+		turn.unavailable_tools = turn.unavailable_tools | terminal
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""A turn that ends early drops its held changes, and says so. One that completes
@@ -252,17 +255,26 @@ class PageWorkspace(Workspace):
 		pages still to build wait for the card's answer, since a build turn that starts
 		now would put the card out of reach."""
 		metadata = self.reply_metadata(turn)
-		if status == "complete" and self.build_page:
-			metadata["buildPage"] = {**self.build_page, "built": bool(turn.applied_operations)}
-		if not self.page_changes:
-			return text, metadata, None
 		if status != "complete":
-			return text + self.page_changes.dropped_note(), metadata, None
-		card = Card(
-			self.page_changes.card_text(),
-			{"kind": "page_changes", "payload": self.page_changes.payload(), "next_builds": self.next_builds},
-		)
-		return text or self.page_changes.reply(), metadata, card
+			if status == "cancelled" and self.applied_operations:
+				text = "Stopped. Kept what was built so far."
+			return text + (self.page_changes.dropped_note() if self.page_changes else ""), metadata, None
+		self.is_complete = True
+		if self.build_page:
+			metadata["buildPage"] = {**self.build_page, "built": bool(self.applied_operations)}
+		if self.page_changes:
+			card = Card(
+				self.page_changes.card_text(),
+				{
+					"kind": "page_changes",
+					"payload": self.page_changes.payload(),
+					"next_builds": self.next_builds,
+				},
+			)
+			return text or self.page_changes.reply(), metadata, card
+		# a turn that changed the page and said nothing is told by its changes, with no model call
+		changes = describe_changes(self.applied_operations) if self.applied_operations else ""
+		return text or changes, metadata, None
 
 	def reply_metadata(self, turn: "AgentRunner") -> dict:
 		"""How the turn left the page, for the chat's next turn to tell what changed since,
@@ -276,13 +288,6 @@ class PageWorkspace(Workspace):
 			# the next turn off the editor starts with no page again, and is told of this one
 			metadata["workingPage"] = page_row(self.page_id)
 		return metadata
-
-	def after_reply(self, turn: "AgentRunner") -> None:
-		"""Without a card, this turn hands on the rest of the approved builds."""
-		from builder.ai.api import queue_page_build
-
-		if self.next_builds and not self.page_changes:
-			queue_page_build(turn.session_id, self.next_builds, turn.user)
 
 	@property
 	def saved_mark(self) -> str:

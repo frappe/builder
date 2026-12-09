@@ -16,7 +16,10 @@ if TYPE_CHECKING:
 
 
 def run_create_page(ctx: "AgentRunner", args: dict) -> str:
-	return ctx.workspace.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
+	result = ctx.workspace.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
+	if not result.startswith("FAILED"):
+		ctx.workspace.hide_cards(ctx)
+	return result
 
 
 def describe_create_page(ctx, args: dict) -> tuple[str, str] | None:

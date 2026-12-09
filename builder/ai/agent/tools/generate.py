@@ -44,8 +44,10 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> str:
 	ctx.workspace.tree = WorkingTree(root)
 	# the authoritative op replaces the streamed preview on the canvas, with shared ids
 	ctx.workspace.publish(ctx, ops)
-	# a page built this turn gets a look before the turn ends
+	# a page built this turn gets a look before the turn ends, so a reply offered
+	# earlier in the round waits too
 	ctx.workspace.unreviewed_build = True
+	ctx.propose_reply("")
 	lead = (
 		"The build stopped early for the user's note (next message), so the page holds only the "
 		"sections written so far. Act on the note first, rebuilding if it changes the page; else "
