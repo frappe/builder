@@ -55,6 +55,56 @@ class TestToolAvailability(UnitTestCase):
 		self.assertTrue(out.startswith("FAILED: research isn't available"), out)
 
 
+class TestCachedToolOrder(UnitTestCase):
+	def test_a_page_turn_offers_the_tools_in_the_order_the_cache_holds(self):
+		# the schemas open the prompt the provider caches, so a new order misses it
+		with patch("frappe.get_hooks", return_value=[]):
+			names = build_page_registry().names()
+
+		self.assertEqual(names, CACHED_ORDER)
+
+
+CACHED_ORDER = [
+	"generate_page",
+	"edit_page",
+	"edit_other_page",
+	"create_page",
+	"work_on_page",
+	"read_page",
+	"set_page_script",
+	"attach_page_script",
+	"update_script",
+	"detach_page_script",
+	"get_page_scripts",
+	"present_ui",
+	"remember",
+	"list_doctypes",
+	"get_doctype_schema",
+	"query_records",
+	"get_document",
+	"write_page_data_script",
+	"create_doctype",
+	"seed_sample_data",
+	"run_python",
+	"connect_form",
+	"set_page_settings",
+	"set_design_token",
+	"set_home_page",
+	"publish_page",
+	"edit_global_settings",
+	"search_images",
+	"read_url",
+	"research",
+	"preview_page",
+	"extract_component",
+	"edit_component",
+	"read_skill",
+	"write_plugin",
+	"read_plugin",
+	"read_editor_source",
+]
+
+
 class TestAppTools(UnitTestCase):
 	"""An app gives Bob its own tools through the builder_agent_tools hook."""
 
