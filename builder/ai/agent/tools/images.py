@@ -14,7 +14,7 @@ import requests
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 SEARCH_TIMEOUT = 10
 MAX_RESULTS = 6
@@ -98,7 +98,7 @@ def providers() -> list[tuple[str, callable]]:
 	return out
 
 
-def run_search_images(ctx: "AgentRunner", args: dict) -> str:
+def run_search_images(ctx: "ToolContext", args: dict) -> str:
 	query = (args.get("query") or "").strip()
 	if not query:
 		return "query is required."
@@ -124,7 +124,7 @@ def run_search_images(ctx: "AgentRunner", args: dict) -> str:
 MAX_REMEMBERED_IMAGES = 24
 
 
-def remember_for_generation(ctx: "AgentRunner", query: str, results: list[dict]) -> None:
+def remember_for_generation(ctx: "ToolContext", query: str, results: list[dict]) -> None:
 	found = getattr(ctx.workspace, "found_images", None)
 	if found is None:
 		return

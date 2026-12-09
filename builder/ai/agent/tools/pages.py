@@ -12,13 +12,13 @@ import frappe
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def run_create_page(ctx: "AgentRunner", args: dict) -> str:
+def run_create_page(ctx: "ToolContext", args: dict) -> str:
 	result = ctx.workspace.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
 	if not result.startswith("FAILED"):
-		ctx.workspace.hide_cards(ctx)
+		ctx.workspace.hold_back_cards(ctx)
 	return result
 
 
@@ -58,7 +58,7 @@ create_page = Tool(
 )
 
 
-def run_work_on_page(ctx: "AgentRunner", args: dict) -> str:
+def run_work_on_page(ctx: "ToolContext", args: dict) -> str:
 	from builder.ai.agent.tools.query import resolve_page_reference
 
 	page_id, why = resolve_page_reference(str(args.get("page") or ""))
@@ -93,4 +93,5 @@ work_on_page = Tool(
 	},
 )
 
-PAGE_TOOLS = [create_page, work_on_page]
+TOOLS = [create_page, work_on_page]
+PAGE_TOOLS = TOOLS

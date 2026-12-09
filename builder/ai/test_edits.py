@@ -228,7 +228,7 @@ class TestClosingReply(UnitTestCase):
 		from builder.ai.agent.loop import AgentRunner
 
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
-		runner.propose_reply(proposed)
+		runner.tool_context.propose_reply(proposed)
 		return runner.closing_reply(ops, results)
 
 	def edit(self):

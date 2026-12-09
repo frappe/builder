@@ -51,7 +51,7 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 	if "FAILED" in content:
 		ctx.tool_failures.append(f"edit_other_page({page_id}): {content}")
 	if changes:
-		ctx.workspace.hide_cards(ctx)
+		ctx.workspace.hold_back_cards(ctx)
 		ctx.events.set_done_summary(f"Prepared for {page_row(page_id)['title']}: {'; '.join(changes)}")
 	return content
 
@@ -106,4 +106,5 @@ edit_other_page = Tool(
 	handler=hold_other_page_edit,
 )
 
-PAGE_TOOLS = [edit_page, edit_other_page]
+TOOLS = [edit_page, edit_other_page]
+PAGE_TOOLS = TOOLS

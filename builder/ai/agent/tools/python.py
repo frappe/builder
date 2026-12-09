@@ -16,7 +16,7 @@ import frappe
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 RESULT_LIMIT = 6000
 SAVEPOINT = "builder_ai_run_python"
@@ -131,7 +131,7 @@ def read_guarded(fn):
 	return checked
 
 
-def run_python(ctx: "AgentRunner", args: dict) -> str:
+def run_python(ctx: "ToolContext", args: dict) -> str:
 	from frappe.utils.safe_exec import is_safe_exec_enabled, safe_exec
 
 	script = (args.get("script") or "").strip()

@@ -13,26 +13,76 @@ A tool may additionally produce a large *streamed artifact* (e.g. a full page
 of markup). Such a tool sets `artifact` + `generator`: when the conversational
 model calls it, the loop hands execution to the generator, which produces the
 artifact on the heavy model and streams it to the client as content (reliable),
-then returns the canonical client op(s) to apply. The agent calling the tool is
-the signal to generate — no out-of-band state decides it.
+then returns the result for the model. The agent calling the tool is the signal
+to generate — no out-of-band state decides it.
+
+Every handler, generator and `available` gets a `ToolContext`, never the runner.
 
 Adding a capability = registering one `Tool`. The loop never changes.
 """
 
+import importlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 import frappe
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.clock import TurnClock
+	from builder.ai.agent.events import TurnEvents
 
-if TYPE_CHECKING:
 	# pending imports this module, so its PendingAction is for type checkers only
 	from builder.ai.agent.pending import PendingAction
+	from builder.ai.agent.workspace import Workspace
+	from builder.ai.attachments import TurnImages
+	from builder.ai.llm import Effort
 
 ToolSide = Literal["server", "terminal"]
+
+
+@dataclass
+class ToolContext:
+	"""What a tool gets of its turn: where it works, who asked, the model, and the turn's
+	services. The runner builds one per turn, and reads back what the tools leave on it."""
+
+	workspace: "Workspace"
+	events: "TurnEvents"
+	registry: "ToolRegistry"
+	user: str
+	session_id: str | None
+	model: str
+	loop_model: str
+	api_key: str
+	effort: "Effort"
+	clock: "TurnClock"
+	images: "TurnImages"
+	attached_skills: set[str]
+	attach_skill: Callable[[str, str], str]
+	require_skill: Callable[[str], str | None]
+	record_usage: Callable
+	stop_requested: Callable[[], Exception | None]
+	interruptible_sleep: Callable[[float], None]
+	# Tools that can't work for this user or model: left out of the schemas.
+	unavailable_tools: frozenset[str] = frozenset()
+	# Tools the model still sees but may not run now, with why. Kept in the schemas, which
+	# the provider caches.
+	held_back: dict[str, str] = field(default_factory=dict)
+	# Images a tool wants shown to the model, such as a preview screenshot.
+	pending_images: list[dict] = field(default_factory=list)
+	# Calls whose failure the agent debugger shows.
+	tool_failures: list[str] = field(default_factory=list)
+	# Cream grounds set_design_token turned back this turn: the same value again is deliberate.
+	stock_grounds: set[str] = field(default_factory=set)
+	web_read_count: int = 0
+	research_count: int = 0
+	web_sources: list[dict] = field(default_factory=list)
+	plugins_written: list[str] = field(default_factory=list)
+	# The final reply a tool offered this round, which the model wrote with its call.
+	proposed_reply: str = ""
+
+	def propose_reply(self, text: str) -> None:
+		self.proposed_reply = text.strip()
 
 
 @dataclass
@@ -74,7 +124,7 @@ class Tool:
 		if self.needs_approval and self.side != "terminal":
 			raise ValueError(f"{self.name} has needs_approval, so its side must be terminal")
 
-	def step_labels(self, ctx: "AgentRunner", args: dict) -> tuple[str, str]:
+	def step_labels(self, ctx: "ToolContext", args: dict) -> tuple[str, str]:
 		"""The step's line in the chat, while running and once done. Written for someone who
 		asked for a web page, not someone who knows the tool API."""
 		if self.describe and (labels := self.describe(ctx, args or {})):
@@ -115,7 +165,7 @@ class ToolRegistry:
 			if tool.name not in hidden and (not tool.skill or tool.skill in (skills or ()))
 		]
 
-	def unavailable(self, ctx: "AgentRunner") -> frozenset[str]:
+	def unavailable(self, ctx: "ToolContext") -> frozenset[str]:
 		return frozenset(
 			tool.name for tool in self._tools.values() if tool.available and not tool.available(ctx)
 		)
@@ -124,24 +174,38 @@ class ToolRegistry:
 		return list(self._tools)
 
 
-def build_default_registry() -> ToolRegistry:
-	"""The tools of every workspace: the shared ones and those installed apps give Bob,
-	through the builder_agent_tools hook. Imported lazily, as tool handlers import the loop."""
-	from builder.ai.agent.tools import (
-		conversation,
-		data,
-		images,
-		memory,
-		plugins,
-		python,
-		settings,
-		skills,
-		web,
-	)
+# The order the model reads the tool schemas in. They open the prompt the provider
+# caches, so a new order or a tool that comes and goes mid-turn misses that cache.
+TOOL_MODULES = (
+	"generate",
+	"blocks",
+	"pages",
+	"query",
+	"scripts",
+	"conversation",
+	"memory",
+	"data",
+	"python",
+	"forms",
+	"settings",
+	"images",
+	"web",
+	"preview",
+	"components",
+	"skills",
+	"plugins",
+)
 
+
+def build_default_registry(page_tools: bool = False) -> ToolRegistry:
+	"""Every tool module's tools, without its PAGE_TOOLS unless asked, then the tools
+	installed apps give Bob through the builder_agent_tools hook. Imported lazily, as
+	tool handlers import the loop."""
 	registry = ToolRegistry()
-	for module in (conversation, memory, data, python, settings, images, web, skills, plugins):
-		registry.extend(module.TOOLS)
+	for name in TOOL_MODULES:
+		module = importlib.import_module(f"builder.ai.agent.tools.{name}")
+		left_out = set() if page_tools else {tool.name for tool in getattr(module, "PAGE_TOOLS", ())}
+		registry.extend(tool for tool in module.TOOLS if tool.name not in left_out)
 	for method in frappe.get_hooks("builder_agent_tools"):
 		registry.extend(frappe.get_attr(method)())
 	return registry

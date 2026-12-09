@@ -20,13 +20,20 @@ from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
+
+HELD_CARD = (
+	"FAILED: this turn prepared changes to other pages, and the card asking the user to "
+	"confirm them only appears when the turn ends normally. Finish with your reply now; "
+	"ask anything else on your next turn."
+)
 
 # What the editor sends of the screen in `context`, told by the page context.
 EDITOR_SCREEN = ("selected_block_ids", "canvas_theme")
 
 
-def has_page(ctx: "AgentRunner") -> bool:
+def has_page(ctx: "ToolContext") -> bool:
 	"""The `available` of a tool that changes the working page: a chat off the editor
 	starts with none."""
 	return bool(ctx.workspace.page_id)
@@ -34,23 +41,7 @@ def has_page(ctx: "AgentRunner") -> bool:
 
 def build_page_registry() -> ToolRegistry:
 	"""The shared tools and the page tools: every tool Builder has."""
-	from builder.ai.agent.tools import (
-		blocks,
-		components,
-		data,
-		forms,
-		generate,
-		pages,
-		preview,
-		query,
-		scripts,
-		settings,
-	)
-
-	registry = build_default_registry()
-	for module in (generate, blocks, pages, query, scripts, data, forms, settings, preview, components):
-		registry.extend(module.PAGE_TOOLS)
-	return registry
+	return build_default_registry(page_tools=True)
 
 
 class PageWorkspace(Workspace):
@@ -138,7 +129,7 @@ class PageWorkspace(Workspace):
 		tags = {"page_id": self.open_page_id} if self.open_page_id else {}
 		return {**tags, "build_page": self.build_page} if self.build_page else tags
 
-	def emit_to_canvas(self, turn: "AgentRunner", suffix: str, **kwargs) -> None:
+	def emit_to_canvas(self, turn: "ToolContext", suffix: str, **kwargs) -> None:
 		"""Canvas events reach the editor of the page they change, which is not the chat's
 		while Bob builds a page off screen: the user's canvas never shows it."""
 		turn.events.emit(suffix, channel=page_home(self.page_id), page_id=self.page_id, **kwargs)
@@ -151,7 +142,7 @@ class PageWorkspace(Workspace):
 		turn.events.tags.update(self.event_tags)
 		self.open_working_page(turn)
 
-	def open_working_page(self, turn: "AgentRunner") -> None:
+	def open_working_page(self, turn: "ToolContext") -> None:
 		"""Take the page lock for the rest of the turn, so two AI turns can't fight over
 		one page, load the tree, and capture the state before any edit for Revert."""
 		from builder.ai import page_writer
@@ -166,13 +157,13 @@ class PageWorkspace(Workspace):
 		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
 		self.pending_state = capture_page_state(self.page_id)
 
-	def new_page_skill(self, turn: "AgentRunner") -> str:
+	def new_page_skill(self, turn: "ToolContext") -> str:
 		"""The build guide, when the working page is empty."""
 		if not self.page_id or (self.root and self.root.get("children")):
 			return ""
 		return turn.attach_skill("new-page", "For building on this empty page")
 
-	def take(self, turn: "AgentRunner", page_id: str) -> str:
+	def take(self, turn: "ToolContext", page_id: str) -> str:
 		"""Take a page as the working page of a turn off the editor, and return what the model
 		reads about it. A turn keeps one Revert snapshot, so it takes one page."""
 		from builder.ai.agent.context import AgentContext
@@ -214,7 +205,7 @@ class PageWorkspace(Workspace):
 		if snapshot := save_revert_snapshot(self.page_id, state):
 			self.revert_snapshot = snapshot
 
-	def edit(self, turn: "AgentRunner", script: str) -> str:
+	def edit(self, turn: "ToolContext", script: str) -> str:
 		"""Run an edit_page script on the tree, the source of truth. The block ops it
 		compiled to and the tree accepted reach the canvas: a refused op never does."""
 		self.ensure_revert_snapshot()
@@ -224,7 +215,7 @@ class PageWorkspace(Workspace):
 		self.publish(turn, accepted)
 		return content
 
-	def replace_blocks(self, turn: "AgentRunner", blocks: dict) -> None:
+	def replace_blocks(self, turn: "ToolContext", blocks: dict) -> None:
 		"""Point the tree and the canvas at a new block tree a tool wrote to the page."""
 		from builder.ai import page_writer
 
@@ -233,14 +224,14 @@ class PageWorkspace(Workspace):
 		self.tree.root = page_writer.normalize_component_instances(blocks)
 		self.publish(turn, [{"tool_name": "set_page_blocks", "args": {"blocks": self.tree.root}}])
 
-	def mirror(self, turn: "AgentRunner", tool_name: str, args: dict) -> None:
+	def mirror(self, turn: "ToolContext", tool_name: str, args: dict) -> None:
 		"""Mirror a change the server already made, such as a script, so the editor's own
 		lists and undo follow it. Flagged so the canvas does no database work."""
 		op = {"tool_name": tool_name, "args": {**args, "server_applied": True}}
 		self.applied_operations.append(op)
 		self.emit_to_canvas(turn, "tool_batch", operations=[op])
 
-	def publish(self, turn: "AgentRunner", ops: list[dict]) -> None:
+	def publish(self, turn: "ToolContext", ops: list[dict]) -> None:
 		"""Mirror applied ops to the canvas and save the draft, so a cancel or crash keeps
 		the work so far."""
 		if not ops:
@@ -251,12 +242,13 @@ class PageWorkspace(Workspace):
 		self.save_draft()
 		self.applied_operations.extend(ops)
 
-	def hide_cards(self, turn: "AgentRunner") -> None:
+	def hold_back_cards(self, turn: "ToolContext") -> None:
 		"""Changes held for the user's OK end the turn on their own card, and only the chat's
-		last message takes a click: the tools that end a turn on another card go."""
+		last message takes a click: the tools that end a turn on another card wait."""
 		registry = turn.registry
-		terminal = {name for name in registry.names() if registry.get(name).side == "terminal"}
-		turn.unavailable_tools = turn.unavailable_tools | terminal
+		for name in registry.names():
+			if registry.get(name).side == "terminal":
+				turn.held_back[name] = HELD_CARD
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""A turn that ends early drops its held changes, and says so. One that completes

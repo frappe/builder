@@ -48,7 +48,7 @@ class TestToolAvailability(UnitTestCase):
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
-		runner.unavailable_tools = frozenset({"research"})
+		runner.tool_context.unavailable_tools = frozenset({"research"})
 
 		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}})
 

@@ -21,10 +21,10 @@ from builder.ai.agent.tree import WorkingTree
 from builder.ai.session import AISession
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def run_generate_page(ctx: "AgentRunner", args: dict) -> str:
+def run_generate_page(ctx: "ToolContext", args: dict) -> str:
 	"""Run generate_page as one STEP of the turn. The generator persists the page
 	server-side; point the working tree at the result so the model can read back —
 	and build on — what it just made (scripts, surgical fixes, one verify pass)."""
@@ -63,7 +63,7 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> str:
 	)
 
 
-def dropped_lines_note(ctx: "AgentRunner") -> str:
+def dropped_lines_note(ctx: "ToolContext") -> str:
 	if not (errors := ctx.workspace.generation_errors):
 		return ""
 	listed = "; ".join(errors[:6])
@@ -159,4 +159,5 @@ generate_page = Tool(
 	},
 )
 
-PAGE_TOOLS = [generate_page]
+TOOLS = [generate_page]
+PAGE_TOOLS = TOOLS

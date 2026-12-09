@@ -15,10 +15,10 @@ from builder.ai.agent.registry import Tool
 from builder.ai.agent.selectors import block_label, design_digest, find_block, walk_blocks
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def read_open_block(ctx: "AgentRunner", ref: str, show_image: bool) -> str:
+def read_open_block(ctx: "ToolContext", ref: str, show_image: bool) -> str:
 	root = ctx.workspace.root
 	block = find_block(root, ref) if root else None
 	if block is None:
@@ -73,7 +73,7 @@ def resolve_page_reference(ref: str) -> tuple[str | None, str]:
 	return None, f"no page on this site has id, route, or title '{ref}'"
 
 
-def run_read_page(ctx: "AgentRunner", args: dict) -> str:
+def run_read_page(ctx: "ToolContext", args: dict) -> str:
 	if ref := (args.get("ref") or "").strip():
 		return read_open_block(ctx, ref, bool(args.get("show_image")))
 	page_id, why = resolve_page_reference(args.get("page_id") or ctx.workspace.page_id or "")
@@ -582,4 +582,5 @@ read_page = Tool(
 	},
 )
 
-PAGE_TOOLS = [read_page]
+TOOLS = [read_page]
+PAGE_TOOLS = TOOLS

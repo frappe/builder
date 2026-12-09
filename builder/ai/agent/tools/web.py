@@ -21,7 +21,7 @@ from builder.ai.agent.registry import Tool
 from builder.public_fetch import public_session
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 MAX_URL_READS_PER_TURN = 5
 MAX_RESEARCH_PER_TURN = 2
@@ -41,7 +41,7 @@ ROWS_NOTE = (
 )
 
 
-def run_read_url(ctx: "AgentRunner", args: dict) -> str:
+def run_read_url(ctx: "ToolContext", args: dict) -> str:
 	url = (args.get("url") or "").strip().strip("<>")
 	if not url:
 		return "FAILED: pass `url` — an http(s) address of a public page."
@@ -109,7 +109,7 @@ def holds_rows(raw: str) -> bool:
 	return any(isinstance(v, list) and len(v) > 1 and all(isinstance(r, dict) for r in v) for v in values)
 
 
-def note_source(ctx: "AgentRunner", url: str, fields: list[str]) -> None:
+def note_source(ctx: "ToolContext", url: str, fields: list[str]) -> None:
 	"""Kept on the turn's message, so a later turn reads what answered instead of guessing."""
 	source = {"url": url, "fields": fields} if fields else {"url": url}
 	if source not in ctx.web_sources:
@@ -269,7 +269,7 @@ RESEARCH_SYSTEM = (
 RESEARCH_LIMIT = 6_000
 
 
-def can_research(ctx: "AgentRunner") -> bool:
+def can_research(ctx: "ToolContext") -> bool:
 	"""Research runs on OpenRouter's ':online' variant of the loop model, so other routes can't."""
 	from builder.ai import llm
 
@@ -277,7 +277,7 @@ def can_research(ctx: "AgentRunner") -> bool:
 	return routed.startswith("openrouter/")
 
 
-def run_research(ctx: "AgentRunner", args: dict) -> str:
+def run_research(ctx: "ToolContext", args: dict) -> str:
 	question = (args.get("question") or "").strip()
 	if not question:
 		return "FAILED: pass `question` — what to find out."

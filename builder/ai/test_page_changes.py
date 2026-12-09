@@ -303,7 +303,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 		self.assertIn(f"id {self.other}", context)
 		self.assertIn("outside the editor", context)
-		self.assertNotIn("generate_page", runner.unavailable_tools)
+		self.assertNotIn("generate_page", runner.tool_context.unavailable_tools)
 		self.assertIn("FAILED", second)
 		self.assertEqual(runner.workspace.page_id, self.other)
 
@@ -351,11 +351,13 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		runner = AgentRunner(
 			"x", "m", "k", workspace=PageWorkspace(page_home(self.open_page)), session_id=self.session_id
 		)
-		hold_other_page_edit(runner, {"page": self.other, "ops": '@abouthead2 "Our story"'})
+		hold_other_page_edit(runner.tool_context, {"page": self.other, "ops": '@abouthead2 "Our story"'})
 
-		self.assertIn("present_ui", runner.unavailable_tools)
 		declined = runner.run_op({"tool_name": "present_ui", "args": {"text": "Which?"}})
-		self.assertTrue(declined.startswith("FAILED: present_ui isn't available"), declined)
+
+		self.assertIn("FAILED: this turn prepared changes to other pages", declined)
+		# still offered: a schema that comes and goes mid-turn misses the prompt cache
+		self.assertNotIn("present_ui", runner.tool_context.unavailable_tools)
 
 	def test_confirming_the_card_applies_it_and_lists_each_page(self):
 		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")

@@ -231,6 +231,7 @@ class TestToolsThatNeedApproval(UnitTestCase):
 		self.turn = SimpleNamespace(
 			registry=registry, workspace=Workspace("test"), skill_missing=lambda tool: None
 		)
+		self.turn.tool_context = self.turn
 		patcher = patch.object(pending, "build_page_registry", return_value=registry)
 		patcher.start()
 		self.addCleanup(patcher.stop)

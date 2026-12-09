@@ -15,10 +15,10 @@ from builder.ai.agent.registry import Tool
 from builder.utils import compact_json
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def run_extract_component(ctx: "AgentRunner", args: dict) -> str:
+def run_extract_component(ctx: "ToolContext", args: dict) -> str:
 	from builder.ai.agent.tree import WorkingTree
 
 	block_id = (args.get("block_id") or "").strip()
@@ -91,7 +91,7 @@ def create_component_doc(name: str, block: dict) -> str:
 	return component_id
 
 
-def run_edit_component(ctx: "AgentRunner", args: dict) -> str:
+def run_edit_component(ctx: "ToolContext", args: dict) -> str:
 	"""Apply a markup edit script to a Builder Component's own definition, save it and
 	sync every page that embeds it."""
 	from builder.ai.agent.edits import EditScript
@@ -119,7 +119,7 @@ def run_edit_component(ctx: "AgentRunner", args: dict) -> str:
 	return f"Saved component {component_id} and synced {len(pages)} page(s) that embed it, published ones included.\n{report}"
 
 
-def refresh_open_page(ctx: "AgentRunner", synced_pages: list[str]) -> None:
+def refresh_open_page(ctx: "ToolContext", synced_pages: list[str]) -> None:
 	"""The sync rewrote the open page in the database; point the working tree and canvas at it."""
 	from builder.ai.page_writer import load_page_root
 
@@ -182,4 +182,5 @@ extract_component_tool = Tool(
 	handler=run_extract_component,
 )
 
-PAGE_TOOLS = [extract_component_tool, edit_component_tool]
+TOOLS = [extract_component_tool, edit_component_tool]
+PAGE_TOOLS = TOOLS

@@ -24,7 +24,7 @@ from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 # Fieldtypes a public form can safely write. Anything else (Link, Table, Attach…)
 # is coerced to Data. Select is deliberately EXCLUDED: an HTML <select> submits its
@@ -87,7 +87,7 @@ def missing_create_permission(doctype: str) -> str | None:
 	return None
 
 
-def request_connect_form(ctx: "AgentRunner", args: dict) -> str | PendingAction:
+def request_connect_form(ctx: "ToolContext", args: dict) -> str | PendingAction:
 	"""Validate the proposal and raise the confirm card. Nothing is created until
 	the user approves (see pending.apply_connect_form)."""
 	if not ctx.workspace.page_id:
@@ -212,4 +212,5 @@ connect_form_tool = Tool(
 	available=pending.can_create_doctypes,
 )
 
-PAGE_TOOLS = [connect_form_tool]
+TOOLS = [connect_form_tool]
+PAGE_TOOLS = TOOLS

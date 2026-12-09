@@ -17,7 +17,7 @@ import frappe
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 logger = frappe.logger("builder.ai.agent.preview")
 logger.setLevel(logging.INFO)
@@ -228,7 +228,7 @@ def refresh_page_thumbnail(page) -> None:
 	)
 
 
-def attach_to_model(ctx: "AgentRunner", page, image: bytes, variant: str) -> tuple[int, bool]:
+def attach_to_model(ctx: "ToolContext", page, image: bytes, variant: str) -> tuple[int, bool]:
 	"""Attach the page as a run of readable screenfuls, top to bottom. Returns
 	(tiles attached, whether they cover the whole page)."""
 	try:
@@ -252,7 +252,7 @@ def attach_to_model(ctx: "AgentRunner", page, image: bytes, variant: str) -> tup
 	return attached, complete and attached == len(tiles)
 
 
-def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
+def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	from builder.ai.agent.tools.query import resolve_page_reference
 
 	page_id = ctx.workspace.page_id
@@ -451,7 +451,7 @@ def render_block_images(sources: dict[str, str]) -> list[dict] | None:
 	return attachments
 
 
-def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
+def attach_block_images(ctx: "ToolContext", block: dict) -> str:
 	"""Render an image block's picture, and its dark-mode variant, for the model to
 	look at. Goes through the page renderer, so SVG, data: and remote images work
 	too. Returns a line for the read_page result saying what was attached."""
@@ -477,4 +477,5 @@ def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
 	return f"Attached below: the block's {' and '.join(sources)}."
 
 
-PAGE_TOOLS = [preview_page]
+TOOLS = [preview_page]
+PAGE_TOOLS = TOOLS
