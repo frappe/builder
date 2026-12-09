@@ -1011,8 +1011,7 @@ def run_agent_job(
 	*,
 	home: str | None = None,
 	context: dict | None = None,
-	page_id: str | None = None,
-	next_builds: list[dict] | None = None,
+	workspace_args: dict | None = None,
 	**kwargs,
 ):
 	# Resolved here so the key never sits in Redis; jobs queued by older code still pass one.
@@ -1026,9 +1025,11 @@ def run_agent_job(
 		key: value for key in ("selected_block_ids", "canvas_theme") if (value := kwargs.pop(key, None))
 	}
 	context = {**(context or {}), **screen} if screen else context
+	# ...and jobs queued before workspace_args name the page a build turn builds on its own.
+	build = {key: value for key in ("page_id", "next_builds") if (value := kwargs.pop(key, None))}
+	workspace_args = {**build, **(workspace_args or {})}
 	# ...and jobs queued before chats had homes name the open page.
-	home = home or page_home(kwargs.pop("open_page_id", None) or page_id)
+	home = home or page_home(kwargs.pop("open_page_id", None) or workspace_args.get("page_id"))
 	# The queue carries ids. The workspace reads the database, so the job builds it.
-	page_work = {"page_id": page_id, "next_builds": next_builds} if page_id else {}
-	workspace = get_workspace_class(home)(home, context=context, **page_work)
+	workspace = get_workspace_class(home)(home, context=context, **workspace_args)
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

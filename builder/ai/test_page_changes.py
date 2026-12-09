@@ -400,7 +400,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		job = enqueue.call_args.kwargs
 		self.assertTrue(result["resumed"])
 		self.assertEqual(
-			(job["page_id"], job["home"], job["next_builds"]), (created, page_home(self.open_page), [])
+			(job["workspace_args"], job["home"]),
+			({"page_id": created, "next_builds": []}, page_home(self.open_page)),
 		)
 		self.assertIn("Open roles", job["prompt"])
 

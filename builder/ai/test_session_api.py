@@ -91,7 +91,7 @@ class TestChatHomes(IntegrationTestCase):
 			self.assertTrue(api.resume_after_action(chat.name, "Deleted 3 entries."))
 
 		job = enqueue.call_args.kwargs
-		self.assertEqual((job["home"], job["page_id"]), ("dashboard", None))
+		self.assertEqual((job["home"], job["workspace_args"]), ("dashboard", None))
 
 	def talked_to(self, home: str) -> str:
 		chat = AISession.create({"home": home})

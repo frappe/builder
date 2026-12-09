@@ -240,12 +240,14 @@ def queue_page_build(session_id: str, builds: list[dict], user: str | None = Non
 		f"proposed:\n{page.get('brief') or '(no brief, use the conversation)'}\n\n"
 		"Finish with a short summary of what you built."
 	)
-	return continue_session(session_id, prompt, page_id=page["page_id"], next_builds=builds[1:], user=user)
+	work = {"page_id": page["page_id"], "next_builds": builds[1:]}
+	return continue_session(session_id, prompt, workspace_args=work, user=user)
 
 
-def continue_session(session_id: str, prompt: str, page_id: str | None = None, **job) -> bool:
+def continue_session(session_id: str, prompt: str, workspace_args: dict | None = None, **job) -> bool:
 	"""Queue a turn the server starts itself, on the session's model and effort. The
-	chat stays at its home; `page_id` is the page that turn builds."""
+	chat stays at its home. `workspace_args` go to the home's workspace, such as the page
+	a build turn builds."""
 	try:
 		home, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["home", "selected_model"])
 		resolved_model = ModelRegistry.get_default(model or "openrouter")
@@ -262,7 +264,7 @@ def continue_session(session_id: str, prompt: str, page_id: str | None = None, *
 			user=job.pop("user", None) or frappe.session.user,
 			home=home,
 			context=turn.get("context"),
-			page_id=page_id,
+			workspace_args=workspace_args,
 			session_id=session_id,
 			effort=thinking.level,
 			enqueue_after_commit=True,

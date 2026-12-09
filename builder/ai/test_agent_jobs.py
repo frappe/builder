@@ -98,8 +98,7 @@ class TestAgentJobs(IntegrationTestCase):
 				MODEL["name"],
 				home="page:home",
 				context={"tab": 1},
-				page_id="new-page",
-				next_builds=[build],
+				workspace_args={"page_id": "new-page", "next_builds": [build]},
 			)
 
 		workspace_class.assert_called_once_with("page:home")
@@ -109,6 +108,17 @@ class TestAgentJobs(IntegrationTestCase):
 		)
 		runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=build_workspace.return_value)
 
+	def test_a_job_queued_before_workspace_args_still_builds_its_page(self):
+		with (
+			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
+			patch("builder.ai.agent.loop.get_workspace_class") as workspace_class,
+			patch("builder.ai.agent.loop.AgentRunner") as runner,
+		):
+			run_agent_job("hi", MODEL["name"], home="dashboard", page_id="new-page", next_builds=[])
+
+		workspace_class.return_value.assert_called_once_with("dashboard", context=None, page_id="new-page")
+		self.assertNotIn("page_id", runner.call_args.kwargs)
+
 	def test_a_job_queued_before_homes_gets_the_home_of_its_open_page(self):
 		with (
 			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
@@ -117,9 +127,7 @@ class TestAgentJobs(IntegrationTestCase):
 		):
 			run_agent_job("hi", MODEL["name"], page_id="new-page", open_page_id="home")
 
-		workspace_class.return_value.assert_called_once_with(
-			"page:home", context=None, page_id="new-page", next_builds=None
-		)
+		workspace_class.return_value.assert_called_once_with("page:home", context=None, page_id="new-page")
 
 	def test_a_job_queued_before_the_screen_went_in_context_keeps_it(self):
 		with (
