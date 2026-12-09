@@ -226,12 +226,18 @@ class TestConvertToWebp(IntegrationTestCase):
 
 	def test_refuses_a_user_who_cannot_edit_pages(self):
 		email = "builder-website-user@example.com"
-		if not frappe.db.exists("User", email):
-			frappe.get_doc(
-				{"doctype": "User", "email": email, "first_name": "Website", "user_type": "Website User"}
-			).insert(ignore_permissions=True)
+		website_user = {
+			"doctype": "User",
+			"email": email,
+			"first_name": "Website",
+			"user_type": "Website User",
+		}
+		user = (
+			frappe.db.get_value("User", {"email": email})
+			or frappe.get_doc(website_user).insert(ignore_permissions=True).name
+		)
 
-		with serving(Response(png_bytes())) as get, self.set_user(email):
+		with serving(Response(png_bytes())) as get, self.set_user(user):
 			self.assertRaises(frappe.ValidationError, convert_to_webp, image_url=self.url)
 
 		get.assert_not_called()

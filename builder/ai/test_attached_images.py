@@ -23,11 +23,11 @@ def saved(**kwargs) -> AttachedImage:
 
 
 def make_user(email: str) -> str:
-	if not frappe.db.exists("User", email):
-		frappe.get_doc({"doctype": "User", "email": email, "first_name": "Perm"}).insert(
-			ignore_permissions=True
-		)
-	return email
+	return frappe.db.get_value("User", {"email": email}) or (
+		frappe.get_doc({"doctype": "User", "email": email, "first_name": "Perm"})
+		.insert(ignore_permissions=True)
+		.name
+	)
 
 
 def user_row(*urls: str, legacy: bool = False) -> dict:
