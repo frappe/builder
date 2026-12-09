@@ -31,7 +31,6 @@ from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspa
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
-from builder.ai.prompts import Prompts
 from builder.ai.session import AISession, page_home
 from builder.ai.skills import Skills
 
@@ -149,7 +148,7 @@ class AgentRunner:
 		self.unavailable_tools: frozenset[str] = frozenset()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
-		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
+		self.system_prompt = (system_prompt or workspace.prompt).replace(
 			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 		)
 		# Images a server tool wants shown to the model (e.g. a preview_page screenshot).

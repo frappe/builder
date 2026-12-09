@@ -62,6 +62,13 @@ class Workspace:
 		return (ScreenContext(self), AgentContext())
 
 	@property
+	def prompt(self) -> str:
+		"""Bob's system prompt in this place: who Bob is, how Bob works, what the place is for."""
+		from builder.ai.prompts import Prompts
+
+		return Prompts.AGENT_CORE
+
+	@property
 	def registry(self) -> "ToolRegistry":
 		"""The tools Bob may call in this place."""
 		from builder.ai.agent.registry import build_default_registry

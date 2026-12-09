@@ -97,6 +97,12 @@ class PageWorkspace(Workspace):
 		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
 
 	@property
+	def prompt(self) -> str:
+		from builder.ai.prompts import Prompts
+
+		return Prompts.AGENT_SYSTEM
+
+	@property
 	def registry(self) -> ToolRegistry:
 		return build_page_registry()
 

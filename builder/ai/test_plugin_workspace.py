@@ -18,6 +18,9 @@ class TestPluginWorkspace(IntegrationTestCase):
 	def setUp(self):
 		make_installation(PLUGIN)
 
+	def runner(self, workspace) -> AgentRunner:
+		return AgentRunner("hi", model="m", api_key="k", workspace=workspace)
+
 	def test_a_plugin_home_is_named_by_the_plugin(self):
 		for home in (PLUGIN, f"{PLUGIN}:drafts"):
 			with self.subTest(home=home):
@@ -31,6 +34,10 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 		self.assertIn("query_records", names)
 		self.assertFalse({"edit_page", "read_page", "create_page", "set_home_page"} & names)
+
+	def test_a_workspace_with_no_pages_gets_no_page_rules(self):
+		self.assertNotIn("edit_page", self.runner(Workspace(PLUGIN)).system_prompt)
+		self.assertIn("edit_page", self.runner(PageWorkspace(PLUGIN)).system_prompt)
 
 	def test_a_turn_runs_at_a_plugin_home(self):
 		session_id = AISession.create({"home": PLUGIN}).name
