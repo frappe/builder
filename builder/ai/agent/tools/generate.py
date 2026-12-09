@@ -45,7 +45,7 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> str:
 	# the authoritative op replaces the streamed preview on the canvas, with shared ids
 	ctx.workspace.publish(ctx, ops)
 	# a page built this turn gets a look before the turn ends
-	ctx.unreviewed_build = True
+	ctx.workspace.unreviewed_build = True
 	lead = (
 		"The build stopped early for the user's note (next message), so the page holds only the "
 		"sections written so far. Act on the note first, rebuilding if it changes the page; else "
@@ -57,12 +57,12 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> str:
 		"calls for (set_page_script), preview_page it and fix what's broken with edit_page, "
 		"preview again only to confirm a layout fix, then finish with a short summary."
 		f"{script_hook_gap_note(ctx.workspace.page_id, root)}{composition_notes(root)}{dropped_lines_note(ctx)}\n"
-		f"{render_page_context(root, sets=ctx.style_sets)}"
+		f"{render_page_context(root, sets=ctx.workspace.style_sets)}"
 	)
 
 
 def dropped_lines_note(ctx: "AgentRunner") -> str:
-	if not (errors := ctx.generation_errors):
+	if not (errors := ctx.workspace.generation_errors):
 		return ""
 	listed = "; ".join(errors[:6])
 	return (

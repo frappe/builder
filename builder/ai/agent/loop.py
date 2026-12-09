@@ -155,28 +155,8 @@ class AgentRunner:
 		# Drained after each round as a follow-up user message — OpenAI-shape tool
 		# results can't reliably carry image parts through OpenRouter.
 		self.pending_images: list[dict] = []
-		# Every photo search_images turned up this turn, handed to the generation step
-		# so the page can use any of them without the model retyping urls into a brief.
-		self.found_images: list[dict] = []
-		# Page-level geometry of every reference page read this turn (read_page stashes
-		# it), handed to the generation step — a brief's prose loses the root layout.
-		self.reference_reads: list[str] = []
-		# preview_page calls this turn — hard-capped so a screenshot loop can't run up cost.
-		self.preview_count = 0
-		self.image_views = 0
 		# Cream grounds set_design_token turned back this turn; the same value again is deliberate.
 		self.stock_grounds: set[str] = set()
-		# read_page calls this turn — same idea, a reference sweep can't run up context.
-		self.page_read_count = 0
-		# A page generated this turn that no preview has looked at yet: a closing
-		# `reply` waits until it has been (the self-review catches empty rows and
-		# fonts that never loaded). generation_errors: lines the generator wrote that
-		# did not parse.
-		self.unreviewed_build = False
-		self.generation_errors: list[str] = []
-		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
-		# references), so an edit script can spread them by name.
-		self.style_sets: dict[str, dict] = {}
 		# Web tools this turn — bounded like every other read that costs context/latency.
 		self.web_read_count = 0
 		self.research_count = 0
@@ -850,9 +830,8 @@ class AgentRunner:
 		return True
 
 	def turn_reply(self, ops: list[dict], results: list[str]) -> str:
-		"""The reply that ends the turn now, if any: never while a page generated this
-		turn is still unreviewed."""
-		return "" if self.unreviewed_build else self.closing_reply(ops, results)
+		"""The reply that ends the turn now, if any: never while the workspace has a step left."""
+		return "" if self.workspace.has_unfinished_work else self.closing_reply(ops, results)
 
 	def closing_reply(self, ops: list[dict], results: list[str]) -> str:
 		"""A reply in a tool's reply_arg ends the turn without another round when nothing in

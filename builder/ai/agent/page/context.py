@@ -201,7 +201,7 @@ class PageContext(ContextProvider):
 		root = self.workspace.root
 		if not (root and root.get("children")):
 			return "The open page is empty.\n\n" + self.workspace.new_page_skill(turn)
-		context = render_page_context(root, turn.selected_block_ids, turn.style_sets)
+		context = render_page_context(root, turn.selected_block_ids, self.workspace.style_sets)
 		if any(block.get("extendedFromComponent") for block, _ in walk_blocks(root)):
 			context += "\n\n" + turn.attach_skill("components", "This page embeds components")
 		if context.startswith(PAGE_PREAMBLE):

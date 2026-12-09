@@ -62,6 +62,11 @@ class Workspace:
 		return (ScreenContext(self), AgentContext())
 
 	@property
+	def has_unfinished_work(self) -> bool:
+		"""A step the turn must take before a closing reply may end it."""
+		return False
+
+	@property
 	def prompt(self) -> str:
 		"""Bob's system prompt in this place: who Bob is, how Bob works, what the place is for."""
 		from builder.ai.prompts import Prompts

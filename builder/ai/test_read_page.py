@@ -17,6 +17,14 @@ from builder.ai.session import page_home
 from builder.utils import Block
 
 
+def reader(page_id: str, **state) -> SimpleNamespace:
+	"""A turn at a page workspace, as read_page sees it."""
+	workspace = SimpleNamespace(
+		page_id=page_id, root=None, **{"page_read_count": 0, "style_sets": {}, **state}
+	)
+	return SimpleNamespace(workspace=workspace)
+
+
 class TestReadPage(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -50,9 +58,7 @@ class TestReadPage(IntegrationTestCase):
 		cls.page.save(ignore_permissions=True)
 
 	def ctx(self, page_id="some-other-page", page_read_count=0, workspace=None):
-		return SimpleNamespace(
-			page_read_count=page_read_count, workspace=SimpleNamespace(page_id=page_id, root=None)
-		)
+		return reader(page_id, page_read_count=page_read_count)
 
 	def test_returns_digest_and_structure_for_another_page(self):
 		out = run_read_page(self.ctx(), {"page_id": self.page.name})
@@ -103,9 +109,7 @@ class TestReadPage(IntegrationTestCase):
 
 	def test_a_reference_reads_its_style_sets_under_its_own_prefix(self):
 		sets = {}
-		ctx = SimpleNamespace(
-			page_read_count=0, workspace=SimpleNamespace(page_id="other", root=None), style_sets=sets
-		)
+		ctx = reader("other", style_sets=sets)
 		page = frappe.get_doc(
 			{
 				"doctype": "Builder Page",
@@ -325,7 +329,7 @@ class TestComponentContract(IntegrationTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			reader("another-page"),
 			{"page_id": page.name},
 		)
 
@@ -378,7 +382,7 @@ class TestComponentContract(IntegrationTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			reader("another-page"),
 			{"page_id": page.name},
 		)
 
@@ -433,21 +437,17 @@ class TestComponentContract(IntegrationTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(
-			page_read_count=0,
-			workspace=SimpleNamespace(page_id="another-page", root=None),
-			reference_reads=[],
-		)
+		ctx = reader("another-page", reference_reads=[])
 
 		run_read_page(ctx, {"page_id": page.name})
 
-		self.assertEqual(len(ctx.reference_reads), 1)
-		self.assertIn("Shell Reference", ctx.reference_reads[0])
+		self.assertEqual(len(ctx.workspace.reference_reads), 1)
+		self.assertIn("Shell Reference", ctx.workspace.reference_reads[0])
 		message = reference_geometry(ctx)
 		self.assertIn("ground truth", message)
 		self.assertIn("flexDirection: row", message)
 		# A ctx without the stash (tests, older callers) produces no message.
-		self.assertEqual(reference_geometry(SimpleNamespace()), "")
+		self.assertEqual(reference_geometry(SimpleNamespace(workspace=SimpleNamespace())), "")
 
 	def test_warns_when_a_reference_font_cannot_resolve_on_this_site(self):
 		page = frappe.get_doc(
@@ -470,11 +470,7 @@ class TestComponentContract(IntegrationTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(
-			page_read_count=0,
-			workspace=SimpleNamespace(page_id="another-page", root=None),
-			reference_reads=[],
-		)
+		ctx = reader("another-page", reference_reads=[])
 
 		with patch(
 			"builder.ai.agent.tools.query.google_font_exists", side_effect=lambda f: f != "Inter Variable"
@@ -485,7 +481,7 @@ class TestComponentContract(IntegrationTestCase):
 		self.assertIn("'Inter Variable'", out)
 		self.assertIn("Times-like serif", out)
 		# The generation step must hear it too, not just the loop model.
-		self.assertIn("FONT AVAILABILITY", ctx.reference_reads[0])
+		self.assertIn("FONT AVAILABILITY", ctx.workspace.reference_reads[0])
 
 	def test_no_font_warning_when_families_resolve(self):
 		page = frappe.get_doc(
@@ -497,11 +493,7 @@ class TestComponentContract(IntegrationTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(
-			page_read_count=0,
-			workspace=SimpleNamespace(page_id="another-page", root=None),
-			reference_reads=[],
-		)
+		ctx = reader("another-page", reference_reads=[])
 
 		with patch("builder.ai.agent.tools.query.google_font_exists", return_value=True):
 			out = run_read_page(ctx, {"page_id": page.name})
@@ -682,7 +674,7 @@ class TestComponentContract(IntegrationTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			reader("another-page"),
 			{"page_id": page.name},
 		)
 

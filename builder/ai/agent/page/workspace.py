@@ -59,6 +59,21 @@ class PageWorkspace(Workspace):
 		next_builds: list[dict] | None = None,
 	):
 		super().__init__(home, context)
+		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
+		# references), so an edit script can spread them by name.
+		self.style_sets: dict[str, dict] = {}
+		# Capped, so a screenshot loop or a reference sweep can't run up cost or context.
+		self.preview_count = 0
+		self.image_views = 0
+		self.page_read_count = 0
+		# A page generated this turn that no preview has looked at yet, and the lines of
+		# it that did not parse.
+		self.unreviewed_build = False
+		self.generation_errors: list[str] = []
+		# For the generation step, as a brief loses them: every photo search_images found,
+		# and the layout of every reference page read this turn.
+		self.found_images: list[dict] = []
+		self.reference_reads: list[str] = []
 		# The page open in the user's editor, where the chat lives, or None for a chat at
 		# another home. The turn works on it, unless it builds a page the user approved.
 		self.open_page_id = page_of(home)
@@ -95,6 +110,11 @@ class PageWorkspace(Workspace):
 		from builder.ai.agent.page.context import PageContext
 
 		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
+
+	@property
+	def has_unfinished_work(self) -> bool:
+		# the preview's self-review catches empty rows and fonts that never loaded
+		return self.unreviewed_build
 
 	@property
 	def prompt(self) -> str:
@@ -181,7 +201,7 @@ class PageWorkspace(Workspace):
 		"""Run an edit_page script on the tree, the source of truth. The block ops it
 		compiled to and the tree accepted reach the canvas: a refused op never does."""
 		self.ensure_revert_snapshot()
-		content, accepted = EditScript(self.tree, turn.style_sets).run(script)
+		content, accepted = EditScript(self.tree, self.style_sets).run(script)
 		if accepted:
 			turn.events.set_done_summary(describe_changes(accepted))
 		self.publish(turn, accepted)

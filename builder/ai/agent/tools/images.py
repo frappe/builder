@@ -125,7 +125,7 @@ MAX_REMEMBERED_IMAGES = 24
 
 
 def remember_for_generation(ctx: "AgentRunner", query: str, results: list[dict]) -> None:
-	found = getattr(ctx, "found_images", None)
+	found = getattr(ctx.workspace, "found_images", None)
 	if found is None:
 		return
 	for r in results:

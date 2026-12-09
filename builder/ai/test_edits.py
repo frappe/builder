@@ -3,7 +3,6 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from builder.ai.agent.edits import EditScript, composition_notes
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tree import ComponentTree, WorkingTree
-from builder.ai.agent.workspace import Workspace
 
 
 def page():
@@ -253,16 +252,16 @@ class TestClosingReply(UnitTestCase):
 		from builder.ai.agent.loop import AgentRunner
 
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
-		runner.unreviewed_build = True
+		runner.workspace.unreviewed_build = True
 		self.assertEqual(runner.turn_reply([self.edit("Done.")], ["Applied 1 op(s)."]), "")
-		runner.unreviewed_build = False
+		runner.workspace.unreviewed_build = False
 		self.assertEqual(runner.turn_reply([self.edit("Done.")], ["Applied 1 op(s)."]), "Done.")
 
 	def test_dropped_generation_lines_are_named_to_the_model(self):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tools.generate import dropped_lines_note
 
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
 		self.assertEqual(dropped_lines_note(runner), "")
-		runner.generation_errors = ["line 45: unexpected text at `Morning`"]
+		runner.workspace.generation_errors = ["line 45: unexpected text at `Morning`"]
 		self.assertIn("DROPPED LINES: 1 line(s)", dropped_lines_note(runner))

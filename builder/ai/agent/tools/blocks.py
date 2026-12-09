@@ -40,7 +40,9 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 		return f"FAILED: {why}. Nothing was changed."
 	if page_id == ctx.workspace.page_id:
 		return "FAILED: that is your working page. Change it with edit_page. Nothing was changed."
-	content, changes = ctx.workspace.page_changes.edit(page_id, args.get("ops") or "", ctx.style_sets)
+	content, changes = ctx.workspace.page_changes.edit(
+		page_id, args.get("ops") or "", ctx.workspace.style_sets
+	)
 	if "FAILED" in content:
 		ctx.tool_failures.append(f"edit_other_page({page_id}): {content}")
 	if changes:

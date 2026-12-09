@@ -122,7 +122,7 @@ def found_photo_list(ctx: "AgentRunner") -> str:
 
 	Every url here came back from a provider, so it resolves — unlike one the model
 	retyped from memory. Copy them EXACTLY."""
-	found = getattr(ctx, "found_images", None) or []
+	found = getattr(ctx.workspace, "found_images", None) or []
 	if not found:
 		return ""
 	preamble = (
@@ -144,7 +144,7 @@ def reference_geometry(ctx: "AgentRunner") -> str:
 	the page the agent was told to match (the user-named page or the home page),
 	so it is labelled primary; unordered references let a stray sibling read
 	restyle the build with the wrong design system."""
-	reads = getattr(ctx, "reference_reads", None) or []
+	reads = getattr(ctx.workspace, "reference_reads", None) or []
 	if not reads:
 		return ""
 	preamble = (
@@ -352,7 +352,7 @@ def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dic
 
 	errors: list[str] = []
 	root, data_script = page_writer.persist_page(ctx.workspace.page_id, text, errors)
-	ctx.generation_errors = errors
+	ctx.workspace.generation_errors = errors
 	log_generation_quality(ctx.model, finish_reason, text, root)
 	# The raw output, for diagnosing a page that came out thin or missing pieces.
 	dump = frappe.get_site_path("private", "files", f"ai-generation-{ctx.workspace.page_id}.txt")
