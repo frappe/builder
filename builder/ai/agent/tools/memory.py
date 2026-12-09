@@ -2,12 +2,17 @@
 
 One Builder AI Memory doc = one self-contained fact (a brand detail, a standing
 preference, a correction). The whole registry is injected into the agent's
-context each turn (see AgentRunner.build_memory_context), so remembering is
+context each turn (see context.MemoryContext), so remembering is
 write-only here: the model never needs a read tool."""
+
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai.agent.registry import Tool
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 DOCTYPE = "Builder AI Memory"
 MAX_MEMORIES = 50
@@ -27,7 +32,7 @@ def memory_context() -> str:
 	)
 
 
-def run_remember(ctx, args: dict) -> str:
+def run_remember(ctx: "AgentRunner", args: dict) -> str:
 	fact = (args.get("fact") or "").strip()
 	forget = (args.get("forget") or "").strip()
 	if not fact and not forget:
@@ -63,6 +68,7 @@ def save_fact(fact: str) -> str:
 
 remember_tool = Tool(
 	name="remember",
+	label=("Saving a note for next time", "Saved a note for next time"),
 	side="server",
 	description=(
 		"Save a durable fact to your persistent memory, shared by every future chat on this site — "

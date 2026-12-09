@@ -87,6 +87,14 @@ export function useCommandMenu(prompt: Ref<string>) {
 		await enter();
 	}
 
+	/** A button's menu: a second click closes it, and another button's menu takes its place
+	 * instead of stacking on it. The button sits in the composer, so clicking it never dismisses. */
+	async function toggle(next: MenuLevel) {
+		const showing = stack.value[0]?.title === next.title;
+		if (stack.value.length) close();
+		if (!showing) await open(next);
+	}
+
 	async function replace(next: MenuLevel) {
 		stack.value = [...stack.value.slice(0, -1), next];
 		await enter();
@@ -207,6 +215,7 @@ export function useCommandMenu(prompt: Ref<string>) {
 		activeIndex,
 		isOpen,
 		open,
+		toggle,
 		replace,
 		back,
 		close,

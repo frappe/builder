@@ -5,16 +5,21 @@ real design instead of the model's priors.
 """
 
 import re
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai import markup
+from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.registry import Tool
-from builder.ai.agent.selectors import design_digest, find_block, walk_blocks
+from builder.ai.agent.selectors import block_label, design_digest, find_block, walk_blocks
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 
-def read_open_block(ctx, ref: str, show_image: bool) -> str:
-	root = ctx.page_root()
+def read_open_block(ctx: "AgentRunner", ref: str, show_image: bool) -> str:
+	root = ctx.workspace.root if ctx.workspace else None
 	block = find_block(root, ref) if root else None
 	if block is None:
 		return f"No block found with ref {ref}."
@@ -68,7 +73,7 @@ def resolve_page_reference(ref: str) -> tuple[str | None, str]:
 	return None, f"no page on this site has id, route, or title '{ref}'"
 
 
-def run_read_page(ctx, args: dict) -> str:
+def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 	if ref := (args.get("ref") or "").strip():
 		return read_open_block(ctx, ref, bool(args.get("show_image")))
 	page_id, why = resolve_page_reference(args.get("page_id") or ctx.page_id or "")
@@ -78,9 +83,13 @@ def run_read_page(ctx, args: dict) -> str:
 			"'route', 'page_title'], filters={'page_title': ['like', '%<word>%']})."
 		)
 	if page_id == ctx.page_id:
-		parts = [ctx.build_page_context(), render_scripts(page_id), ctx.build_skill_context()]
+		parts = [
+			render_page_context(ctx.workspace.root, ctx.selected_block_ids, ctx.style_sets),
+			render_scripts(page_id),
+			ctx.build_skill_context(),
+		]
 		return "\n\n".join(part for part in parts if part) or "The open page has no blocks yet."
-	edits = getattr(ctx, "page_changes", None)
+	edits = getattr(ctx.workspace, "page_changes", None)
 	held = edits.tree_of(page_id) if edits else None
 	if held is None:
 		if ctx.page_read_count >= MAX_PAGE_READS_PER_TURN:
@@ -100,7 +109,7 @@ def run_read_page(ctx, args: dict) -> str:
 	prefix = "abcdefgh"[(ctx.page_read_count - 1) % 8]
 	pending = " It includes the edits you prepared for it this turn." if held else ""
 	header = (
-		f"{label}: another page of this site. To change it, edit_page(page='{page_id}') with these "
+		f"{label}: another page of this site. To change it, edit_other_page(page='{page_id}') with these "
 		f"refs; such edits wait for the user's OK.{pending}"
 	)
 	parts = [
@@ -517,8 +526,26 @@ def render_scripts(page_id: str) -> str:
 	)
 
 
+def describe_read_page(ctx, args: dict) -> tuple[str, str]:
+	"""Names the block or page read: "Read block: Hero", "Read page: About". It resolves
+	the page as run_read_page does, so a route or a title names the same page."""
+	if ref := args.get("ref"):
+		tree = getattr(ctx.workspace, "tree", None)
+		block = tree.resolve(ref) if tree else None
+		name = block_label(block) if block else ref
+		return f"Reading block: {name}", f"Read block: {name}"
+	page_id, _ = resolve_page_reference(args.get("page_id") or ctx.page_id or "")
+	if not page_id:
+		return "Reading another page", "Read another page"
+	if page_id == ctx.page_id:
+		return "Reading the page", "Read the page"
+	title = frappe.db.get_value("Builder Page", page_id, "page_title") or page_id
+	return f"Reading page: {title}", f"Read page: {title}"
+
+
 read_page = Tool(
 	name="read_page",
+	describe=describe_read_page,
 	side="server",
 	handler=run_read_page,
 	description=(

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import frappe
 import requests
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.public_fetch import is_public_address, public_addresses, public_session
 
@@ -38,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
 		pass
 
 
-class TestPublicSession(FrappeTestCase):
+class TestPublicSession(UnitTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -110,7 +110,7 @@ class TestPublicSession(FrappeTestCase):
 			)
 
 
-class TestPublicAddresses(FrappeTestCase):
+class TestPublicAddresses(UnitTestCase):
 	def test_refuses_a_host_with_any_internal_address(self):
 		answers = [(2, 1, 6, "", ("93.184.216.34", 0)), (2, 1, 6, "", ("10.0.0.1", 0))]
 		with patch("socket.getaddrinfo", return_value=answers):

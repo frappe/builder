@@ -1,11 +1,12 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import chunk, heading, make_page
 
@@ -13,7 +14,7 @@ REPLY = "Moved the class schedule above the story."
 STEPS = "\n\n<next>Add a booking form that saves entries</next>\n<next>Show prices beside each class</next>"
 
 
-class TestSplitNextSteps(FrappeTestCase):
+class TestSplitNextSteps(UnitTestCase):
 	def test_takes_the_steps_off_the_reply(self):
 		text, steps = next_steps.split(REPLY + STEPS)
 
@@ -32,7 +33,7 @@ class TestSplitNextSteps(FrappeTestCase):
 		self.assertEqual(next_steps.split(REPLY), (REPLY, []))
 
 
-class TestNextStepsInATurn(FrappeTestCase):
+class TestNextStepsInATurn(IntegrationTestCase):
 	"""The steps never reach the chat as text: the stream stops short of them, and the
 	saved reply carries them as metadata the chat shows as buttons."""
 
@@ -48,7 +49,9 @@ class TestNextStepsInATurn(FrappeTestCase):
 				self.streamed.append(message)
 
 		reply = iter([chunk(content=piece) for piece in pieces] + [chunk(finish_reason="stop")])
-		runner = AgentRunner("tidy the page", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"tidy the page", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", lambda *a, **k: reply),
 			patch("frappe.publish_realtime", record),

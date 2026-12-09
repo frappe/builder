@@ -1,7 +1,7 @@
 from typing import ClassVar
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.llm import (
 	GENERIC_FAILURE,
@@ -44,7 +44,7 @@ class RateLimitError(Exception):
 	pass
 
 
-class TestRetryable(FrappeTestCase):
+class TestRetryable(UnitTestCase):
 	def test_a_rate_limit_is_transient(self):
 		self.assertTrue(is_retryable(RateLimitError()))
 
@@ -62,7 +62,7 @@ class AuthenticationError(Exception):
 	pass
 
 
-class TestUserFacingError(FrappeTestCase):
+class TestUserFacingError(UnitTestCase):
 	def test_a_rejected_key_says_where_to_fix_it(self):
 		message = user_facing_error(AuthenticationError("Missing Authentication header sk-or-secret"))
 
@@ -97,7 +97,7 @@ class TestUserFacingError(FrappeTestCase):
 		self.assertEqual(user_facing_error(ValueError("internal detail")), GENERIC_FAILURE)
 
 
-class TestLoadsTolerant(FrappeTestCase):
+class TestLoadsTolerant(UnitTestCase):
 	def test_parses_clean_json(self):
 		self.assertEqual(loads_tolerant('{"a": 1}'), ({"a": 1}, False))
 
@@ -122,7 +122,7 @@ class TestLoadsTolerant(FrappeTestCase):
 		self.assertEqual(loads_tolerant("   "), (None, False))
 
 
-class TestCacheMarkers(FrappeTestCase):
+class TestCacheMarkers(UnitTestCase):
 	def test_moves_the_marker_into_the_last_content_block_for_claude(self):
 		messages = [{"role": "user", "content": "hi", "cache_control": {"type": "ephemeral"}}]
 		patch_messages_for_provider(CLAUDE, messages)
@@ -150,7 +150,7 @@ class TestCacheMarkers(FrappeTestCase):
 		self.assertEqual(messages, [{"role": "user", "content": "hi"}])
 
 
-class TestProviderTuning(FrappeTestCase):
+class TestProviderTuning(UnitTestCase):
 	def test_pins_claude_to_anthropic(self):
 		order = provider_kwargs(CLAUDE)["extra_body"]["provider"]
 
@@ -191,7 +191,7 @@ class TestProviderTuning(FrappeTestCase):
 		self.assertEqual(provider_overrides({}), {})
 
 
-class TestSharedKey(FrappeTestCase):
+class TestSharedKey(UnitTestCase):
 	def test_only_openrouter_borrows_the_shared_key(self):
 		proxied = {**OPENROUTER_MODEL, "api_base": "https://proxy.example.com/v1"}
 		for info, expected in ((OPENROUTER_MODEL, SHARED_KEY), (GATEWAY_MODEL, NO_KEY), (proxied, NO_KEY)):
@@ -205,13 +205,13 @@ class TestSharedKey(FrappeTestCase):
 				self.assertEqual(resolve_api_key(info["name"]), expected)
 
 
-class TestEffort(FrappeTestCase):
+class TestEffort(UnitTestCase):
 	def test_without_a_level_each_tier_keeps_its_own(self):
 		effort = Effort("not-a-level")
 
 		self.assertIsNone(effort.level)
 		self.assertIs(effort.params("agent"), TASK_PARAMS["agent"])
-		self.assertEqual((effort.stall_timeout, effort.job_timeout, effort.lock_ttl), (120, 600, 660))
+		self.assertEqual((effort.stall_timeout, effort.job_timeout, effort.lock_ttl), (120, 1800, 1860))
 
 	def test_xhigh_gets_room_to_answer_and_longer_limits(self):
 		effort = Effort("xhigh")
@@ -224,7 +224,7 @@ class TestEffort(FrappeTestCase):
 		self.assertEqual(Effort("low").params("complex")["max_tokens"], TASK_PARAMS["complex"]["max_tokens"])
 
 
-class TestGatewayToolCalls(FrappeTestCase):
+class TestGatewayToolCalls(UnitTestCase):
 	model = "openai/openai/gpt-6-luna"
 	tools: ClassVar[list] = [
 		{"type": "function", "function": {"name": "inspect_page", "parameters": {"type": "object"}}}

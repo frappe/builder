@@ -1,7 +1,7 @@
 import json
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.editor_demo import CONTENT_SECURITY_POLICY, EditorDemo
 
@@ -10,7 +10,7 @@ def insert(doctype, **fields):
 	return frappe.get_doc({"doctype": doctype, **fields}).insert(ignore_permissions=True)
 
 
-class TestEditorDemo(FrappeTestCase):
+class TestEditorDemo(IntegrationTestCase):
 	def setUp(self):
 		self.component = insert(
 			"Builder Component",

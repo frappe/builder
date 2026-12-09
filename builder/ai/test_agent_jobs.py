@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
 from builder.ai.agent.loop import run_agent_job
@@ -17,7 +17,7 @@ def chat_session() -> tuple[str, str]:
 	return page, session.insert().name
 
 
-class TestAgentJobs(FrappeTestCase):
+class TestAgentJobs(IntegrationTestCase):
 	def test_queued_jobs_never_carry_the_api_key(self):
 		page, session = chat_session()
 		for queue in (
@@ -78,6 +78,18 @@ class TestAgentJobs(FrappeTestCase):
 				patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
 				patch("builder.ai.agent.loop.AgentRunner") as runner,
 			):
-				run_agent_job("hi", MODEL["name"], page_id="some-page", **queued)
+				run_agent_job("hi", MODEL["name"], **queued)
 
-				runner.assert_called_once_with("hi", MODEL["name"], SECRET, page_id="some-page")
+				runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=None)
+
+	def test_the_job_builds_the_page_workspace(self):
+		build = {"page_id": "new-page", "title": "Jobs"}
+		with (
+			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
+			patch("builder.ai.agent.loop.PageWorkspace") as workspace,
+			patch("builder.ai.agent.loop.AgentRunner") as runner,
+		):
+			run_agent_job("hi", MODEL["name"], page_id="new-page", open_page_id="home", next_builds=[build])
+
+		workspace.assert_called_once_with("new-page", "home", [build])
+		runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=workspace.return_value)

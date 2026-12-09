@@ -1,4 +1,4 @@
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.edits import EditScript, composition_notes
 from builder.ai.agent.tree import ComponentTree, WorkingTree
@@ -21,7 +21,7 @@ def page():
 	}
 
 
-class TestEditScript(FrappeTestCase):
+class TestEditScript(UnitTestCase):
 	def setUp(self):
 		self.tree = WorkingTree(page())
 
@@ -138,7 +138,7 @@ class TestEditScript(FrappeTestCase):
 		self.assertIn("<svg", self.tree.resolve("title1234")["innerHTML"])
 
 
-class TestCompositionNotes(FrappeTestCase):
+class TestCompositionNotes(IntegrationTestCase):
 	def test_flags_a_section_written_again_as_an_empty_copy(self):
 		hero = {
 			"blockId": "hero1234",
@@ -220,7 +220,7 @@ class TestCompositionNotes(FrappeTestCase):
 		self.assertEqual(composition_notes(root), "")
 
 
-class TestClosingReply(FrappeTestCase):
+class TestClosingReply(UnitTestCase):
 	def reply(self, ops, results):
 		from builder.ai.agent.loop import AgentRunner
 
@@ -256,8 +256,9 @@ class TestClosingReply(FrappeTestCase):
 
 	def test_dropped_generation_lines_are_named_to_the_model(self):
 		from builder.ai.agent.loop import AgentRunner
+		from builder.ai.agent.tools.generate import dropped_lines_note
 
 		runner = AgentRunner("hi", model="m", api_key="k")
-		self.assertEqual(runner.dropped_lines_note(), "")
+		self.assertEqual(dropped_lines_note(runner), "")
 		runner.generation_errors = ["line 45: unexpected text at `Morning`"]
-		self.assertIn("DROPPED LINES: 1 line(s)", runner.dropped_lines_note())
+		self.assertIn("DROPPED LINES: 1 line(s)", dropped_lines_note(runner))

@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner, CancelledError, NotesSentNow
@@ -9,7 +9,7 @@ from builder.ai.api import steer, take_back_notes
 from builder.ai.session import AISession
 
 
-class TestSteer(FrappeTestCase):
+class TestSteer(IntegrationTestCase):
 	def setUp(self):
 		self.session_id = AISession.create({"page": None})._doc.name
 

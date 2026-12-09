@@ -1,9 +1,10 @@
 from types import SimpleNamespace
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
-from builder.ai.agent.loop import AgentRunner, activity_summary
+from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tools.scripts import (
 	apply_attach_page_script,
 	apply_detach_page_script,
@@ -29,7 +30,7 @@ def attached_scripts(page_id: str) -> list[str]:
 	)
 
 
-class TestAttachPageScript(FrappeTestCase):
+class TestAttachPageScript(IntegrationTestCase):
 	def test_attaches_an_existing_script(self):
 		page, script = make_page(), make_script()
 		args = {"script_name": script.name}
@@ -59,7 +60,7 @@ class TestAttachPageScript(FrappeTestCase):
 		self.assertTrue(out.startswith("FAILED"))
 
 
-class TestUpdateScript(FrappeTestCase):
+class TestUpdateScript(IntegrationTestCase):
 	def test_updates_a_script_attached_to_the_page(self):
 		page, script = make_page(), make_script()
 		ctx = SimpleNamespace(page_id=page.name)
@@ -84,7 +85,7 @@ class TestUpdateScript(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Builder Client Script", script.name, "script"), script.script)
 
 
-class TestDetachPageScript(FrappeTestCase):
+class TestDetachPageScript(IntegrationTestCase):
 	def test_unlinks_the_script_and_keeps_the_doc(self):
 		page, script = make_page(), make_script()
 		ctx = SimpleNamespace(page_id=page.name)
@@ -105,8 +106,10 @@ class TestDetachPageScript(FrappeTestCase):
 
 	def test_reads_as_a_removal_in_the_chat(self):
 		self.assertEqual(
-			activity_summary("detach_page_script", {"script_name": "Hero Motion"}),
-			"Removed script: Hero Motion",
+			build_default_registry()
+			.get("detach_page_script")
+			.step_labels(None, {"script_name": "Hero Motion"}),
+			("Removing script: Hero Motion", "Removed script: Hero Motion"),
 		)
 		self.assertEqual(
 			AgentRunner.describe_operations([{"tool_name": "detach_page_script"}]), "Removed a script"

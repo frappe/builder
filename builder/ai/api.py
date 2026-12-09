@@ -12,6 +12,7 @@ from frappe import _
 from frappe.utils.telemetry import capture
 
 from builder.ai.agent.loop import run_agent_job
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import page_row
 from builder.ai.attachments import TurnImages
 from builder.ai.discovery import Discovery
@@ -183,25 +184,20 @@ def confirm_page_changes(msg, meta: dict, skip: list | None = None) -> dict:
 	# the pages it changed list this chat, so opening one of them carries on here
 	changed = [p["page_id"] for p in pages if p["status"] in ("created", "changed")]
 	AISession(frappe.get_doc(AISession.DOCTYPE, msg.session)).add_pages(*changed)
+	# how the card left each page, so the next turn there tells the user's later edits from these
 	AISession.try_append_message(
 		msg.session,
 		"assistant",
 		outcome,
 		message_type="status",
-		metadata={"card": msg.name, "pageMarks": page_marks(changed)},
+		metadata={
+			"card": msg.name,
+			"pageMarks": {page_id: PageWorkspace(page_id).saved_mark for page_id in changed},
+		},
 	)
 	created = [p for p in pages if p["status"] == "created"]
 	resumed = queue_page_build(msg.session, [*(meta.get("next_builds") or []), *created])
 	return {"status": "applied", "message": outcome, "pages": pages, "resumed": resumed}
-
-
-def page_marks(page_ids: list[str]) -> dict[str, str]:
-	"""How the card left each page, so this chat's next turn on one tells the user's
-	later edits from these."""
-	from builder.ai.markup import page_mark
-	from builder.ai.page_writer import load_page_root
-
-	return {page_id: page_mark(load_page_root(page_id)) for page_id in page_ids}
 
 
 def resume_after_action(session_id: str, outcome: str) -> bool:
@@ -297,7 +293,7 @@ def cancel(session_id: str):
 	next stream chunk. The loop closes the LLM stream — Anthropic / OpenRouter
 	stop billing for further tokens once the connection drops."""
 	from builder.ai import locks
-	from builder.ai.agent.loop import EVENT_PREFIX
+	from builder.ai.agent.events import EVENT_PREFIX
 
 	if not session_id:
 		return {"status": "ok"}
@@ -580,13 +576,16 @@ def get_ai_session(page_id: str, model: str | None = None, session_id: str | Non
 	if not session_id:
 		return blank_session(page_id, model)
 	session = AISession.get(session_id, page_id=page_id)
+	is_running = AISession.is_session_running(session.name)
 	return {
 		"session_id": session.name,
 		"page_id": session.page,
 		"selected_model": session.selected_model,
 		"last_task_type": session.last_task_type,
 		"messages": session.get_messages(),
-		"is_running": AISession.is_session_running(session.name),
+		"is_running": is_running,
+		# the running turn's steps and text so far, for a chat that reloads mid-turn
+		"live_turn": AISession.live_turn(session.name) if is_running else {},
 	}
 
 
@@ -598,6 +597,7 @@ def blank_session(page_id: str, model: str | None) -> dict:
 		"last_task_type": None,
 		"messages": [],
 		"is_running": False,
+		"live_turn": {},
 	}
 
 

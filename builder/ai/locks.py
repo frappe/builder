@@ -19,8 +19,9 @@ from contextlib import contextmanager
 import frappe
 
 # TTLs sit just above each holder's job timeout so a dead worker's lock expires
-# on its own. Page and session locks are held by chat turns (timeout 600s); task
-# locks by a fan-out sub-agent (timeout 780s).
+# on its own. A chat turn passes its own (llm.Effort.lock_ttl); these are the
+# defaults for a holder without one. Task locks are a fan-out sub-agent's
+# (timeout 780s).
 PAGE_LOCK_TTL = 660
 TASK_LOCK_TTL = 840
 SESSION_LOCK_TTL = 660

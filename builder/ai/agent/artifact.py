@@ -17,14 +17,19 @@ import base64
 import logging
 import re
 import time
+from typing import TYPE_CHECKING
 
 import frappe
 
 from builder.ai import llm
+from builder.ai.agent.selectors import block_label
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
 from builder.public_fetch import public_session
+
+if TYPE_CHECKING:
+	from builder.ai.agent.loop import AgentRunner
 
 logger = frappe.logger("builder.ai.agent.artifact")
 logger.setLevel(logging.INFO)
@@ -112,7 +117,7 @@ def read_site_image(file_url: str) -> str | None:
 		return None
 
 
-def found_photo_list(ctx) -> str:
+def found_photo_list(ctx: "AgentRunner") -> str:
 	"""The turn's search_images results, as an inventory the generator can draw on.
 
 	Every url here came back from a provider, so it resolves — unlike one the model
@@ -133,7 +138,7 @@ def found_photo_list(ctx) -> str:
 	return "\n".join(lines)
 
 
-def reference_geometry(ctx) -> str:
+def reference_geometry(ctx: "AgentRunner") -> str:
 	"""Geometry of every reference read this turn — the generator sees only the
 	brief, and prose loses exactly these load-bearing values. The FIRST read is
 	the page the agent was told to match (the user-named page or the home page),
@@ -187,7 +192,7 @@ def stream_buffer_key(page_id: str) -> str:
 	return f"builder_ai_page_stream:{page_id}"
 
 
-def save_stream_buffer(ctx, blocks: list) -> None:
+def save_stream_buffer(ctx: "AgentRunner", blocks: list) -> None:
 	"""Keep the latest preview frame in Redis so an editor that loads (or refreshes)
 	mid-build shows the live build instead of a stale draft."""
 	frappe.cache().set_value(
@@ -210,8 +215,10 @@ class PagePreview:
 	far, expanded here (the one parser) and streamed as a block tree, at most every
 	PREVIEW_INTERVAL seconds."""
 
-	def __init__(self, ctx):
+	def __init__(self, ctx: "AgentRunner", step: dict):
 		self.ctx = ctx
+		# The generate_page step, which names the section being written off screen.
+		self.step = step
 		self.sent_at = 0.0
 		self.sent_upto = 0
 
@@ -225,12 +232,22 @@ class PagePreview:
 		if not blocks:
 			return
 		self.sent_at, self.sent_upto = time.monotonic(), cut
-		self.ctx.emit_to_page("stream", kind="page_blocks", blocks=blocks)
-		self.ctx.show_build_progress(blocks)
+		self.ctx.workspace.emit_to_canvas(self.ctx, "stream", kind="page_blocks", blocks=blocks)
+		self.show_build_progress(blocks)
 		save_stream_buffer(self.ctx, blocks)
 
+	def show_build_progress(self, blocks: list) -> None:
+		"""Off screen there is no canvas to watch the page grow on, so the build step
+		names the section being written."""
+		if not self.ctx.workspace.off_screen:
+			return
+		sections = [s for s in blocks[0].get("children") or [] if isinstance(s, dict)]
+		if sections:
+			self.step["summary"] = f"Section {len(sections)}: {block_label(sections[-1])}"
+			self.ctx.events.publish_step(self.step)
 
-def generate_page_markup(ctx, args: dict) -> list[dict]:
+
+def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dict]:
 	"""Stream a complete page of markup on the heavy model, persist it to the page
 	(the server is authoritative), and return a `generate_page` client op carrying
 	the expanded block tree — the canvas applies that, so both sides share block ids.
@@ -282,12 +299,14 @@ def generate_page_markup(ctx, args: dict) -> list[dict]:
 		else:
 			messages.append({"role": "user", "content": build_text})
 
-	title = frappe.db.get_value("Builder Page", ctx.page_id, "page_title") if ctx.off_screen else None
-	ctx.emit("progress", message=f"Building {title}…" if title else "Building the page…")
+	title = (
+		frappe.db.get_value("Builder Page", ctx.page_id, "page_title") if ctx.workspace.off_screen else None
+	)
+	ctx.events.emit("progress", message=f"Building {title}…" if title else "Building the page…")
 
 	text = ""
 	finish_reason = None
-	preview = PagePreview(ctx)
+	preview = PagePreview(ctx, step)
 	stream = llm.complete(
 		ctx.model,  # heavy model — generation quality
 		messages,

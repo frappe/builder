@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent import loop, pending
 from builder.ai.agent.loop import AgentRunner
@@ -39,15 +39,17 @@ def drop_doctype(doctype: str) -> None:
 	frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
 
 
-class TestRequestConfirmation(FrappeTestCase):
+class TestRequestConfirmation(IntegrationTestCase):
 	def test_persists_the_turns_steps_and_trace_on_the_card(self):
 		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
 		ctx = SimpleNamespace(
 			session_id=session.name,
-			timeline=lambda: [{"id": 0, "kind": "tool", "tool": "generate_page", "status": "done"}],
+			events=SimpleNamespace(
+				timeline=[{"id": 0, "kind": "tool", "tool": "generate_page", "status": "done"}],
+				emit=lambda *args, **kwargs: None,
+			),
 			trace=[{"round": 0, "tools": [{"name": "generate_page", "args": "{}"}], "text": ""}],
 			loop_model="openrouter/test-model",
-			emit=lambda *args, **kwargs: None,
 		)
 
 		pending.request_confirmation(ctx, "create_doctype", "Create it?", {"name": "X", "fields": [1]})
@@ -61,7 +63,7 @@ class TestRequestConfirmation(FrappeTestCase):
 		self.assertEqual(meta["debug"]["trace"][0]["tools"][0]["name"], "generate_page")
 
 
-class TestApplyPendingAction(FrappeTestCase):
+class TestApplyPendingAction(IntegrationTestCase):
 	def test_a_website_manager_cannot_apply_what_desk_would_refuse(self):
 		promoted = {
 			"email": "bob-seeded@example.com",
@@ -108,7 +110,7 @@ class TestApplyPendingAction(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Web Form", {"doc_type": "User", "login_required": 0}))
 
 
-class TestProposals(FrappeTestCase):
+class TestProposals(IntegrationTestCase):
 	def test_a_website_manager_is_told_what_they_cannot_do(self):
 		with self.set_user(user_with_role("Website Manager")):
 			declined = [
@@ -136,7 +138,7 @@ class TestProposals(FrappeTestCase):
 		self.assertIsNone(missing)
 
 
-class TestChatPrivacy(FrappeTestCase):
+class TestChatPrivacy(IntegrationTestCase):
 	def chat(self, user, page):
 		with self.set_user(user):
 			session = AISession.create({"page": page})
@@ -201,7 +203,7 @@ def delete(ctx, args: dict) -> str:
 	return f"deleted {args['what']}"
 
 
-class TestToolsThatNeedApproval(FrappeTestCase):
+class TestToolsThatNeedApproval(UnitTestCase):
 	"""Bob's turn shows the card from needs_approval, and Apply runs the handler once."""
 
 	def setUp(self):
@@ -215,7 +217,7 @@ class TestToolsThatNeedApproval(FrappeTestCase):
 		)
 		registry = ToolRegistry()
 		registry.register(tool)
-		self.turn = SimpleNamespace(registry=registry, page_changes=None, skill_missing=lambda tool: None)
+		self.turn = SimpleNamespace(registry=registry, workspace=None, skill_missing=lambda tool: None)
 		patcher = patch.object(pending, "build_default_registry", return_value=registry)
 		patcher.start()
 		self.addCleanup(patcher.stop)
