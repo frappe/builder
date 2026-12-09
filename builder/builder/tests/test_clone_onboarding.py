@@ -28,6 +28,10 @@ SESSION = "builder.clone_onboarding.public_session"
 HEALTH = "builder.clone_onboarding.live_service_api"
 
 
+def clone_user_id() -> str | None:
+	return frappe.db.get_value("User", {"email": CLONE_USER})
+
+
 class CloneTestCase(IntegrationTestCase):
 	def setUp(self):
 		frappe.db.set_default(STATE_KEY, "")
@@ -65,8 +69,8 @@ class TestStartClone(CloneTestCase):
 		payload = called.call_args_list[0].args[2]
 		self.assertEqual(view["status"], "Queued")
 		self.assertEqual(confirmed, [True])
-		self.assertEqual(frappe.db.get_value("User", CLONE_USER, "api_key"), payload["api_key"])
-		self.assertTrue({"System Manager", "Website Manager"} <= set(frappe.get_roles(CLONE_USER)))
+		self.assertEqual(frappe.db.get_value("User", clone_user_id(), "api_key"), payload["api_key"])
+		self.assertTrue({"System Manager", "Website Manager"} <= set(frappe.get_roles(clone_user_id())))
 		self.assertEqual(json.loads(payload["design"])["mode"], "redesign")
 		self.assertEqual(
 			json.loads(frappe.db.get_default(STATE_KEY)), {"clone": "m1", "token": "t1", "api": "clone.api"}
@@ -152,7 +156,7 @@ class TestCloneStatus(CloneTestCase):
 		with patch(SERVICE, return_value={"status": "Done"}) as service:
 			self.assertEqual(clone_status()["status"], "Done")
 		service.assert_called_once_with("moveday.api", "status", {"move": "m1", "token": "t1"}, http="GET")
-		self.assertEqual(frappe.db.get_value("User", CLONE_USER, ["enabled", "api_key"]), (0, None))
+		self.assertEqual(frappe.db.get_value("User", clone_user_id(), ["enabled", "api_key"]), (0, None))
 		disable_clone_user()
 
 
