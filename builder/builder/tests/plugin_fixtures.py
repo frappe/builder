@@ -90,17 +90,17 @@ def make_user(email="plugin-tester@example.com", roles=("Website Manager",)):
 	"""A second Builder user. Website Manager edits Builder Pages and manages plugins."""
 	for role in roles:
 		make_role(role)
-	if not frappe.db.exists("User", email):
-		frappe.get_doc(
-			{
-				"doctype": "User",
-				"email": email,
-				"first_name": "Plugin",
-				"send_welcome_email": 0,
-				"roles": [{"role": role} for role in roles],
-			}
-		).insert(ignore_permissions=True)
-	return email
+	user = {
+		"doctype": "User",
+		"email": email,
+		"first_name": "Plugin",
+		"send_welcome_email": 0,
+		"roles": [{"role": role} for role in roles],
+	}
+	return (
+		frappe.db.get_value("User", {"email": email})
+		or frappe.get_doc(user).insert(ignore_permissions=True).name
+	)
 
 
 def make_page_reader(test_case, email="plugin-reader@example.com"):
