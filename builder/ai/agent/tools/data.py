@@ -20,7 +20,6 @@ import frappe
 from frappe.utils.safe_exec import SERVER_SCRIPT_FILE_PREFIX
 
 from builder.ai.agent import pending
-from builder.ai.agent.page.workspace import has_page
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
@@ -569,7 +568,6 @@ write_page_data_script_tool = Tool(
 	label=("Connecting the page to data", "Connected the page to data"),
 	skill="forms-and-data",
 	side="server",
-	available=has_page,
 	description=(
 		"Set the current page's server-side data script (Python). Use it to populate `data` "
 		"for data-driven pages, e.g. `data.events = frappe.db.get_all('Event', "
