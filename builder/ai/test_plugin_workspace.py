@@ -23,7 +23,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 			with self.subTest(home=home):
 				workspace = get_workspace_class(home)(home, context={"tab": "drafts"})
 				self.assertIs(type(workspace), PageWorkspace)
-				self.assertEqual((workspace.channel, workspace.page_id), (home, None))
+				self.assertEqual((workspace.home, workspace.page_id), (home, None))
 				self.assertEqual(workspace.context, {"tab": "drafts"})
 
 	def test_a_turn_runs_at_a_plugin_home(self):

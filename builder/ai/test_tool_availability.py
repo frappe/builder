@@ -6,6 +6,7 @@ from frappe.tests import UnitTestCase
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.workspace import Workspace
 from builder.ai.session import page_home
 
 
@@ -47,7 +48,7 @@ class TestToolAvailability(UnitTestCase):
 		self.assertNotIn("work_on_page", offered(turn()))
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
-		runner = AgentRunner("hi", model="m", api_key="k")
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
 		runner.unavailable_tools = frozenset({"research"})
 
 		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}}, {})

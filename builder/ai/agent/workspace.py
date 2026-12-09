@@ -5,7 +5,6 @@ ends, however the turn ends.
 A chat's home decides its workspace. Builder's own kinds map to their Workspace class. Any
 other kind is the name of an enabled plugin, and its homes work as the dashboard does."""
 
-import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -56,23 +55,12 @@ class Workspace:
 		self.context = context or {}
 
 	@property
-	def channel(self) -> str:
-		"""Where the turn's events go: the screens that show the home's chats listen there."""
-		return self.home
-
-	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
 		"""What the model reads about this place, before the context every turn has. An
 		override keeps super()'s, or the apps' builder_agent_context text goes."""
 		from builder.ai.agent.context import AgentContext, ScreenContext
 
 		return (ScreenContext(self), AgentContext())
-
-	def screen_text(self) -> str:
-		"""The user's screen, from self.context. Override it to tell Bob in words."""
-		if not self.context:
-			return ""
-		return f"The chat panel describes the user's screen:\n{json.dumps(self.context, indent=1)}"
 
 	def is_available(self, tool: "Tool") -> bool:
 		"""Whether the model gets the tool in this place. A client tool needs apply_ops."""

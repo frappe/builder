@@ -26,7 +26,7 @@ def run_extract_component(ctx: "AgentRunner", args: dict) -> str:
 	name = (args.get("component_name") or "").strip()
 	if not block_id or not name:
 		return "FAILED: pass block_id (the block's ref) and component_name."
-	root = ctx.workspace.root if ctx.workspace else None
+	root = ctx.workspace.root
 	if not isinstance(root, dict):
 		return "FAILED: no page is open."
 	tree = copy.deepcopy(root)

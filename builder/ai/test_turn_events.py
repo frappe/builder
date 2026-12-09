@@ -32,7 +32,7 @@ class TestTurnEvents(UnitTestCase):
 
 	def test_a_turn_on_the_open_page_names_no_page(self):
 		workspace = PageWorkspace(page_home("page-open"))
-		events = TurnEvents("Administrator", None, workspace.channel, workspace.event_tags)
+		events = TurnEvents("Administrator", None, workspace.home, workspace.event_tags)
 		with self.record():
 			events.emit("progress", message="Thinking")
 

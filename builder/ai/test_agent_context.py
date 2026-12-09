@@ -9,6 +9,7 @@ from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
+from builder.ai.agent.workspace import Workspace
 from builder.ai.session import page_home
 
 
@@ -35,7 +36,7 @@ class TestAgentContext(UnitTestCase):
 			self.assertEqual(provider.text(runner), "Instructions for page-x")
 
 	def test_a_dashboard_chat_asks_apps_with_no_page(self):
-		runner = AgentRunner("hi", model="m", api_key="k")
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
 		with patch("frappe.get_hooks", side_effect=hooks):
 			self.assertEqual(AgentContext().text(runner), "Instructions for None")
 
@@ -50,7 +51,7 @@ class Fixed(ContextProvider):
 
 class TestContextProviders(UnitTestCase):
 	def test_the_context_joins_each_providers_text_in_order(self):
-		runner = AgentRunner("hi", model="m", api_key="k")
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
 		runner.loop_model = "m"
 		runner.context_providers = (Fixed("first"), Fixed(""), Fixed("second"))
 

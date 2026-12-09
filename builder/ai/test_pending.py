@@ -13,6 +13,7 @@ from builder.ai.agent.registry import Tool, ToolRegistry
 from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
+from builder.ai.agent.workspace import Workspace
 from builder.ai.session import AISession, page_home
 
 
@@ -227,7 +228,9 @@ class TestToolsThatNeedApproval(UnitTestCase):
 		)
 		registry = ToolRegistry()
 		registry.register(tool)
-		self.turn = SimpleNamespace(registry=registry, workspace=None, skill_missing=lambda tool: None)
+		self.turn = SimpleNamespace(
+			registry=registry, workspace=Workspace("test"), skill_missing=lambda tool: None
+		)
 		patcher = patch.object(pending, "build_default_registry", return_value=registry)
 		patcher.start()
 		self.addCleanup(patcher.stop)

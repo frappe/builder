@@ -124,8 +124,7 @@ class ToolRegistry:
 		return frozenset(
 			tool.name
 			for tool in self._tools.values()
-			if (tool.available and not tool.available(ctx))
-			or not (ctx.workspace.is_available(tool) if ctx.workspace else tool.side != "client")
+			if (tool.available and not tool.available(ctx)) or not ctx.workspace.is_available(tool)
 		)
 
 	def names(self) -> list[str]:

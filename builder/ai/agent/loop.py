@@ -150,7 +150,7 @@ class AgentRunner:
 		api_key: str,
 		*,
 		user: str | None = None,
-		workspace: Workspace | None = None,
+		workspace: Workspace,
 		session_id: str | None = None,
 		selected_block_ids: list[str] | None = None,
 		images: list[dict] | None = None,
@@ -165,15 +165,8 @@ class AgentRunner:
 		self.user = user or frappe.session.user
 		self.workspace = workspace
 		self.session_id = session_id
-		self.events = TurnEvents(
-			self.user,
-			session_id,
-			workspace.channel if workspace else None,
-			workspace.event_tags if workspace else None,
-		)
-		self.context_providers = (
-			(*workspace.context_providers, *CONTEXT_PROVIDERS) if workspace else CONTEXT_PROVIDERS
-		)
+		self.events = TurnEvents(self.user, session_id, workspace.home, workspace.event_tags)
+		self.context_providers = (*workspace.context_providers, *CONTEXT_PROVIDERS)
 		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
 		self.canvas_theme = canvas_theme
@@ -355,10 +348,6 @@ class AgentRunner:
 		)
 
 	# --- message construction --------------------------------------------
-
-	def workspace_reply(self, text: str, status: str) -> tuple[str, dict, Card | None]:
-		"""The reply's text, what to add to its metadata, and a card to post after it."""
-		return self.workspace.reply(self, text, status) if self.workspace else (text, {}, None)
 
 	def post_card(self, card: Card | None) -> None:
 		if card:
@@ -675,8 +664,6 @@ class AgentRunner:
 	def apply_client_ops(self, ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
 		"""Apply this round's client ops to the page, and record what it accepted and
 		refused. Returns (tool result per op, accepted ops)."""
-		if not self.workspace:
-			return {id(op): "FAILED: no page is open." for op in ops}, []
 		results, applied = self.workspace.apply_ops(self, ops)
 		for op in ops:
 			# A correction the model is now being asked to make: record + log it.
@@ -745,13 +732,12 @@ class AgentRunner:
 				self.workspace.emit_to_canvas(self, "tool_batch", operations=ops)
 			return content
 		entry = self.events.begin_activity(tool.name, *tool.step_labels(self, op["args"]))
-		refusal = self.workspace and self.workspace.before_tool(self, tool)
+		refusal = self.workspace.before_tool(self, tool)
 		content = refusal or self.run_handler(tool, op)
 		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):
 			self.unreviewed_build = False
 		self.events.end_activity(entry)
-		if self.workspace:
-			self.applied_operations.extend(self.workspace.after_tool(self, op["tool_name"]))
+		self.applied_operations.extend(self.workspace.after_tool(self, op["tool_name"]))
 		if op["tool_name"] not in READ_ONLY_SERVER_TOOLS and not str(content).startswith("FAILED"):
 			self.server_mutations += 1
 			if op["tool_name"] in SCRIPT_TWIN_TOOLS:
@@ -807,7 +793,7 @@ class AgentRunner:
 
 	def emit_cancelled(self) -> None:
 		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
-		msg, metadata, card = self.workspace_reply(msg, "cancelled")
+		msg, metadata, card = self.workspace.reply(self, msg, "cancelled")
 		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
@@ -821,7 +807,7 @@ class AgentRunner:
 
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
-		message, metadata, card = self.workspace_reply(message, "error")
+		message, metadata, card = self.workspace.reply(self, message, "error")
 		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
@@ -839,7 +825,7 @@ class AgentRunner:
 		AISession.clear_notes(self.session_id)
 		started = time.monotonic()
 		logger.info(
-			f"AgentRunner.run: home={self.workspace and self.workspace.home}, model={self.model}, "
+			f"AgentRunner.run: home={self.workspace.home}, model={self.model}, "
 			f"session_id={self.session_id}, user={self.user}"
 		)
 
@@ -860,15 +846,13 @@ class AgentRunner:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
 			AISession.clear_notes(self.session_id)
-			if self.workspace:
-				self.workspace.close(self)
+			self.workspace.close(self)
 			if self.session_id:
 				AISession.end_run(self.session_id, self.run_token)
 
 	def run_turn(self, started: float):
 		try:
-			if self.workspace:
-				self.workspace.open(self)
+			self.workspace.open(self)
 		except TurnBlocked as blocked:
 			self.fail_turn(str(blocked))
 			return
@@ -1001,7 +985,7 @@ class AgentRunner:
 	def finish_turn(self, summary_text: str, started: float):
 		"""Wrap up a completed loop: pick/emit the final summary and persist the turn."""
 		summary_text, suggestions = next_steps.split(summary_text)
-		summary_text, reply_metadata, card = self.workspace_reply(summary_text, "complete")
+		summary_text, reply_metadata, card = self.workspace.reply(self, summary_text, "complete")
 		unfinished = UNFINISHED_NOTES.get(self.stop_reason)
 		if not self.applied_operations and not summary_text and not unfinished:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
@@ -1058,7 +1042,7 @@ class AgentRunner:
 			"AI turn done | home=%s rounds=%d llm_calls=%d prompt_tokens=%d "
 			"cached_tokens=%d completion_tokens=%d total_tokens=%d tool_failures=%d "
 			"stream_retries=%d elapsed_ms=%d stop=%s",
-			self.workspace and self.workspace.home,
+			self.workspace.home,
 			len(self.trace),
 			self.usage["calls"],
 			self.usage["prompt_tokens"],
@@ -1113,8 +1097,7 @@ class AgentRunner:
 			metadata=final_metadata,
 		)
 		self.post_card(card)
-		if self.workspace:
-			self.workspace.after_reply(self)
+		self.workspace.after_reply(self)
 		self.maybe_name_session()
 		self.events.emit("complete", message=summary_text or "Done", after_commit=True)
 
@@ -1163,7 +1146,7 @@ class AgentRunner:
 		tool = self.registry.get(op["tool_name"])
 		if missing := self.skill_missing(tool):
 			return missing
-		if self.workspace and (refusal := self.workspace.before_tool(self, tool)):
+		if refusal := self.workspace.before_tool(self, tool):
 			return refusal
 		if not (tool and tool.handler):
 			return None

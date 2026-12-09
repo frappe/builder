@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 def read_open_block(ctx: "AgentRunner", ref: str, show_image: bool) -> str:
-	root = ctx.workspace.root if ctx.workspace else None
+	root = ctx.workspace.root
 	block = find_block(root, ref) if root else None
 	if block is None:
 		return f"No block found with ref {ref}."
