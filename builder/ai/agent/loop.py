@@ -31,7 +31,7 @@ from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspa
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
-from builder.ai.session import AISession, page_home
+from builder.ai.session import AISession
 from builder.ai.skills import Skills
 
 logger = frappe.logger("builder.ai.agent.loop")
@@ -1007,27 +1007,12 @@ def run_agent_job(
 	prompt: str,
 	model: str,
 	*,
-	home: str | None = None,
+	home: str,
 	context: dict | None = None,
 	workspace_args: dict | None = None,
 	**kwargs,
 ):
-	# Resolved here so the key never sits in Redis; jobs queued by older code still pass one.
-	kwargs.pop("api_key", None)
-	# ...and jobs queued before a turn could carry several images pass one, by its old names.
-	if image := kwargs.pop("image_url", None):
-		kwargs["images"] = [{"data": image, "url": kwargs.get("image_file_url") or ""}]
-	kwargs.pop("image_file_url", None)
-	# ...and jobs queued before the editor sent its screen in `context` pass it on its own.
-	screen = {
-		key: value for key in ("selected_block_ids", "canvas_theme") if (value := kwargs.pop(key, None))
-	}
-	context = {**(context or {}), **screen} if screen else context
-	# ...and jobs queued before workspace_args name the page a build turn builds on its own.
-	build = {key: value for key in ("page_id", "next_builds") if (value := kwargs.pop(key, None))}
-	workspace_args = {**build, **(workspace_args or {})}
-	# ...and jobs queued before chats had homes name the open page.
-	home = home or page_home(kwargs.pop("open_page_id", None) or workspace_args.get("page_id"))
-	# The queue carries ids. The workspace reads the database, so the job builds it.
-	workspace = get_workspace_class(home)(home, context=context, **workspace_args)
+	# The queue carries ids, and no API key, so the key never sits in Redis. The workspace
+	# reads the database, so the job builds it.
+	workspace = get_workspace_class(home)(home, context=context, **(workspace_args or {}))
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()
