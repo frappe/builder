@@ -3,7 +3,7 @@
 Every capability the agent has is a `Tool`. A tool declares its OpenAI-style
 function schema and a *side* that tells the loop how to handle a call to it:
 
-  - "client":   a page edit (block ops, scripts). The loop applies it to the
+  - "client":   a page edit (block ops). The loop applies it to the
                 authoritative server-side WorkingTree first, then mirrors the
                 accepted ops to the editor canvas (a live view).
   - "server":   the loop runs `handler(ctx, args)` immediately and feeds the
@@ -69,6 +69,16 @@ class Tool:
 	# available(ctx) -> bool: whether the tool can work for this turn's user and model.
 	# One that can't is left out of the schemas, so the model never plans around it.
 	available: Callable | None = None
+	# Only reads. A read is not work the reply may claim, and a round with one goes on, so
+	# the model sees what it read before the turn ends.
+	reads_only: bool = False
+	# Changes the working page, so it needs one, and Revert can undo it.
+	changes_page: bool = False
+	# The argument that may carry the model's final reply: the turn ends on it when every
+	# call of the round landed.
+	reply_arg: str | None = None
+	# A server tool whose call the canvas mirrors, so the editor's own lists follow it.
+	mirrors_to_canvas: bool = False
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs

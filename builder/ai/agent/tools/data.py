@@ -437,6 +437,7 @@ FIELD_SCHEMA = {
 
 list_doctypes_tool = Tool(
 	name="list_doctypes",
+	reads_only=True,
 	label=("Looking for existing data", "Looked for existing data"),
 	skill="forms-and-data",
 	side="server",
@@ -462,6 +463,7 @@ def describe_get_doctype_schema(ctx, args: dict) -> tuple[str, str]:
 
 get_doctype_schema_tool = Tool(
 	name="get_doctype_schema",
+	reads_only=True,
 	describe=describe_get_doctype_schema,
 	skill="forms-and-data",
 	side="server",
@@ -500,6 +502,7 @@ def describe_record_read(ctx, args: dict) -> tuple[str, str]:
 
 query_records_tool = Tool(
 	name="query_records",
+	reads_only=True,
 	describe=describe_record_read,
 	side="server",
 	description=(
@@ -532,6 +535,7 @@ query_records_tool = Tool(
 
 get_document_tool = Tool(
 	name="get_document",
+	reads_only=True,
 	describe=describe_record_read,
 	side="server",
 	description=(
@@ -561,6 +565,7 @@ get_document_tool = Tool(
 
 write_page_data_script_tool = Tool(
 	name="write_page_data_script",
+	changes_page=True,
 	label=("Connecting the page to data", "Connected the page to data"),
 	skill="forms-and-data",
 	side="server",

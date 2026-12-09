@@ -86,6 +86,11 @@ class Workspace:
 		"""Runs after a server tool's handler. Returns the client ops it applied."""
 		return []
 
+	def describe_changes(self, operations: list[dict]) -> str:
+		"""What the turn's changes did, in words, for a round or a reply with none of its own."""
+		n = len(operations)
+		return f"Made {n} change{'s' if n != 1 else ''}"
+
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""The turn's reply as the workspace tells it: the text, what to add to its metadata,
 		and a card to post after it. `status` is how the turn ended: "complete",

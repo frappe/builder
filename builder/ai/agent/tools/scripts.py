@@ -83,8 +83,8 @@ def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	page = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 	page.append("client_scripts", {"builder_script": doc.name})
 	page.save(ignore_permissions=True)
-	# The created name rides the op back to the canvas (see SCRIPT_TWIN_TOOLS
-	# mirroring in the loop) so its script list / undo tracking pick it up.
+	# The created name rides the op back to the canvas (mirrors_to_canvas), so its
+	# script list and undo tracking pick it up.
 	args["script_name"] = doc.name
 	return f"Created {script_type} script '{doc.name}' and attached it to the page.{LIVE_NOTE}"
 
@@ -166,10 +166,12 @@ def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
 
 set_page_script = Tool(
 	name="set_page_script",
+	changes_page=True,
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
-	side="client",
+	side="server",
+	mirrors_to_canvas=True,
 	available=on_pages,
-	handler=apply_set_page_script,  # used by HEADLESS turns only; the editor applies client-side
+	handler=apply_set_page_script,
 	description=(
 		"Create a JavaScript or CSS script and attach it to the page, for page-level behaviour "
 		"block styles can't express. CSS and JS are SEPARATE scripts: stylesheet content "
@@ -204,10 +206,12 @@ set_page_script = Tool(
 
 attach_page_script = Tool(
 	name="attach_page_script",
+	changes_page=True,
 	label=("Attaching a shared script", "Attached a shared script"),
-	side="client",
+	side="server",
+	mirrors_to_canvas=True,
 	available=on_pages,
-	handler=apply_attach_page_script,  # the loop applies script ops server-side
+	handler=apply_attach_page_script,
 	description=(
 		"Attach an EXISTING client script doc (one another page of this site already uses) to "
 		"this page — the right way to reuse a reference page's motion/behaviour. The script "
@@ -234,10 +238,12 @@ attach_page_script = Tool(
 
 update_script = Tool(
 	name="update_script",
+	changes_page=True,
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
-	side="client",
+	side="server",
+	mirrors_to_canvas=True,
 	available=on_pages,
-	handler=apply_update_script,  # the loop applies script ops server-side
+	handler=apply_update_script,
 	description=(
 		"Replace the source code of an existing page script. "
 		"You MUST call get_page_scripts first and copy the exact 'script_name' value "
@@ -269,10 +275,12 @@ update_script = Tool(
 
 detach_page_script = Tool(
 	name="detach_page_script",
+	changes_page=True,
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
-	side="client",
+	side="server",
+	mirrors_to_canvas=True,
 	available=on_pages,
-	handler=apply_detach_page_script,  # the loop applies script ops server-side
+	handler=apply_detach_page_script,
 	description=(
 		"Remove a script from this page, like the editor's Remove action: it stops running here "
 		"and the script doc is kept for any other page using it. This is how a script comes off "
@@ -293,6 +301,7 @@ detach_page_script = Tool(
 
 get_page_scripts = Tool(
 	name="get_page_scripts",
+	reads_only=True,
 	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",
 	available=on_pages,

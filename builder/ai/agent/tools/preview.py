@@ -264,6 +264,7 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 	if not page_id or not frappe.db.exists("Builder Page", page_id):
 		return "FAILED: no page in context — open or create a page first."
 	if ctx.preview_count >= MAX_PREVIEWS_PER_TURN:
+		ctx.unreviewed_build = False
 		return "Preview limit reached for this turn — proceed with what you have."
 	page = frappe.get_doc("Builder Page", page_id)
 	viewport = args.get("viewport") if args.get("viewport") in VIEWPORTS else "desktop"
@@ -274,6 +275,8 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 	except Exception as error:
 		logger.warning("preview_page: %s failed to render", page_id, exc_info=True)
 		return page_error(page, error)
+	# a look at the page, even one the renderer can't finish, lets the turn end
+	ctx.unreviewed_build = False
 	ctx.preview_count += 1
 	try:
 		image, unreadable = capture_with_contrast(markup, viewport)
@@ -345,6 +348,7 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 
 preview_page = Tool(
 	name="preview_page",
+	reads_only=True,
 	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
 	available=on_pages,

@@ -225,7 +225,9 @@ class TestClosingReply(UnitTestCase):
 	def reply(self, ops, results):
 		from builder.ai.agent.loop import AgentRunner
 
-		return AgentRunner.closing_reply(ops, results)
+		return AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test")).closing_reply(
+			ops, results
+		)
 
 	def edit(self, reply=None):
 		return {

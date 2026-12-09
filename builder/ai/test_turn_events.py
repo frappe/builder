@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
-from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner, CancelledError
+from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.api import get_ai_session
@@ -212,7 +212,7 @@ class TestStepLabels(IntegrationTestCase):
 	def test_every_tool_the_loop_runs_as_a_step_has_a_line_in_the_users_words(self):
 		registry = build_default_registry()
 		as_steps = [registry.get(name) for name in registry.names()]
-		as_steps = [t for t in as_steps if t.side == "server" or t.name in SCRIPT_TWIN_TOOLS]
+		as_steps = [t for t in as_steps if t.side == "server"]
 
 		unnamed = [t.name for t in as_steps if not (t.label or t.describe)]
 		self.assertEqual(unnamed, [])

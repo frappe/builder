@@ -221,6 +221,7 @@ write_plugin_tool = Tool(
 
 read_plugin_tool = Tool(
 	name="read_plugin",
+	reads_only=True,
 	label=("Reading the editor plugins", "Read the editor plugins"),
 	side="server",
 	description=(
@@ -293,6 +294,7 @@ def read_module(root: Path, name: str) -> str:
 
 read_editor_source_tool = Tool(
 	name="read_editor_source",
+	reads_only=True,
 	label=("Reading the editor's code", "Read the editor's code"),
 	skill="editor-plugin",
 	side="server",

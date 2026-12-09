@@ -46,6 +46,8 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 
 edit_page = Tool(
 	name="edit_page",
+	reply_arg="reply",
+	changes_page=True,
 	side="client",
 	description=(
 		"Change the open page's blocks with a markup script. Put every edit of the round in "

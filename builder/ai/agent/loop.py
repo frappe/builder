@@ -63,16 +63,6 @@ OUT_OF_ROOM_NUDGE = (
 STREAM_MAX_ATTEMPTS = 3
 STREAM_BACKOFF_BASE = 1.0
 
-# Script tools ALWAYS apply through their server handlers, editor sessions included.
-# Applying them in the browser (frappe.client.insert from toolDispatch) lost scripts
-# silently — two parallel attaches in one round raced and .catch(() => null) ate the
-# failure; a page then published with its reveal CSS but not the JS that fires it.
-# The server apply is atomic and verified; the canvas just mirrors the result.
-SCRIPT_TWIN_TOOLS = frozenset(
-	{"set_page_script", "attach_page_script", "update_script", "detach_page_script"}
-)
-
-
 # name, = or :, an opening quote (JSON-escaped in dumped args), then the value
 SECRET_RE = re.compile(
 	r"""(?i)\b(api[_-]?key|api[_-]?secret|client[_-]?secret|secret|password|passwd|"""
@@ -92,28 +82,6 @@ class NotesSentNow(Exception):
 	"""Raised inside a model step when the user sends their notes now: the step is
 	dropped and run again with the notes read in."""
 
-
-# Server tools that only READ. Everything else that runs server-side (settings, theme,
-# data scripts, page creation, generation…) mutates real state — the no-op-claim guards
-# must count that as backing for an action claim, or a purely-server-tool turn (the
-# dashboard's normal mode) gets its truthful summary replaced with "I didn't apply it".
-READ_ONLY_SERVER_TOOLS = frozenset(
-	{
-		"read_page",
-		"run_python",
-		"read_url",
-		"research",
-		"get_document",
-		"query_records",
-		"list_doctypes",
-		"get_doctype_schema",
-		"get_page_scripts",
-		"preview_page",
-		"read_plugin",
-		"read_editor_source",
-		"read_skill",
-	}
-)
 
 # --- prompt-cache breakpoints (Claude via OpenRouter; stripped elsewhere) ------
 # Ported from the agent-v2 rewrite, where this scheme measured ~90% cache reads
@@ -606,60 +574,19 @@ class AgentRunner:
 		)
 		return tool_operations, content, raw_tool_calls
 
-	@staticmethod
-	def describe_operations(operations: list[dict]) -> str:
-		"""A deterministic one-line summary of applied ops — used when the model
-		didn't return its own summary text, so we avoid a second LLM round trip."""
-		from collections import Counter
-
-		counts = Counter(op.get("tool_name") for op in operations)
-
-		def blk(n: int) -> str:
-			return "block" if n == 1 else "blocks"
-
-		parts: list[str] = []
-		if n := counts.get("add_block"):
-			parts.append(f"added {n} {blk(n)}")
-		if n := counts.get("update_block"):
-			parts.append(f"updated {n} {blk(n)}")
-		if n := counts.get("remove_block"):
-			parts.append(f"removed {n} {blk(n)}")
-		if n := counts.get("move_block"):
-			parts.append(f"moved {n} {blk(n)}")
-		if counts.get("set_page_blocks"):
-			parts.append("updated the page")
-		if counts.get("set_page_script"):
-			parts.append("added a script")
-		if counts.get("update_script"):
-			parts.append("updated a script")
-		if counts.get("detach_page_script"):
-			parts.append("removed a script")
-
-		if not parts:
-			n = len(operations)
-			return f"Applied {n} change{'s' if n != 1 else ''} to the page"
-		sentence = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
-		# No trailing period: these render as timeline rows beside "Checked how it
-		# looks" and friends, which carry none.
-		return sentence[0].upper() + sentence[1:]
-
 	# --- round execution ----------------------------------------------------
 
 	def op_kind(self, op: dict) -> str:
 		"""How the loop must handle one tool call: "artifact" (streamed generation),
 		"terminal" (ends the turn), "server" (run the handler now), or "client"
-		(apply to the working tree + mirror to the canvas). A client tool with a
-		server twin (page scripts) always runs as a server op — see
-		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use."""
+		(apply to the working tree + mirror to the canvas). "unavailable": a tool this
+		user or model can't use."""
 		if op["tool_name"] in self.unavailable_tools:
 			return "unavailable"
 		tool = self.registry.get(op["tool_name"])
 		if tool and tool.artifact:
 			return "artifact"
-		side = tool.side if tool else "client"
-		if side == "client" and tool and tool.handler and op["tool_name"] in SCRIPT_TWIN_TOOLS:
-			return "server"
-		return side
+		return tool.side if tool else "client"
 
 	def apply_client_ops(self, ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
 		"""Apply this round's client ops to the page, and record what it accepted and
@@ -734,15 +661,12 @@ class AgentRunner:
 		entry = self.events.begin_activity(tool.name, *tool.step_labels(self, op["args"]))
 		refusal = self.workspace.before_tool(self, tool)
 		content = refusal or self.run_handler(tool, op)
-		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):
-			self.unreviewed_build = False
 		self.events.end_activity(entry)
 		self.applied_operations.extend(self.workspace.after_tool(self, op["tool_name"]))
-		if op["tool_name"] not in READ_ONLY_SERVER_TOOLS and not str(content).startswith("FAILED"):
+		if not tool.reads_only and not str(content).startswith("FAILED"):
 			self.server_mutations += 1
-			if op["tool_name"] in SCRIPT_TWIN_TOOLS:
-				# Mirror the server-applied script op so the open editor updates its
-				# script list / undo tracking — flagged so the canvas does NO DB work.
+			if tool.mirrors_to_canvas:
+				# flagged so the canvas does no database work
 				op["args"]["server_applied"] = True
 				self.applied_operations.append(op)
 				self.workspace.emit_to_canvas(self, "tool_batch", operations=[op])
@@ -755,7 +679,7 @@ class AgentRunner:
 		called tools without saying anything."""
 		note = next_steps.split(text or "")[0].strip()
 		if not note and applied:
-			note = self.describe_operations(applied)
+			note = self.workspace.describe_changes(applied)
 		self.events.add_narration(note)
 
 	def flush_pending_images(self, messages: list[dict]) -> None:
@@ -959,19 +883,21 @@ class AgentRunner:
 		turn is still unreviewed."""
 		return "" if self.unreviewed_build else self.closing_reply(ops, results)
 
-	@staticmethod
-	def closing_reply(ops: list[dict], results: list[str]) -> str:
-		"""An edit_page `reply` ends the turn without another round when nothing in the
-		round still needs a look: every call landed, and none was a read (a preview, a
-		page) whose result the model has yet to see."""
+	def closing_reply(self, ops: list[dict], results: list[str]) -> str:
+		"""A reply in a tool's reply_arg ends the turn without another round when nothing in
+		the round still needs a look: every call landed, and none was a read whose result
+		the model has yet to see."""
+		tools = [self.registry.get(op["tool_name"]) for op in ops]
+		if any(tool and tool.reads_only for tool in tools):
+			return ""
 		replies = [
 			reply
-			for op in ops
-			if op["tool_name"] == "edit_page" and (reply := str(op["args"].get("reply") or "").strip())
+			for tool, op in zip(tools, ops, strict=True)
+			if tool and tool.reply_arg and (reply := str(op["args"].get(tool.reply_arg) or "").strip())
 		]
-		if not replies or any(op["tool_name"] in READ_ONLY_SERVER_TOOLS for op in ops):
+		if not replies or any("FAILED" in str(result) for result in results):
 			return ""
-		return "" if any("FAILED" in str(result) for result in results) else replies[-1]
+		return replies[-1]
 
 	def checkpoint(self) -> None:
 		"""Make this round's work durable. A turn runs as a background job, and a job
@@ -1011,17 +937,9 @@ class AgentRunner:
 
 		# Block/script edits and generation ops were already emitted incrementally inside
 		# the loop (live canvas progress); nothing more to emit here.
-		generated = any(op["tool_name"] == "generate_page" for op in self.applied_operations)
 		if not summary_text and (self.applied_operations or not unfinished):
-			if generated and not unfinished:
-				# Skip a summary call after generation (the page arg would bloat its
-				# context); send a fixed nudge instead.
-				summary_text = "Created the page. Ask me to refine it — adjust styles, add sections, or change the layout."
-			else:
-				# Block/script edits with no model text: synthesise the summary from
-				# the ops rather than making a second LLM call. The canvas already
-				# updated from the tool_batch above; this just ends the turn sooner.
-				summary_text = self.describe_operations(self.applied_operations)
+			# the workspace says what changed, so no second model call is needed
+			summary_text = self.workspace.describe_changes(self.applied_operations)
 		# The final round's words already reached the chat as they were written. Only
 		# say it again when it is NOT what the user is looking at — a synthesised
 		# summary, or one of the guards above having replaced what the model wrote.

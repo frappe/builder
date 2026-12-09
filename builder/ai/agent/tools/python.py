@@ -163,6 +163,7 @@ def run_python(ctx: "AgentRunner", args: dict) -> str:
 
 run_python_tool = Tool(
 	name="run_python",
+	reads_only=True,
 	label=("Looking up site data", "Looked up site data"),
 	side="server",
 	handler=run_python,

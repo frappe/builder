@@ -28,6 +28,7 @@ def describe_read_skill(ctx, args: dict) -> tuple[str, str] | None:
 
 read_skill = Tool(
 	name="read_skill",
+	reads_only=True,
 	describe=describe_read_skill,
 	side="server",
 	handler=run_read_skill,

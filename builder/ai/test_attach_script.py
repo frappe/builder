@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.summary import describe_changes
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tools.scripts import (
 	apply_attach_page_script,
@@ -118,6 +118,4 @@ class TestDetachPageScript(IntegrationTestCase):
 			.step_labels(None, {"script_name": "Hero Motion"}),
 			("Removing script: Hero Motion", "Removed script: Hero Motion"),
 		)
-		self.assertEqual(
-			AgentRunner.describe_operations([{"tool_name": "detach_page_script"}]), "Removed a script"
-		)
+		self.assertEqual(describe_changes([{"tool_name": "detach_page_script"}]), "Removed a script")

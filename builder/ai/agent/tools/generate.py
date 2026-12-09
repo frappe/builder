@@ -124,6 +124,7 @@ def script_hook_gap_note(page_id: str, root: dict) -> str:
 
 generate_page = Tool(
 	name="generate_page",
+	changes_page=True,
 	label=("Building the page", "Built the page"),
 	side="client",
 	artifact="page_markup",

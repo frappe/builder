@@ -10,6 +10,7 @@ import frappe
 
 from builder.ai import locks
 from builder.ai.agent.edits import EditScript
+from builder.ai.agent.page.summary import describe_changes
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
@@ -19,23 +20,6 @@ from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
 	from builder.ai.agent.registry import Tool
-
-# Tools whose changes a pre-turn snapshot can revert. The snapshot captures blocks +
-# page data + client scripts, so block edits AND script create/edit are all undone by
-# one "Revert" — no separate "undo script" action. A turn touching none of these (clarify,
-# plan, no-op) creates no snapshot and gets no Revert button.
-SNAPSHOT_TOOLS = frozenset(
-	{
-		"edit_page",
-		"set_page_blocks",
-		"generate_page",
-		"set_page_script",
-		"update_script",
-		"attach_page_script",
-		"detach_page_script",
-		"write_page_data_script",
-	}
-)
 
 
 def on_pages(ctx: "AgentRunner") -> bool:
@@ -91,8 +75,8 @@ class PageWorkspace(Workspace):
 		return (PageContext(self), ScreenContext(self), AgentContext(self.page_id))
 
 	def is_available(self, tool: "Tool") -> bool:
-		# a client tool changes the working page, and a chat off the editor starts with none
-		return tool.side != "client" or bool(self.page_id)
+		# a chat off the editor starts with no page to change
+		return not (tool.changes_page or tool.side == "client") or bool(self.page_id)
 
 	@property
 	def event_tags(self) -> dict:
@@ -172,9 +156,9 @@ class PageWorkspace(Workspace):
 		expands into the block ops it compiled to. Returns (tool result per op, accepted ops)."""
 		results: dict[int, str] = {}
 		applied: list[dict] = []
+		if ops:
+			self.ensure_revert_snapshot()
 		for op in ops:
-			if op["tool_name"] in SNAPSHOT_TOOLS:
-				self.ensure_revert_snapshot()
 			if op["tool_name"] == "edit_page":
 				content, accepted = EditScript(self.tree, turn.style_sets).run(op["args"].get("ops") or "")
 			else:
@@ -197,7 +181,7 @@ class PageWorkspace(Workspace):
 				"confirm them only appears when the turn ends normally. Finish with your reply now; "
 				"ask anything else on your next turn."
 			)
-		if tool.name in SNAPSHOT_TOOLS:
+		if tool.changes_page:
 			self.ensure_revert_snapshot()
 		return None
 
@@ -214,8 +198,7 @@ class PageWorkspace(Workspace):
 		ops, self.queued_ops = self.queued_ops, []
 		if not ops:
 			return []
-		if any(op["tool_name"] in SNAPSHOT_TOOLS for op in ops):
-			self.ensure_revert_snapshot()
+		self.ensure_revert_snapshot()
 		for op in ops:
 			if op["tool_name"] == "set_page_blocks":
 				# Repair childless component instances or they render as nothing
@@ -225,6 +208,9 @@ class PageWorkspace(Workspace):
 		self.emit_to_canvas(turn, "tool_batch", operations=ops)
 		self.save_draft()
 		return ops
+
+	def describe_changes(self, operations: list[dict]) -> str:
+		return describe_changes(operations)
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""A turn that ends early drops its held changes, and says so. One that completes
