@@ -116,6 +116,14 @@ The user's chats are global: the panel lists all of them, wherever they live. A 
 
 Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. He gets the screen's `context` as JSON. The app's `builder_agent_tools` hook gives Bob tools, and its `builder_agent_context` hook gives him text, with `None` for a chat without a page.
 
+An app can give its plugin's homes a workspace of its own, through the `builder_agent_workspaces` hook. Key it by the plugin's name:
+
+```python
+builder_agent_workspaces = {"acme/notes": "acme_notes.bob.NotesWorkspace"}
+```
+
+The workspace is a subclass of `builder.ai.agent.workspace.Workspace`. It gives Bob's system prompt (`prompt`), his tools (`registry`) and what he reads about the place (`context_providers`). To keep the page tools, subclass `builder.ai.agent.page.workspace.PageWorkspace`.
+
 In the editor, use the Chat tab, which is on the open page: `useBuilderStore().leftPanelActiveTab = "Chat"`.
 
 ### Every other module

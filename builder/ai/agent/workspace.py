@@ -41,10 +41,14 @@ def get_workspace_class(home: str) -> type["Workspace"]:
 	kind = home_kind(home)
 	path = WORKSPACES.get(kind)
 	if not path and find_installation(kind, enabled_only=True):
-		path = PLUGIN_WORKSPACE
+		# an app may give its plugin's homes a workspace through builder_agent_workspaces
+		path = (frappe.get_hooks("builder_agent_workspaces", default={}).get(kind) or [PLUGIN_WORKSPACE])[-1]
 	if not path:
 		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
-	return frappe.get_attr(path)
+	workspace_class = frappe.get_attr(path)
+	if not issubclass(workspace_class, Workspace):
+		frappe.throw(_("{0} is not a Bob workspace").format(path))
+	return workspace_class
 
 
 class Workspace:

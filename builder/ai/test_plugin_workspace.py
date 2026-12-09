@@ -30,6 +30,25 @@ class TestPluginWorkspace(IntegrationTestCase):
 				self.assertEqual((workspace.home, workspace.page_id), (home, None))
 				self.assertEqual(workspace.context, {"tab": "drafts"})
 
+	def test_an_app_gives_its_plugin_a_workspace_of_its_own(self):
+		with self.workspace_hook("builder.ai.agent.workspace.Workspace"):
+			self.assertIs(get_workspace_class(PLUGIN), Workspace)
+		with (
+			self.workspace_hook("builder.ai.agent.workspace.Card"),
+			self.assertRaises(frappe.ValidationError),
+		):
+			get_workspace_class(PLUGIN)
+
+	def workspace_hook(self, path: str):
+		get_hooks = frappe.get_hooks
+
+		def hooks(hook=None, *args, **kwargs):
+			return (
+				{PLUGIN: [path]} if hook == "builder_agent_workspaces" else get_hooks(hook, *args, **kwargs)
+			)
+
+		return patch("frappe.get_hooks", side_effect=hooks)
+
 	def test_the_editors_screen_is_told_by_the_page_context_alone(self):
 		screen = {"selected_block_ids": ["hero"], "canvas_theme": "dark", "tab": "drafts"}
 		workspace = PageWorkspace(PLUGIN, context=screen)
