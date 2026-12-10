@@ -35,7 +35,7 @@ class TestToolAvailability(UnitTestCase):
 
 	def test_a_chat_with_no_page_holds_back_the_canvas_tools_but_keeps_their_schemas(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
-		runner.workspace.start(runner)
+		runner.workspace.open(runner)
 
 		self.assertEqual(offered(turn(page_id=None)), offered(turn()) | {"work_on_page"})
 		out = runner.run_op({"tool_name": "edit_page", "args": {"ops": "@a {color:red}"}})

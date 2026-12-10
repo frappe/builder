@@ -84,7 +84,7 @@ class PageWorkspace(Workspace):
 		self.reference_reads: list[str] = []
 		# The ops the turn applied to the working page and mirrored to the canvas.
 		self.applied_operations: list[dict] = []
-		# Set by a complete reply: only then does end hand on the approved builds.
+		# Set by a complete reply: only then does close hand on the approved builds.
 		self.is_complete = False
 		# The page open in the user's editor, where the chat lives, or None for a chat at
 		# another home. The turn works on it, unless it builds a page the user approved.
@@ -148,7 +148,7 @@ class PageWorkspace(Workspace):
 	def root(self) -> dict | None:
 		return self.tree.root if self.tree else None
 
-	def start(self, turn: "AgentRunner") -> None:
+	def open(self, turn: "AgentRunner") -> None:
 		turn.events.tags.update(self.event_tags)
 		if not self.page_id:
 			turn.tool_context.held_back.update(dict.fromkeys(PAGE_CHANGING_TOOLS, NO_PAGE))
@@ -197,7 +197,7 @@ class PageWorkspace(Workspace):
 		parts = (PageContext(self).text(turn), AgentContext(page_id).text(turn))
 		return "\n\n".join(part for part in parts if part)
 
-	def end(self, turn: "AgentRunner") -> None:
+	def close(self, turn: "AgentRunner") -> None:
 		"""Free the page, then hand on the rest of the approved builds when the turn
 		completed without a card."""
 		from builder.ai.api import queue_page_build

@@ -86,8 +86,8 @@ class TestPageWorkspace(IntegrationTestCase):
 		runner = AgentRunner(
 			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
 		)
-		runner.workspace.start(runner)
-		self.addCleanup(runner.workspace.end, runner)
+		runner.workspace.open(runner)
+		self.addCleanup(runner.workspace.close, runner)
 		return runner
 
 	def test_an_edit_lands_on_the_page_and_the_lock_is_freed(self):

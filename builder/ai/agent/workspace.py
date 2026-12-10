@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 class TurnBlocked(Exception):
-	"""Raised by Workspace.start when the turn can't start. The message is shown to the user."""
+	"""Raised by Workspace.open when the turn can't start. The message is shown to the user."""
 
 
 @dataclass
@@ -79,7 +79,7 @@ class Workspace:
 
 		return build_default_registry()
 
-	def start(self, turn: "AgentRunner") -> None:
+	def open(self, turn: "AgentRunner") -> None:
 		"""Take what the turn needs, such as a lock and a working copy. Raise TurnBlocked
 		when the turn can't start."""
 
@@ -89,5 +89,5 @@ class Workspace:
 		"cancelled" or "error"."""
 		return text, {}, None
 
-	def end(self, turn: "AgentRunner") -> None:
-		"""Free what start took. Runs however the turn ended."""
+	def close(self, turn: "AgentRunner") -> None:
+		"""Free what open took. Runs however the turn ended."""

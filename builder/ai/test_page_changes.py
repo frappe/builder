@@ -296,8 +296,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			workspace=PageWorkspace("dashboard"),
 			session_id=AISession.create({"home": "dashboard"}).name,
 		)
-		runner.workspace.start(runner)
-		self.addCleanup(lambda: runner.workspace.end(runner))
+		runner.workspace.open(runner)
+		self.addCleanup(lambda: runner.workspace.close(runner))
 		self.assertIn("generate_page", runner.tool_context.held_back)
 
 		context = runner.workspace.take(runner.tool_context, self.other)
@@ -421,8 +421,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		with patch(
 			"frappe.publish_realtime", lambda event, message, **kw: self.events.append((event, message))
 		):
-			runner.workspace.start(runner)
-			self.addCleanup(runner.workspace.end, runner)
+			runner.workspace.open(runner)
+			self.addCleanup(runner.workspace.close, runner)
 			runner.workspace.emit_to_canvas(runner, "tool_batch", operations=[])
 			runner.events.emit("step", id=0)
 

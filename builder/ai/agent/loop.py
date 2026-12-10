@@ -727,13 +727,13 @@ class AgentRunner:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
 			AISession.clear_notes(self.session_id)
-			self.workspace.end(self)
+			self.workspace.close(self)
 			if self.session_id:
 				AISession.end_run(self.session_id, self.run_token)
 
 	def run_turn(self, started: float):
 		try:
-			self.workspace.start(self)
+			self.workspace.open(self)
 		except TurnBlocked as blocked:
 			self.fail_turn(str(blocked))
 			return
