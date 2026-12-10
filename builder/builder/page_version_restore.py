@@ -95,19 +95,73 @@ class PageVersionRestore:
 		for change in self.changes:
 			restore[change["type"]](change["name"], change["version"])
 
-	def restore_for_this_page(self, blocks: str) -> str:
-		"""Point the page at a copy of each changed token that other pages use. Other pages keep the live token.
+	def restore_for_this_page(self, page) -> None:
+		"""Give only `page` the version's tokens and scripts. Other pages keep the live ones.
 
-		A changed token that no other page uses, or that was deleted, is restored in place."""
+		A changed token or script that other pages use becomes a copy that the page links.
+		One that no other page uses, or that was deleted, is restored in place."""
 		for change in self.changes:
-			if change["type"] != "token":
-				continue
-			if change["live"] is None or not change["other_pages"]:
-				restore_token(change["name"], change["version"])
-			else:
-				copy = get_token_copy(change["name"], change["version"])
-				blocks = relink_token(blocks, change["name"], copy)
-		return blocks
+			if change["type"] == "token":
+				self.restore_token_for_this_page(page, change)
+			elif change["type"] == "script":
+				relink_script(page, change["name"], self.restore_script_for_this_page(change))
+
+	def restore_token_for_this_page(self, page, change: dict) -> None:
+		if change["live"] is None or not change["other_pages"]:
+			restore_token(change["name"], change["version"])
+		elif page.draft_blocks:
+			copy = get_token_copy(change["name"], change["version"])
+			page.draft_blocks = relink_token(page.draft_blocks, change["name"], copy)
+
+	def restore_script_for_this_page(self, change: dict) -> str:
+		if change["live"] is None or not change["other_pages"]:
+			restore_script(change["name"], change["version"])
+			return change["name"]
+		return get_script_copy(change["name"], self.page_name, change["version"])
+
+
+def get_script_copy(original: str, page_name: str, script: dict) -> str:
+	"""A copy of `original` with the version's content, linked only by `page_name`. Reuses a copy with the same content."""
+	values = {
+		"copy_of": original,
+		"owner_page": page_name,
+		"script": script.get("script"),
+		"script_type": script.get("script_type"),
+	}
+	if existing := frappe.db.get_value("Builder Client Script", values, "name"):
+		return existing
+	copy = frappe.get_doc({"doctype": "Builder Client Script", **values})
+	return copy.insert(ignore_permissions=True, set_name=f"{original}-{frappe.generate_hash(length=5)}").name
+
+
+def relink_script(page, old_name: str, new_name: str) -> None:
+	for row in page.client_scripts:
+		if row.builder_script == old_name:
+			row.builder_script = new_name
+
+
+def link_original_scripts(page) -> list[str]:
+	"""Link the shared scripts again in place of this page's copies. Returns the names of the copies."""
+	if not page.client_scripts:
+		return []
+	copies = frappe.get_all(
+		"Builder Client Script",
+		filters={
+			"owner_page": page.name,
+			"name": ["in", [row.builder_script for row in page.client_scripts]],
+		},
+		fields=["name", "copy_of"],
+	)
+	for copy in copies:
+		if copy.copy_of and frappe.db.exists("Builder Client Script", copy.copy_of):
+			relink_script(page, copy.name, copy.copy_of)
+	return [copy.name for copy in copies]
+
+
+def delete_unlinked_copies(names: list[str]) -> None:
+	for name in names:
+		if not frappe.db.exists("Builder Page Client Script", {"builder_script": name}):
+			frappe.delete_doc("Builder Client Script", name, ignore_permissions=True)
 
 
 def get_token_copy(original: str, token: dict) -> str:

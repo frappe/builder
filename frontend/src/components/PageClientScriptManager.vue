@@ -279,6 +279,8 @@ const reselectActive = (moved?: { from: string; to: string }) => {
 const clientScriptResource = createListResource({
 	doctype: "Builder Client Script",
 	fields: ["script_type", "name"],
+	// a copy that a page-only restore made belongs to its page
+	filters: { owner_page: ["is", "not set"] },
 	pageLength: 10000,
 	auto: true,
 });

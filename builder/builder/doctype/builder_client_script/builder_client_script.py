@@ -26,6 +26,8 @@ class BuilderClientScript(StandardFileSync, Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		copy_of: DF.Link | None
+		owner_page: DF.Link | None
 		public_url: DF.ReadOnly | None
 		script: DF.Code
 		script_type: DF.Autocomplete
