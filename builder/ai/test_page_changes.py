@@ -262,6 +262,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 		self.assertEqual(publish.call_args.args[0], "list_update")
 		self.assertEqual(publish.call_args.args[1]["name"], self.other)
+		self.assertEqual(publish.call_args.kwargs["doctype"], "Builder Page")
 
 	def chat_in_dashboard(self):
 		self.session_id = AISession.create({"home": "dashboard"}).name

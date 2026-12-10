@@ -510,7 +510,7 @@ def notify_page_update(page_id: str) -> None:
 	"""The list_update Document.save sends, which set_value skips: open views of the page, such as a
 	plugin's preview, reload. Not doc_update, which an editor open on the page would take mid-stream."""
 	data = {"doctype": "Builder Page", "name": page_id, "user": frappe.session.user}
-	frappe.publish_realtime("list_update", data, after_commit=True)
+	frappe.publish_realtime("list_update", data, doctype="Builder Page", after_commit=True)
 
 
 def save_draft_blocks(page_id: str, root_block: dict) -> None:
