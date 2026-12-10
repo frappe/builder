@@ -1,44 +1,47 @@
 <template>
-	<Dialog v-model="open" :title="__('Restore this version')" size="lg" :actions="actions">
-		<template #default>
-			<div class="flex flex-col gap-4">
-				<p class="text-p-base text-ink-gray-7">
-					{{
-						__("This loads the version into your draft. Your live page does not change until you publish.")
-					}}
-				</p>
-				<div v-if="loading" class="flex justify-center py-4">
-					<LoadingIndicator class="h-4 w-4 text-ink-gray-5" />
-				</div>
-				<template v-else-if="changes.length">
-					<div class="flex flex-col gap-2">
-						<span class="text-sm font-medium text-ink-gray-8">
-							{{ __("These shared items changed since this version") }}
-						</span>
-						<div
-							v-for="change in changes"
-							:key="`${change.type}-${change.name}`"
-							class="flex items-center justify-between gap-3 rounded-4 bg-surface-gray-2 px-3 py-2">
-							<div class="flex min-w-0 flex-col">
-								<span class="truncate text-p-sm text-ink-gray-8">{{ change.label }}</span>
-								<span class="text-p-xs text-ink-gray-5">{{ getChangeType(change) }}</span>
-							</div>
-							<span class="shrink-0 text-p-xs text-ink-gray-5">{{ getPagesLabel(change) }}</span>
-						</div>
+	<Dialog
+		v-model="open"
+		size="lg"
+		:title="__('Restore version')"
+		:message="__('This loads the version into your draft. Your live page changes only when you publish.')"
+		:actions="actions">
+		<div v-if="loading" class="flex justify-center py-6">
+			<LoadingIndicator class="size-4 text-ink-gray-5" />
+		</div>
+		<div v-else-if="changes.length" class="flex flex-col gap-5">
+			<div class="flex flex-col gap-1">
+				<p class="text-p-sm text-ink-gray-5">{{ __("Changed since this version") }}</p>
+				<div
+					v-for="change in changes"
+					:key="`${change.type}-${change.name}`"
+					class="flex items-center gap-3 py-1.5">
+					<div class="flex size-7 shrink-0 items-center justify-center rounded-4 bg-surface-gray-2">
+						<span
+							v-if="getColor(change.version)"
+							class="size-4 rounded-full border border-outline-gray-2"
+							:style="{ background: getColor(change.version) }" />
+						<span v-else class="size-4 text-ink-gray-6" :class="CHANGE_ICONS[change.type]" />
 					</div>
-					<RadioGroup v-model="shared" padded>
-						<Radio
-							value="this_page"
-							:label="__('Only this page')"
-							:description="__('Other pages keep the current tokens and scripts.')" />
-						<Radio
-							value="all_pages"
-							:label="__('All pages')"
-							:description="__('Every page that uses these items changes. Live pages change now.')" />
-					</RadioGroup>
-				</template>
+					<div class="min-w-0 flex-1 leading-tight">
+						<div class="truncate text-base text-ink-gray-9">{{ change.label }}</div>
+						<div class="truncate text-p-sm text-ink-gray-5">{{ getChangeSummary(change) }}</div>
+					</div>
+					<span class="shrink-0 text-p-sm text-ink-gray-5">{{ getPagesLabel(change) }}</span>
+				</div>
 			</div>
-		</template>
+			<RadioGroup v-model="shared" :label="__('Restore shared items for')">
+				<Radio
+					value="this_page"
+					:label="__('This page')"
+					:description="
+						__('This page uses copies of the changed items. Other pages keep the current ones.')
+					" />
+				<Radio
+					value="all_pages"
+					:label="__('All pages')"
+					:description="__('Every page that uses these items changes, live pages too.')" />
+			</RadioGroup>
+		</div>
 	</Dialog>
 </template>
 
@@ -56,12 +59,15 @@ const open = defineModel<boolean>({ default: false });
 const pageStore = usePageStore();
 const changes = ref<RestoreChange[]>([]);
 const loading = ref(false);
-const restoring = ref(false);
 const shared = ref<SharedRestore>("this_page");
 
 const CHANGE_TYPES: Record<RestoreChange["type"], string> = {
 	token: __("Token"),
 	script: __("Script"),
+};
+const CHANGE_ICONS: Record<RestoreChange["type"], string> = {
+	token: "lucide-droplet",
+	script: "lucide-code",
 };
 
 watch(open, async (isOpen) => {
@@ -76,29 +82,36 @@ watch(open, async (isOpen) => {
 	}
 });
 
-const getChangeType = (change: RestoreChange) =>
-	change.live === null ? __("{0}, deleted", [CHANGE_TYPES[change.type]]) : CHANGE_TYPES[change.type];
+// a token's state is its fields; only a color token has a color to show
+const getColor = (state: unknown) => {
+	const token = state as { type?: string; value?: string } | null;
+	return token?.type === "Color" ? token.value : undefined;
+};
 
-const getPagesLabel = (change: RestoreChange) =>
-	change.other_pages ? __("Used by {0} other pages", [change.other_pages]) : __("Used only here");
+function getChangeSummary(change: RestoreChange) {
+	const type = CHANGE_TYPES[change.type];
+	if (change.live === null) return __("{0} · deleted since this version", [type]);
+	const version = getColor(change.version);
+	const live = getColor(change.live);
+	if (version && live) return __("{0} · {1}, now {2}", [type, version, live]);
+	return __("{0} · changed since this version", [type]);
+}
+
+const getPagesLabel = (change: RestoreChange) => {
+	if (!change.other_pages) return __("Only this page");
+	return change.other_pages === 1 ? __("1 other page") : __("{0} other pages", [change.other_pages]);
+};
 
 const actions = computed(() => [
+	{ label: __("Cancel") },
 	{
 		label: __("Restore"),
 		variant: "solid",
-		loading: restoring.value,
 		disabled: loading.value,
-		onClick: restore,
+		onClick: async ({ close }: { close: () => void }) => {
+			await pageStore.restoreSnapshot(props.snapshot as string, changes.value.length ? shared.value : "none");
+			close();
+		},
 	},
 ]);
-
-async function restore(close: () => void) {
-	restoring.value = true;
-	try {
-		await pageStore.restoreSnapshot(props.snapshot as string, changes.value.length ? shared.value : "none");
-		close();
-	} finally {
-		restoring.value = false;
-	}
-}
 </script>
