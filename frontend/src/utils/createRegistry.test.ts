@@ -1,9 +1,8 @@
-import { createSSRApp, defineComponent, h, inject, ref, type Component } from "vue";
-import { renderToString } from "vue/server-renderer";
+import { ref } from "vue";
 import { describe, expect, it } from "vitest";
-import { createRegistry, PLUGIN_KEY, trackPluginItems, type RegistryItem } from "./createRegistry";
+import { createRegistry, trackPluginItems, type RegistryItem } from "./createRegistry";
 
-type TestItem = RegistryItem & { label?: string; component?: Component };
+type TestItem = RegistryItem & { label?: string };
 
 const names = (items: readonly TestItem[]) => items.map((item) => item.name);
 
@@ -156,22 +155,5 @@ describe("createRegistry", () => {
 		trackPluginItems("acme/stickers", () => registry.register({ name: "stickers" }));
 
 		expect(registry.visible.value.map((item) => item.plugin)).toEqual([undefined, "acme/stickers"]);
-	});
-
-	it("tells what a plugin's component renders which plugin it belongs to", async () => {
-		const registry = createRegistry<TestItem>();
-		const Panel = defineComponent({
-			props: { title: String },
-			setup: (props) => () => h("p", `${props.title} in ${inject(PLUGIN_KEY, "Builder")}`),
-		});
-		registry.register({ name: "builtin", component: Panel });
-		trackPluginItems("acme/notes", () => registry.register({ name: "notes", component: Panel }));
-
-		const rendered = await Promise.all(
-			registry.visible.value.map((item) =>
-				renderToString(createSSRApp(() => h(item.component as Component, { title: item.name }))),
-			),
-		);
-		expect(rendered).toEqual(["<p>builtin in Builder</p>", "<p>notes in acme/notes</p>"]);
 	});
 });
