@@ -37,9 +37,8 @@ def list_pages() -> Result:
 	home = (frappe.db.get_single_value("Builder Settings", "home_page") or "").strip("/")
 	lines = [page_line(page, page.name in drafts, home) for page in pages]
 	more = " (the most recently changed ones)" if len(pages) == MAX_PAGES else ""
-	return Result(
-		f"{len(pages)} pages{more}, last changed first. Name a page by its id or route.\n" + "\n".join(lines)
-	)
+	count = f"{len(pages)} page" + ("" if len(pages) == 1 else "s")
+	return Result(f"{count}{more}, last changed first. Name a page by its id or route.\n" + "\n".join(lines))
 
 
 def page_line(page, has_draft: bool, home: str) -> str:
