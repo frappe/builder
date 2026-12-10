@@ -12,6 +12,7 @@ from builder.ai.page_writer import load_page_root
 from builder.ai.test_page_changes import heading, make_page
 from builder.mcp import tools
 from builder.mcp.tools import ToolError, call, outcome
+from builder.mcp.tools.pages import HOLD_SECONDS
 
 PAGE = """div {display:flex;flex-direction:column;width:100%} // body
   section {padding:64px 24px} // Hero
@@ -88,6 +89,24 @@ class TestPageTools(IntegrationTestCase):
 		self.assertEqual((event, data["resources"]), (f"ai_chat_refetch_{self.page_id}", ["page"]))
 		self.assertEqual(frappe.db.get_value("Builder Page", self.page_id, "published"), 1)
 		self.assertIn("ALREADY LIVE", self.text("publish_page", page=self.page_id))
+
+	def test_a_write_holds_the_open_editor_until_the_publish(self):
+		with patch("frappe.publish_realtime") as publish_realtime:
+			self.text("edit_page", page=self.page_id, ops='@mcphead01 "Good morning"')
+			self.text("write_page", page=self.page_id, markup=PAGE)
+			self.text("publish_page", page=self.page_id)
+		holds = [
+			c.args[1]["seconds"]
+			for c in publish_realtime.call_args_list
+			if c.args[0] == f"ai_chat_agent_{self.page_id}"
+		]
+		self.assertEqual(holds, [HOLD_SECONDS, HOLD_SECONDS, 0])
+
+	def test_a_refused_write_leaves_the_editor_alone(self):
+		with patch("frappe.publish_realtime") as publish_realtime:
+			with self.assertRaises(ToolError):
+				call("edit_page", {"page": self.page_id, "ops": '@nosuchblock "x"'})
+		self.assertFalse(publish_realtime.called)
 
 	def test_a_refusal_comes_back_as_an_error_with_the_call_undone(self):
 		hooks = {"Builder Page": {"validate": [f"{__name__}.refuse_on_save"]}}

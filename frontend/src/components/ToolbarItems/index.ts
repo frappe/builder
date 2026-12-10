@@ -1,5 +1,6 @@
 import MainMenu from "@/components/MainMenu.vue";
 import PublishButton from "@/components/PublishButton.vue";
+import AgentEditingBadge from "@/components/ToolbarItems/AgentEditingBadge.vue";
 import ModeSwitcher from "@/components/ToolbarItems/ModeSwitcher.vue";
 import PageTitlePopover from "@/components/ToolbarItems/PageTitlePopover.vue";
 import ReadOnlyBadge from "@/components/ToolbarItems/ReadOnlyBadge.vue";
@@ -37,10 +38,17 @@ toolbarItems.register({
 });
 
 toolbarItems.register({
+	name: "agent-editing",
+	region: "right",
+	component: AgentEditingBadge,
+	condition: () => builderStore.agentEditing,
+});
+
+toolbarItems.register({
 	name: "read-only",
 	region: "right",
 	component: ReadOnlyBadge,
-	condition: () => builderStore.readOnlyMode,
+	condition: () => builderStore.readOnlyMode && !builderStore.agentEditing,
 });
 
 // no condition: the badge starts the billing check, and renders nothing off a trial

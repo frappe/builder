@@ -58,6 +58,9 @@ const useBuilderStore = defineStore("builderStore", {
 		aiBuildingCanvas: false,
 		// counts Bob's server edits, so an autosave queued before one stands down
 		aiEditEpoch: 0,
+		// An agent is changing this page through the MCP connector: the canvas stays
+		// read-only until it goes quiet (ai_chat_agent).
+		agentEditing: false,
 		// site-level maintenance/migration state, not the editor's edit lock
 		isSiteInReadOnlyMode: window.is_read_only_mode === "True",
 		viewers: <UserInfo[]>[],

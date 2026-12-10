@@ -28,6 +28,9 @@ id when page-less (dashboard chat + sub-agents), e.g. `ai_chat_stream_<channel>`
                            kinds. Confirm-gated actions add {pending_action}.
     ai_chat_complete       {message}
     ai_chat_error          {message}
+    ai_chat_agent          {seconds}   an agent working through the MCP connector wrote the
+                                       page: the editor stays read-only for `seconds`, and
+                                       0 ends that (builder/mcp/tools/pages.py)
 
 All events also carry {page_id}. Clarify messages are persisted+committed
 before the event fires, so a session reload on receipt is race-free.

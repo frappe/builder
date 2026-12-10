@@ -162,6 +162,7 @@ watch(
 		() => pageStore.activePage?.is_template,
 		() => canvasStore.versionPreviewBlock,
 		() => builderStore.isSiteInReadOnlyMode,
+		() => builderStore.agentEditing,
 	],
 	() => {
 		const previewing = Boolean(canvasStore.versionPreviewBlock);
@@ -171,7 +172,7 @@ watch(
 			!window.is_developer_mode;
 		builderStore.toggleReadOnlyMode(
 			builderStore.isSiteInReadOnlyMode ||
-				(canvasStore.editingMode === "page" && (previewing || isProtected)),
+				(canvasStore.editingMode === "page" && (previewing || isProtected || builderStore.agentEditing)),
 		);
 	},
 	{ immediate: true },

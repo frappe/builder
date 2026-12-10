@@ -15,6 +15,8 @@ MAX_PAGES = 200
 SETS_KEY = "builder_mcp_sets:{user}:{page}"
 SETS_SECONDS = 2 * 60 * 60
 SET_PREFIX = "s"
+# Long enough to cover an agent previewing and thinking between two writes.
+HOLD_SECONDS = 90
 
 
 def list_pages() -> Result:
@@ -111,6 +113,7 @@ def publish_page(page: str) -> Result:
 	if page_id is None and not line.startswith("ALREADY LIVE"):
 		raise ToolError(line.removeprefix("FAILED: "))
 	if page_id:
+		hold_open_editors(page_id, 0)
 		refetch_in_open_editors(page_id)
 	return Result(line)
 
@@ -122,6 +125,20 @@ def refetch_in_open_editors(page_id: str) -> None:
 	frappe.publish_realtime(
 		f"{EVENT_PREFIX}_refetch_{page_id}",
 		{"page_id": page_id, "resources": ["page"]},
+		user=frappe.session.user,
+		after_commit=True,
+	)
+
+
+def hold_open_editors(page_id: str, seconds: int = HOLD_SECONDS) -> None:
+	"""An editor with the page open goes read-only for `seconds` (0 ends it), so neither its user nor Bob changes the
+	page between an agent's writes. Each write renews it and a publish ends it. Only the editor waits: an agent's calls
+	are never refused or slowed by it."""
+	from builder.ai.agent.events import EVENT_PREFIX
+
+	frappe.publish_realtime(
+		f"{EVENT_PREFIX}_agent_{page_id}",
+		{"page_id": page_id, "seconds": seconds},
 		user=frappe.session.user,
 		after_commit=True,
 	)

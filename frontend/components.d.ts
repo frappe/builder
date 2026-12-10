@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AgentEditingBadge: typeof import('./src/components/ToolbarItems/AgentEditingBadge.vue')['default']
     AIAffectedItems: typeof import('./src/components/AIAffectedItems.vue')['default']
     AIChoiceGroup: typeof import('./src/components/ai/AIChoiceGroup.vue')['default']
     AICommandMenu: typeof import('./src/components/ai/AICommandMenu.vue')['default']

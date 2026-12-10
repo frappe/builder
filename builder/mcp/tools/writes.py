@@ -1,6 +1,7 @@
 """Changing a page's draft: a targeted edit script, or the whole page from markup. Each change takes the page lock
 Bob's turns take, keeps a revert snapshot, goes through the hosting app's content checks (save_draft_blocks,
-persist_page) and is mirrored to the user's open editor, whose autosave would otherwise write its older copy back."""
+persist_page) and is mirrored to the user's open editor, whose autosave would otherwise write its older copy back. The
+editor then stays read-only while the agent works (hold_open_editors)."""
 
 from contextlib import contextmanager
 
@@ -12,7 +13,7 @@ from builder.ai.agent.tree import WorkingTree
 from builder.ai.page_writer import load_page_root, persist_page, save_draft_blocks
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 from builder.mcp.tools.base import Result, Tool, ToolError, page_for, page_label
-from builder.mcp.tools.pages import PAGE, remembered_sets
+from builder.mcp.tools.pages import PAGE, hold_open_editors, remembered_sets
 
 LOCK_SECONDS = 60
 OUTLINE_LIMIT = 20_000
@@ -61,6 +62,7 @@ def page_write(ref: str):
 				"Bob, the editor's own assistant, is changing this page right now. Try again in a minute."
 			)
 		yield page_id
+	hold_open_editors(page_id)
 
 
 def dropped_note(lines: list[str]) -> str:
