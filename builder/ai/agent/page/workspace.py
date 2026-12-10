@@ -15,7 +15,8 @@ from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked
 from builder.ai.session import page_home, page_of
-from builder.ai.snapshots import capture_page_state, save_revert_snapshot
+from builder.ai.snapshots import save_revert_snapshot
+from builder.builder.page_versions import get_page_state
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
@@ -158,7 +159,7 @@ class PageWorkspace(AgentWorkspace):
 			raise TurnBlocked("Another AI request is still working on this page. Try again in a moment.")
 		self.lock = (key, token)
 		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
-		self.pre_turn_state = capture_page_state(self.page_id)
+		self.pre_turn_state = get_page_state(self.page_id)
 
 	def new_page_skill(self, turn: "ToolContext") -> str:
 		"""The build guide, when the working page is empty."""
