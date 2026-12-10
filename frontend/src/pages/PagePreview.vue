@@ -53,7 +53,7 @@
 			<div class="relative h-full bg-white" :style="{ width: frameWidth }">
 				<iframe
 					:src="previewRoute"
-					:sandbox="previewSandbox"
+					:sandbox.attr="previewSandbox"
 					frameborder="0"
 					v-if="previewRoute"
 					class="h-full w-full"
@@ -325,6 +325,7 @@ const setPreviewURL = () => {
 // The app host's own editor names its method, which answers a same-origin address the sandbox makes opaque.
 const previewError = ref("");
 const previewMethod = fp.preview_method ?? "frappe_page.tenant.preview.get_preview_url";
+// bound with .attr: as a DOM property, undefined becomes the sandbox flag "undefined", which blocks every script
 const previewSandbox = isHostEditor ? "allow-scripts allow-forms allow-popups allow-modals" : undefined;
 const setLivePreviewURL = async () => {
 	try {

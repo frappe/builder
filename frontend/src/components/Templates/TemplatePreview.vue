@@ -27,7 +27,7 @@
 				<div v-if="loading" class="absolute inset-0 animate-pulse bg-surface-gray-2"></div>
 				<iframe
 					:src="src"
-					:sandbox="sandbox"
+					:sandbox.attr="sandbox"
 					class="absolute left-1/2 top-0 origin-top"
 					:style="frameStyle"
 					@load="loading = false"></iframe>
@@ -81,5 +81,6 @@ const src = computed(
 		`${fp.mount ?? ""}/api/method/builder.api.get_page_preview_html?page=${encodeURIComponent(props.page.name)}`,
 );
 // on frappe.page a local template renders on the editor's origin, so its scripts get an opaque one
+// (bound with .attr: as a DOM property, undefined becomes the sandbox flag "undefined", which blocks every script)
 const sandbox = computed(() => (isIsolated && !props.page.live_url ? "allow-scripts" : undefined));
 </script>
