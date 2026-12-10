@@ -55,10 +55,9 @@
 							:class="[
 								element.getIcon(),
 								'h-3 w-3',
-								{
-									'text-purple-500 opacity-80 dark:opacity-100 dark:brightness-125 dark:saturate-[0.3]':
-										element.isExtendedFromComponent(),
-								},
+								element.isExtendedFromComponent()
+									? 'text-purple-500 opacity-80 dark:opacity-100 dark:brightness-125 dark:saturate-[0.3]'
+									: 'layer-icon',
 							]"
 							aria-hidden="true"
 							v-if="!Boolean(element.extendedFromComponent)" />
@@ -102,7 +101,7 @@
 							aria-hidden="true"
 							@click.stop="element.toggleVisibility()" />
 					</span>
-					<div v-if="canShowChildLayer(element)" class="layer-children">
+					<div v-if="canShowChildLayer(element)">
 						<BlockLayers
 							:blocks="element.children"
 							:ref="childLayer"
@@ -455,20 +454,30 @@ defineExpose({
 	@apply rounded-4 bg-surface-blue-2;
 }
 
+/* One tinted block covers the selected row and its nested layers. */
 .block-selected {
 	@apply text-ink-gray-9;
+	background-color: color-mix(in srgb, var(--outline-blue-5) 8%, transparent) !important;
+}
+
+[data-theme="dark"] .block-selected {
+	background-color: color-mix(in srgb, var(--outline-blue-5) 20%, transparent) !important;
 }
 
 .block-selected > span {
-	@apply rounded-4 ring-1 ring-inset ring-outline-blue-5;
+	@apply rounded-4 ring-1 ring-inset ring-outline-blue-6;
 }
 
-/* Only the nested layers get a fill; :has skips a selected layer with no children. */
-.block-selected > .layer-children:has(.block-layer-item) {
-	@apply mt-0.5 rounded-4 bg-surface-blue-1;
+.block-selected > span .layer-icon {
+	@apply text-ink-blue-5;
 }
 
 .block-selected .block-layer-item {
 	@apply bg-transparent;
+}
+
+/* The default hover fill is too close to the selection tint to see. */
+.block-selected .hovered-block > span {
+	@apply bg-surface-blue-3;
 }
 </style>
