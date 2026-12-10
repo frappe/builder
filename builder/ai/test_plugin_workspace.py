@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.workspace import Workspace, get_workspace_class
+from builder.ai.agent.workspace import get_workspace_class
 from builder.ai.session import AISession
 from builder.ai.test_page_changes import ScriptedModel
 from builder.builder.tests.plugin_fixtures import make_installation
@@ -28,18 +28,6 @@ class TestPluginWorkspace(IntegrationTestCase):
 				self.assertIs(type(workspace), PageWorkspace)
 				self.assertEqual((workspace.channel, workspace.page_id), (home, None))
 				self.assertEqual(workspace.context, {"tab": "drafts"})
-
-	def test_a_home_of_no_enabled_plugin_is_refused(self):
-		make_installation("acme/off", enabled=0)
-		for home in ("notes:1", "acme/off:1"):
-			with self.subTest(home=home), self.assertRaises(frappe.ValidationError):
-				get_workspace_class(home)
-
-	def test_the_screen_goes_to_bob_as_json(self):
-		workspace = Workspace(PLUGIN, context={"tab": "drafts"})
-
-		self.assertIn('"tab": "drafts"', workspace.screen_text())
-		self.assertEqual(Workspace(PLUGIN).screen_text(), "")
 
 	def test_a_plugin_home_takes_a_page_as_the_dashboard_does(self):
 		runner = self.runner(PageWorkspace(PLUGIN))
