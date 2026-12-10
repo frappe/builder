@@ -21,15 +21,18 @@ import copy
 
 import frappe
 
-from builder.builder.doctype.builder_snapshot.builder_snapshot import (
-	get_snapshot_data,
-	prune_snapshots,
-)
+from builder.builder.doctype.builder_snapshot.builder_snapshot import ensure_snapshot
 from builder.utils import compact_json
 
 COMPONENT_VERSION_TYPE = "Component Version"
-# A pin to a pruned version degrades to the latest live component, so pruning is safe.
 COMPONENT_VERSION_KEEP = 50
+# Where a component version can be pinned. Pruning keeps every version named here.
+COMPONENT_VERSION_PINNED_IN = (
+	("Builder Snapshot", "data"),
+	("Builder Page", "blocks"),
+	("Builder Page", "draft_blocks"),
+	("Builder Component", "block"),
+)
 
 # Fields captured per component version (the full state needed to render)
 COMPONENT_VERSION_FIELDS = [
@@ -121,31 +124,14 @@ def ensure_component_version(
 			"block": compact_json(block),
 			"component_data_script": values.component_data_script,
 		}
-		data_json = compact_json(data)
-
-		latest = latest_version(component_id)
-		if latest and compact_json(get_snapshot_data(latest)) == data_json:
-			version = latest
-		else:
-			version = (
-				frappe.get_doc(
-					{
-						"doctype": "Builder Snapshot",
-						"reference_doctype": "Builder Component",
-						"reference_name": component_id,
-						"snapshot_type": COMPONENT_VERSION_TYPE,
-						"data": data_json,
-					}
-				)
-				.insert(ignore_permissions=True)
-				.name
-			)
-			prune_snapshots(
-				"Builder Component",
-				component_id,
-				keep=COMPONENT_VERSION_KEEP,
-				snapshot_type=COMPONENT_VERSION_TYPE,
-			)
+		version = ensure_snapshot(
+			"Builder Component",
+			component_id,
+			data,
+			COMPONENT_VERSION_TYPE,
+			keep=COMPONENT_VERSION_KEEP,
+			pinned_in=COMPONENT_VERSION_PINNED_IN,
+		)
 	finally:
 		visited.discard(component_id)
 
