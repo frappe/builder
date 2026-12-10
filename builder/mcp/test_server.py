@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
@@ -36,7 +36,7 @@ def rpc(method: str, params=None, rid=1, **kwargs):
 	return response.status_code, (json.loads(response.data) if response.data else None), response
 
 
-class TestEndpoint(FrappeTestCase):
+class TestEndpoint(IntegrationTestCase):
 	def test_a_guest_or_a_browser_session_is_asked_to_sign_in(self):
 		frappe.set_user("Guest")
 		try:
@@ -94,7 +94,7 @@ class TestEndpoint(FrappeTestCase):
 		self.assertEqual(status, 403)
 
 
-class TestProtocol(FrappeTestCase):
+class TestProtocol(IntegrationTestCase):
 	def test_request_version(self):
 		self.assertEqual(protocol.request_version({}, {}), protocol.OLDER_VERSIONS[0])
 		self.assertEqual(protocol.request_version({"MCP-Protocol-Version": "2025-03-26"}, {}), "2025-03-26")

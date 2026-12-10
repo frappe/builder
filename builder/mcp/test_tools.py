@@ -4,7 +4,7 @@ answer every refusal with a message the agent can act on."""
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import locks
 from builder.ai.page_writer import load_page_root
@@ -27,7 +27,7 @@ def refuse_on_save(doc, method=None):
 	frappe.throw("Not on this host")
 
 
-class TestPageTools(FrappeTestCase):
+class TestPageTools(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		self.route = f"mcp-{frappe.generate_hash(length=6)}"
@@ -115,7 +115,7 @@ class TestPageTools(FrappeTestCase):
 			frappe.set_user("Administrator")
 
 
-class TestGuides(FrappeTestCase):
+class TestGuides(IntegrationTestCase):
 	def test_guides_carry_bobs_markup_and_build_rules(self):
 		self.assertIn("# Page markup", call("get_guide", {"topic": "markup"}).text)
 		build = call("get_guide", {"topic": "build"}).text
