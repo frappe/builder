@@ -92,11 +92,12 @@ class TestAttachedImages(IntegrationTestCase):
 
 	def test_private_file_needs_read_permission(self):
 		file_url = saved().url
-		user = "ai-attachment-perm-test@example.com"
-		if not frappe.db.exists("User", user):
-			frappe.get_doc({"doctype": "User", "email": user, "first_name": "Perm"}).insert(
-				ignore_permissions=True
-			)
+		email = "ai-attachment-perm-test@example.com"
+		user = frappe.db.get_value("User", {"email": email}) or (
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": "Perm"})
+			.insert(ignore_permissions=True)
+			.name
+		)
 		frappe.set_user(user)
 		try:
 			self.assertIsNone(read_site_image(file_url))
