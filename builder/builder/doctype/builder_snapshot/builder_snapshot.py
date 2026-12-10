@@ -25,43 +25,35 @@ class BuilderSnapshot(Document):
 	pass
 
 
-def take_snapshot(
-	reference_doctype,
-	reference_name,
-	fields,
-	label=None,
-	snapshot_type=None,
-	transform=None,
-):
-	"""Capture the current value of `fields` on a document as a snapshot.
-
-	Stores `{fieldname: value}` as JSON in the snapshot's `data` field.
-	Returns the new snapshot's name, or None when the data matches the latest
-	snapshot of the same `snapshot_type`.
-
-	`transform`, if given, is a callable that receives the captured
-	`{fieldname: value}` dict and returns a (possibly rewritten) dict to store.
-	It lets a consuming app post-process the captured values — e.g. pin
-	dependency versions into a JSON field — without this generic layer needing
-	any domain knowledge.
-	"""
+def take_snapshot(reference_doctype, reference_name, data: dict, label=None, snapshot_type=None):
+	"""Store `data` as a snapshot. Returns None when it matches the latest snapshot of `snapshot_type`."""
 	# lock the row so concurrent calls can't both pass the unchanged check before either inserts
 	frappe.db.get_value(reference_doctype, reference_name, "name", for_update=True)
-	doc = frappe.get_doc(reference_doctype, reference_name)
-	data = {field: doc.get(field) for field in fields}
-	if transform:
-		data = transform(data)
 	if get_latest_snapshot_data(reference_doctype, reference_name, snapshot_type) == compact_json(data):
 		return None
 	return create_snapshot(reference_doctype, reference_name, data, label, snapshot_type)
 
 
-def create_snapshot(reference_doctype, reference_name, data: dict, label=None, snapshot_type=None):
-	"""Store an already-captured `{fieldname: value}` dict as a snapshot.
+def ensure_snapshot(reference_doctype, reference_name, data: dict, snapshot_type) -> str:
+	"""Return the latest snapshot of `snapshot_type` when it holds `data`, else store a new one."""
+	latest = frappe.db.get_value(
+		"Builder Snapshot",
+		{
+			"reference_doctype": reference_doctype,
+			"reference_name": reference_name,
+			"snapshot_type": snapshot_type,
+		},
+		["name", "data"],
+		order_by="creation desc",
+		as_dict=True,
+	)
+	if latest and latest.data == compact_json(data):
+		return latest.name
+	return create_snapshot(reference_doctype, reference_name, data, snapshot_type=snapshot_type)
 
-	Use this when the data was captured earlier (e.g. before a long async operation)
-	rather than read live from the document. `take_snapshot` is the read-live wrapper.
-	"""
+
+def create_snapshot(reference_doctype, reference_name, data: dict, label=None, snapshot_type=None):
+	"""Store an already-captured `{fieldname: value}` dict as a snapshot."""
 	snapshot = frappe.get_doc(
 		{
 			"doctype": "Builder Snapshot",

@@ -310,7 +310,8 @@ def create_page(item: dict) -> dict:
 
 def apply_page_edit(item: dict) -> dict:
 	from builder.ai.page_writer import load_page_root, save_draft_blocks
-	from builder.ai.snapshots import capture_page_state, save_revert_snapshot
+	from builder.ai.snapshots import save_revert_snapshot
+	from builder.builder.page_versions import get_page_state
 
 	page_id = item.get("page_id") or ""
 	if not frappe.db.exists("Builder Page", page_id):
@@ -326,7 +327,7 @@ def apply_page_edit(item: dict) -> dict:
 				"status": "failed",
 				"detail": f"it changed after I read it ({failure}). Ask me to try again",
 			}
-		save_revert_snapshot(page_id, capture_page_state(page_id))
+		save_revert_snapshot(page_id, get_page_state(page_id))
 		save_draft_blocks(page_id, tree.root)
 	sync_open_editors(page_id, tree.root)
 	return {"status": "changed", "detail": "; ".join(item.get("changes") or [])}
