@@ -95,10 +95,13 @@ class TestPageVersions(IntegrationTestCase):
 
 		self.assertEqual(first, second)
 
+	def set_token(self, value: str):
+		self.token.value = value
+		self.token.save()
+
 	def test_a_changed_token_gets_a_new_token_version(self):
 		first = get_version(self.page.create_manual_snapshot())["_dependencies"]
-		self.token.value = "#dc2626"
-		self.token.save()
+		self.set_token("#dc2626")
 
 		second = get_version(self.page.create_manual_snapshot())["_dependencies"]
 
@@ -131,3 +134,33 @@ class TestPageVersions(IntegrationTestCase):
 		self.page.restore_snapshot(snapshot)
 
 		self.assertEqual(get_script(self.script.name), ".hero { opacity: 1; }")
+
+	def test_a_token_version_stays_while_a_page_version_pins_it(self):
+		first = self.page.create_manual_snapshot()
+		token = get_version(first)["_dependencies"]["tokens"][self.token.name]
+		self.change_page(page_title="Pricing plans")
+		self.page.create_manual_snapshot()
+		self.set_token("#dc2626")
+		self.page.create_manual_snapshot()
+
+		frappe.delete_doc("Builder Snapshot", first)
+
+		self.assertTrue(frappe.db.exists("Builder Snapshot", token))
+
+	def test_a_token_version_goes_with_the_last_page_version_that_pins_it(self):
+		first = self.page.create_manual_snapshot()
+		token = get_version(first)["_dependencies"]["tokens"][self.token.name]
+		self.set_token("#dc2626")
+		self.page.create_manual_snapshot()
+
+		frappe.delete_doc("Builder Snapshot", first)
+
+		self.assertFalse(frappe.db.exists("Builder Snapshot", token))
+
+	def test_the_latest_token_version_stays(self):
+		first = self.page.create_manual_snapshot()
+		token = get_version(first)["_dependencies"]["tokens"][self.token.name]
+
+		frappe.delete_doc("Builder Snapshot", first)
+
+		self.assertTrue(frappe.db.exists("Builder Snapshot", token))
