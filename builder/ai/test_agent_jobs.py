@@ -95,13 +95,13 @@ class TestAgentJobs(IntegrationTestCase):
 				"hi",
 				MODEL["name"],
 				home="page:home",
-				context={"tab": 1},
+				screen_context={"tab": 1},
 				workspace_args={"page_id": "new-page", "next_builds": [build]},
 			)
 
 		workspace_class.assert_called_once_with("page:home")
 		build_workspace = workspace_class.return_value
 		build_workspace.assert_called_once_with(
-			"page:home", context={"tab": 1}, page_id="new-page", next_builds=[build]
+			"page:home", screen_context={"tab": 1}, page_id="new-page", next_builds=[build]
 		)
 		runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=build_workspace.return_value)

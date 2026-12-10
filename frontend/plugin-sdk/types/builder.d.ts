@@ -174,7 +174,7 @@ declare module "builder" {
 			/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front: "blog" gives "<plugin>:blog". Defaults to the plugin's one home. */
 			home?: string;
 			/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
-			context?: () => Record<string, unknown>;
+			screenContext?: () => Record<string, unknown>;
 		},
 		{},
 		{},

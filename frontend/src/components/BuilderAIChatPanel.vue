@@ -568,7 +568,7 @@ const props = defineProps<{
 	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
 	home?: string;
 	/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
-	context?: () => Record<string, unknown>;
+	screenContext?: () => Record<string, unknown>;
 }>();
 
 // the plugin whose view shows the panel, from the registry that rendered the view
@@ -582,7 +582,7 @@ const panelHome = () => {
 	return props.home ? `${plugin}:${props.home}` : plugin;
 };
 
-const chat = new AIChatController(props.onPage, panelHome, () => props.context?.());
+const chat = new AIChatController(props.onPage, panelHome, () => props.screenContext?.());
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
@@ -1101,7 +1101,7 @@ const expandedMessages = ref(new Set<string>());
 
 // Messages sent before the blocks moved into the screen context keep them in selectedBlockContext.
 function sentBlocks(message: ChatMessage): { id: string; label: string }[] {
-	return message.metadata?.context?.selected_blocks || message.metadata?.selectedBlockContext || [];
+	return message.metadata?.screen_context?.selected_blocks || message.metadata?.selectedBlockContext || [];
 }
 
 function getVisibleChips(message: ChatMessage) {

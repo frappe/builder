@@ -992,14 +992,14 @@ export class AIChatController {
 			...(selectedBlocks.length ? { selected_blocks: selectedBlocks } : {}),
 			...(this.onPage ? { canvas_theme: this.builderStore.canvasDarkMode ? "dark" : "light" } : {}),
 		};
-		const context = Object.keys(screen).length ? screen : undefined;
+		const screenContext = Object.keys(screen).length ? screen : undefined;
 		const images = this.attachments.take();
 
 		const displayText = this.pendingDisplayText;
 		this.pendingDisplayText = null;
 
 		const contextMeta: Record<string, any> = {};
-		if (context) contextMeta.context = context;
+		if (screenContext) contextMeta.screen_context = screenContext;
 		if (images.length) contextMeta.attachedImages = sentImages(images);
 		if (displayText) contextMeta.displayText = displayText;
 
@@ -1027,7 +1027,7 @@ export class AIChatController {
 				makeParams: () => ({
 					prompt: userText,
 					home,
-					...(context ? { context } : {}),
+					...(screenContext ? { screen_context: screenContext } : {}),
 					model: this.selectedModel.value,
 					session_id: sessionId,
 					...(images.length ? { images } : {}),

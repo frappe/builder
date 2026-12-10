@@ -666,7 +666,7 @@ class AgentRunner:
 				note,
 				message_type="chat",
 				task_type="agent",
-				metadata={"context": self.workspace.context, "effort": self.effort.level},
+				metadata={"screen_context": self.workspace.screen_context, "effort": self.effort.level},
 			)
 			messages.append({"role": "user", "content": f"(Sent while you were working.)\n{note}"})
 			self.events.emit("note", text=note)
@@ -1008,11 +1008,11 @@ def run_agent_job(
 	model: str,
 	*,
 	home: str,
-	context: dict | None = None,
+	screen_context: dict | None = None,
 	workspace_args: dict | None = None,
 	**kwargs,
 ):
 	# The queue carries ids, and no API key, so the key never sits in Redis. The workspace
 	# reads the database, so the job builds it.
-	workspace = get_workspace_class(home)(home, context=context, **(workspace_args or {}))
+	workspace = get_workspace_class(home)(home, screen_context=screen_context, **(workspace_args or {}))
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

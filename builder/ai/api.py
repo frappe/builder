@@ -28,7 +28,7 @@ logger = frappe.logger("builder.ai.api")
 logger.setLevel(logging.INFO)
 
 # The chat panel's screen context goes into the context of every turn of the chat.
-MAX_CONTEXT_CHARS = 4000
+MAX_SCREEN_CONTEXT_CHARS = 4000
 
 
 @frappe.whitelist()
@@ -41,10 +41,10 @@ def run(
 	images: list | None = None,
 	display_text: str | None = None,
 	effort: str | None = None,
-	context: dict | None = None,
+	screen_context: dict | None = None,
 ):
 	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
-	"page:<id>" in the editor, "dashboard" or a plugin's home. `context` is what the panel
+	"page:<id>" in the editor, "dashboard" or a plugin's home. `screen_context` is what the panel
 	says about the user's screen, for the home's workspace.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
@@ -52,10 +52,10 @@ def run(
 	"""
 	logger.info(f"run: home={home}, model={model}, session_id={session_id}")
 	get_workspace_class(home)
-	if context and len(json.dumps(context)) > MAX_CONTEXT_CHARS:
+	if screen_context and len(json.dumps(screen_context)) > MAX_SCREEN_CONTEXT_CHARS:
 		frappe.throw(
-			_("The chat panel's context is too large. Keep it under {0} characters of JSON.").format(
-				MAX_CONTEXT_CHARS
+			_("The chat panel's screen context is too large. Keep it under {0} characters of JSON.").format(
+				MAX_SCREEN_CONTEXT_CHARS
 			)
 		)
 	page_id = page_of(home)
@@ -81,8 +81,8 @@ def run(
 		msg_meta: dict = {}
 		if page_id:
 			msg_meta["page"] = page_row(page_id)
-		if context:
-			msg_meta["context"] = context
+		if screen_context:
+			msg_meta["screen_context"] = screen_context
 		if thinking.level:
 			msg_meta["effort"] = thinking.level
 		if attached:
@@ -117,7 +117,7 @@ def run(
 		model=resolved_model,
 		user=frappe.session.user,
 		home=home,
-		context=context,
+		screen_context=screen_context,
 		session_id=session_id,
 		enqueue_after_commit=True,
 		images=attached.payload(),
@@ -262,7 +262,7 @@ def continue_session(session_id: str, prompt: str, workspace_args: dict | None =
 			model=resolved_model,
 			user=job.pop("user", None) or frappe.session.user,
 			home=home,
-			context=turn.get("context"),
+			screen_context=turn.get("screen_context"),
 			workspace_args=workspace_args,
 			session_id=session_id,
 			effort=thinking.level,

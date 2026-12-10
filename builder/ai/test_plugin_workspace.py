@@ -25,10 +25,10 @@ class TestPluginWorkspace(IntegrationTestCase):
 	def test_a_plugin_home_is_named_by_the_plugin(self):
 		for home in (PLUGIN, f"{PLUGIN}:drafts"):
 			with self.subTest(home=home):
-				workspace = get_workspace_class(home)(home, context={"tab": "drafts"})
+				workspace = get_workspace_class(home)(home, screen_context={"tab": "drafts"})
 				self.assertIs(type(workspace), PageWorkspace)
 				self.assertEqual((workspace.home, workspace.page_id), (home, None))
-				self.assertEqual(workspace.context, {"tab": "drafts"})
+				self.assertEqual(workspace.screen_context, {"tab": "drafts"})
 
 	def test_an_app_gives_its_plugin_a_workspace_of_its_own(self):
 		with self.workspace_hook("builder.ai.agent.workspace.Workspace"):
@@ -55,7 +55,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 			"canvas_theme": "dark",
 			"tab": "drafts",
 		}
-		workspace = PageWorkspace(PLUGIN, context=screen)
+		workspace = PageWorkspace(PLUGIN, screen_context=screen)
 		turn = self.runner(workspace)
 
 		told = next(p for p in workspace.context_providers if isinstance(p, ScreenContext)).text(turn)
@@ -76,7 +76,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 	def test_a_turn_runs_at_a_plugin_home(self):
 		session_id = AISession.create({"home": PLUGIN}).name
-		workspace = get_workspace_class(PLUGIN)(PLUGIN, context={"tab": "drafts"})
+		workspace = get_workspace_class(PLUGIN)(PLUGIN, screen_context={"tab": "drafts"})
 		runner = AgentRunner("hi", "m", "k", workspace=workspace, session_id=session_id)
 		model = ScriptedModel("Hello.")
 		sent = []

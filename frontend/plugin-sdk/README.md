@@ -88,7 +88,7 @@ The `context` gives:
 ```vue
 <AIChatPanel
 	home="blog"
-	:context="() => ({ entry: entry.name })"
+	:screen-context="() => ({ entry: entry.name })"
 	:suggestions="[{ label: 'List the drafts', prompt: 'List the drafts.' }]">
 	<template #actions>
 		<Button variant="ghost" size="sm" icon="lucide-x" tooltip="Close" @click="isOpen = false" />
@@ -99,7 +99,7 @@ The `context` gives:
 | Prop or slot  | What it gives                                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
 | `home`        | Which of the plugin's places the chat lives at. The panel opens the last chat of this home. Default: the plugin's one home |
-| `context`     | A function that returns what the user's screen shows. The panel sends it with each message. A context over 4,000 characters of JSON is refused. |
+| `screenContext` | A function that returns what the user's screen shows. The panel sends it with each message. A screen context over 4,000 characters of JSON is refused. |
 | `suggestions` | What an empty chat offers. A click puts the suggestion's `prompt` in the composer.                     |
 | `placeholder` | The composer's placeholder                                                                             |
 | `#actions`    | Buttons at the end of the panel's header                                                               |
@@ -114,7 +114,7 @@ The user's chats are global: the panel lists all of them, wherever they live. A 
 
 #### What Bob gets at the plugin's home
 
-Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. He gets the screen's `context` as JSON. The app's `builder_agent_tools` hook gives Bob tools, and its `builder_agent_context` hook gives him text, with `None` for a chat without a page.
+Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. He gets the `screenContext` as JSON. The app's `builder_agent_tools` hook gives Bob tools, and its `builder_agent_context` hook gives him text, with `None` for a chat without a page.
 
 An app can give its plugin's homes a workspace of its own, through the `builder_agent_workspaces` hook. Key it by the plugin's name:
 

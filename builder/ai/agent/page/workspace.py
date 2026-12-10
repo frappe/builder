@@ -29,7 +29,7 @@ HELD_CARD = (
 	"ask anything else on your next turn."
 )
 
-# What the editor sends of the screen in `context`, told by the page context.
+# What the editor sends in `screen_context`, told by the page context.
 EDITOR_SCREEN = ("selected_blocks", "canvas_theme")
 
 
@@ -58,14 +58,14 @@ class PageWorkspace(Workspace):
 	def __init__(
 		self,
 		home: str,
-		context: dict | None = None,
+		screen_context: dict | None = None,
 		page_id: str | None = None,
 		next_builds: list[dict] | None = None,
 	):
-		super().__init__(home, context)
+		super().__init__(home, screen_context)
 		# The editor's part of the screen, which the page context tells in its own words.
-		self.selected_block_ids: list[str] = [block["id"] for block in self.context.get("selected_blocks") or []]
-		theme = self.context.get("canvas_theme")
+		self.selected_block_ids: list[str] = [block["id"] for block in self.screen_context.get("selected_blocks") or []]
+		theme = self.screen_context.get("canvas_theme")
 		self.canvas_theme = theme if theme in ("light", "dark") else None
 		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
 		# references), so an edit script can spread them by name.
@@ -121,7 +121,7 @@ class PageWorkspace(Workspace):
 		from builder.ai.agent.context import AgentContext, ScreenContext
 		from builder.ai.agent.page.context import PageContext
 
-		rest = {key: value for key, value in self.context.items() if key not in EDITOR_SCREEN}
+		rest = {key: value for key, value in self.screen_context.items() if key not in EDITOR_SCREEN}
 		return (PageContext(self), ScreenContext(rest), AgentContext(self.page_id))
 
 	@property

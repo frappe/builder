@@ -52,10 +52,10 @@ def get_workspace_class(home: str) -> type["Workspace"]:
 
 
 class Workspace:
-	def __init__(self, home: str, context: dict | None = None):
+	def __init__(self, home: str, screen_context: dict | None = None):
 		self.home = home
 		# What the user's screen shows, as the chat panel sent it with the message.
-		self.context = context or {}
+		self.screen_context = screen_context or {}
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
@@ -63,7 +63,7 @@ class Workspace:
 		override keeps super()'s, or the apps' builder_agent_context text goes."""
 		from builder.ai.agent.context import AgentContext, ScreenContext
 
-		return (ScreenContext(self.context), AgentContext())
+		return (ScreenContext(self.screen_context), AgentContext())
 
 	@property
 	def prompt(self) -> str:

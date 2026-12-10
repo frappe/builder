@@ -275,7 +275,7 @@ class TestOpenPageContext(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		workspace = PageWorkspace(page_home(page.name), context={"canvas_theme": "dark"})
+		workspace = PageWorkspace(page_home(page.name), screen_context={"canvas_theme": "dark"})
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
 
 		self.assertIn(
@@ -288,10 +288,10 @@ class TestOpenPageContext(IntegrationTestCase):
 		session = AISession.create({"home": "dashboard"})
 		session_id = session._doc.name
 		for theme in ("light", "dark"):
-			metadata = {"context": {"canvas_theme": theme}}
+			metadata = {"screen_context": {"canvas_theme": theme}}
 			AISession.try_append_message(session_id, "user", "hi", metadata=metadata)
 
-		self.assertEqual(AISession.latest_turn_metadata(session_id)["context"]["canvas_theme"], "dark")
+		self.assertEqual(AISession.latest_turn_metadata(session_id)["screen_context"]["canvas_theme"], "dark")
 
 
 class TestComponentContract(IntegrationTestCase):
