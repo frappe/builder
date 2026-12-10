@@ -31,6 +31,16 @@ from builder.utils import (
 )
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST", "DELETE"])
+def mcp() -> Response:
+	"""This site's MCP endpoint (builder.mcp): an MCP client such as Claude reads and edits its Builder pages. Guests
+	get in only to be told to sign in."""
+	from builder.mcp.hosts import LocalHost
+	from builder.mcp.server import handle
+
+	return handle(frappe.request, LocalHost())
+
+
 @frappe.whitelist()
 def get_versioned_doc(snapshot: str) -> dict:
 	return builder_snapshot.get_versioned_doc(snapshot).as_dict()
