@@ -453,7 +453,6 @@ const {
 	recordTokenChange,
 	forgetTokenHistory,
 	pendingEditFlushes,
-	tokenHistoryVersion,
 	variables,
 } = useBuilderToken();
 
@@ -541,9 +540,17 @@ const getRowObject = (variable: BuilderToken) => {
 	}
 	return row;
 };
-// drop local row state so fresh store values flow in (used after bulk external changes like CSV import)
-const resetRowObjects = () => rowObjects.clear();
-watch(tokenHistoryVersion, resetRowObjects);
+// tokens also change outside the table (generators, AI, undo, CSV import); the row being edited keeps its draft
+watch(
+	variables,
+	(tokens) => {
+		for (const token of tokens) {
+			const row = rowObjects.get(token.name);
+			if (row && editingCell.value?.rowId !== row.id) Object.assign(row, token);
+		}
+	},
+	{ deep: true },
+);
 
 const tokenSnapshot = (row: Row) => ({
 	token_name: row.token_name || "",
@@ -1149,9 +1156,6 @@ const parseCSVAndAddVariables = async (csvText: string) => {
 			createErrors++;
 		}
 	}
-
-	// CSV import mutates variables outside the table; rebuild rows from fresh store data
-	resetRowObjects();
 
 	if (createdCount > 0)
 		toast.success(
