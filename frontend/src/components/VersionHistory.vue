@@ -15,6 +15,14 @@
 				@click="toggleSaveRow" />
 		</div>
 
+		<!-- a page-only restore left older tokens or scripts on this page -->
+		<div v-if="hasPageOverrides" class="flex items-center gap-2 border-b border-outline-gray-2 px-3 py-2.5">
+			<span class="flex-1 text-p-xs text-ink-gray-6">
+				{{ __("This page uses tokens or scripts from an older version.") }}
+			</span>
+			<Button size="sm" :label="__('Use current')" :loading="removingOverrides" @click="useCurrent" />
+		</div>
+
 		<!-- name + save current version -->
 		<div v-if="showSaveRow" class="flex items-center gap-2 border-b border-outline-gray-2 px-3 py-2.5">
 			<TextInput
@@ -101,7 +109,7 @@
 					@click="canvasStore.previewVersion(snapshot.name)">
 					<span
 						class="mt-1.5 h-2 w-2 shrink-0 self-start rounded-full"
-						:class="snapshot.snapshot_type === 'Manual' ? 'bg-blue-500' : 'bg-green-500'" />
+						:class="SNAPSHOT_DOTS[snapshot.snapshot_type as string] || 'bg-green-500'" />
 					<div class="flex min-w-0 flex-1 flex-col">
 						<span class="truncate text-p-sm text-ink-gray-8">
 							<template v-if="snapshot.label">{{ snapshot.label }}</template>
@@ -116,7 +124,7 @@
 								:time="dayjsLocal(snapshot.creation).toDate()">
 								{{ timeAgo }}
 							</UseTimeAgo>
-							<template v-else>{{ snapshot.snapshot_type || __("Version") }}</template>
+							<template v-else>{{ getTypeLabel(snapshot.snapshot_type) }}</template>
 						</span>
 					</div>
 					<Button
@@ -126,7 +134,6 @@
 						size="sm"
 						icon="lucide-rotate-ccw"
 						:tooltip="__('Restore this version as your draft')"
-						:loading="restoringName === snapshot.name"
 						@click.stop="restore(snapshot)" />
 					<Avatar
 						class="shrink-0"
@@ -138,18 +145,20 @@
 				</button>
 			</template>
 		</div>
+		<RestoreVersionDialog v-model="showRestoreDialog" :snapshot="restoreTarget" />
 	</div>
 </template>
 
 <script setup lang="ts">
+import RestoreVersionDialog from "@/components/Modals/RestoreVersionDialog.vue";
+import builderTokens from "@/data/builderToken";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import usePageStore from "@/stores/pageStore";
-import { BuilderSnapshot } from "@/types/doctypes";
+import { BuilderSnapshot, BuilderToken } from "@/types/doctypes";
 import { getUserInfo } from "@/usersInfo";
 import { saveVersion } from "@/utils/dialogs";
-import { confirm } from "@/utils/helpers";
 import { UseTimeAgo } from "@vueuse/components";
 import { Avatar, Button, createListResource, dayjsLocal, TextInput } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -162,6 +171,9 @@ const newLabel = ref("");
 const saving = ref(false);
 const showSaveRow = ref(false);
 const restoringName = ref<string | null>(null);
+const restoreTarget = ref<string | null>(null);
+const showRestoreDialog = ref(false);
+const removingOverrides = ref(false);
 const labelInput = ref<InstanceType<typeof TextInput> | null>(null);
 
 const user = (email: string) => getUserInfo(email || "Administrator");
@@ -249,19 +261,30 @@ async function saveLabeledVersion() {
 	}
 }
 
-async function restore(snapshot: BuilderSnapshot) {
-	const confirmed = await confirm(
-		__(
-			"This will load this version into the editor as your current draft. Your live page won't change until you publish. Continue?",
-		),
+// a restore auto-saves the draft it replaces; gray keeps it apart from manual saves and publishes
+const SNAPSHOT_DOTS: Record<string, string> = { Manual: "bg-blue-500", Auto: "bg-gray-400" };
+const getTypeLabel = (type?: string) => (type === "Auto" ? __("Auto-saved") : type || __("Version"));
+
+function restore(snapshot: BuilderSnapshot) {
+	restoreTarget.value = snapshot.name;
+	showRestoreDialog.value = true;
+}
+
+// a page-only restore points the page at token and script copies
+const hasPageOverrides = computed(() => {
+	const blocks = pageStore.activePage?.draft_blocks || pageStore.activePage?.blocks || "";
+	return (
+		builderTokens.data?.some((token: BuilderToken) => token.copy_of && blocks.includes(`--${token.name}`)) ||
+		pageStore.activePageScripts.some((script) => script.owner_page)
 	);
-	if (!confirmed) return;
-	restoringName.value = snapshot.name;
+});
+
+async function useCurrent() {
+	removingOverrides.value = true;
 	try {
-		await pageStore.restoreSnapshot(snapshot.name);
-		// restoreSnapshot hard-reloads the editor, so nothing below runs in practice
+		await pageStore.removePageOverrides();
 	} finally {
-		restoringName.value = null;
+		removingOverrides.value = false;
 	}
 }
 </script>

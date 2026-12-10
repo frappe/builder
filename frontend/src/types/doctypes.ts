@@ -67,6 +67,7 @@ export interface BuilderToken extends DocType {
   is_standard: 0 | 1;
   /** Dark Value: Data */
   dark_value?: string;
+  copy_of?: string;
   /** Group: Data */
   group?: string;
 }
