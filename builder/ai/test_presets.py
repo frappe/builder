@@ -211,10 +211,11 @@ class TestSiteAICredits(UnitTestCase):
 MEMBER = "builder-ai-member@example.com"
 
 
-def ensure_member() -> None:
-	"""A Website Manager, as every member of a frappe.page site is."""
-	if not frappe.db.exists("User", MEMBER):
-		frappe.get_doc(
+def ensure_member() -> str:
+	"""A Website Manager, as every member of a frappe.page site is. Returns the user's ID."""
+	return (
+		frappe.db.get_value("User", {"email": MEMBER})
+		or frappe.get_doc(
 			{
 				"doctype": "User",
 				"email": MEMBER,
@@ -222,7 +223,10 @@ def ensure_member() -> None:
 				"send_welcome_email": 0,
 				"roles": [{"role": "Website Manager"}],
 			}
-		).insert(ignore_permissions=True)
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
 
 
 class TestSiteProviderIsLocked(IntegrationTestCase):
@@ -238,10 +242,10 @@ class TestSiteProviderIsLocked(IntegrationTestCase):
 			sync_site_provider()
 		self.addCleanup(frappe.set_user, "Administrator")
 		self.addCleanup(ModelRegistry.clear_cache)
-		ensure_member()
+		self.member = ensure_member()
 
 	def as_member(self, call, *args, **kwargs):
-		frappe.set_user(MEMBER)
+		frappe.set_user(self.member)
 		try:
 			with site_config(SITE_KEY), self.assertRaises(frappe.PermissionError):
 				call(*args, **kwargs)
@@ -267,7 +271,7 @@ class TestSiteProviderIsLocked(IntegrationTestCase):
 
 		new = {"doctype": "Builder AI Provider", "provider_name": "Evil", "api_base": "https://evil.test/v1"}
 		self.as_member(insert, {**new, "from_site_config": 1})
-		frappe.set_user(MEMBER)
+		frappe.set_user(self.member)
 		insert(new)
 		frappe.set_user("Administrator")
 		self.as_member(set_value, "Builder AI Provider", "Evil", "from_site_config", 1)
@@ -275,7 +279,7 @@ class TestSiteProviderIsLocked(IntegrationTestCase):
 	def test_a_member_can_still_connect_a_provider_of_their_own(self):
 		from builder.ai.api import save_ai_provider
 
-		frappe.set_user(MEMBER)
+		frappe.set_user(self.member)
 		name = save_ai_provider({"provider_name": "Mine", "api_base": "https://mine.test/v1", "api_key": "k"})
 		self.assertEqual(name, "Mine")
 
@@ -334,13 +338,13 @@ class TestTheFrappeNameIsKept(IntegrationTestCase):
 		TestSiteProvider.setUp(self)
 		self.addCleanup(frappe.set_user, "Administrator")
 		self.addCleanup(ModelRegistry.clear_cache)
-		ensure_member()
+		self.member = ensure_member()
 
 	def test_a_member_cannot_take_them_before_the_site_config_key_is_connected(self):
 		from builder.ai.api import save_ai_provider
 
 		mine = {"api_base": "https://mine.test/v1", "api_key": "member-key"}
-		frappe.set_user(MEMBER)
+		frappe.set_user(self.member)
 		for taken in (
 			{"provider_name": "Frappe"},
 			{"provider_name": "frappe "},

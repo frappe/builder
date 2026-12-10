@@ -30,11 +30,15 @@ class TestGetDocumentRecordPermission(IntegrationTestCase):
 	"""ToDo is readable by its owner or assignee only: the record decides, not the DocType"""
 
 	def setUp(self):
-		self.reader = "bob-reader@example.com"
-		if not frappe.db.exists("User", self.reader):
-			frappe.get_doc(
-				{"doctype": "User", "email": self.reader, "first_name": "Reader", "send_welcome_email": 0}
-			).insert(ignore_permissions=True)
+		email = "bob-reader@example.com"
+		self.reader = (
+			frappe.db.get_value("User", {"email": email})
+			or frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": "Reader", "send_welcome_email": 0}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
 		frappe.get_doc("User", self.reader).add_roles("Desk User")
 		self.theirs = frappe.get_doc({"doctype": "ToDo", "description": "not yours"}).insert().name
 		frappe.set_user(self.reader)
