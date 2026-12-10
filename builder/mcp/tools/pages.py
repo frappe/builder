@@ -111,7 +111,21 @@ def publish_page(page: str) -> Result:
 	page_id, line = publish_one(page, held=set(), own_locks=set())
 	if page_id is None and not line.startswith("ALREADY LIVE"):
 		raise ToolError(line.removeprefix("FAILED: "))
+	if page_id:
+		refetch_in_open_editors(page_id)
 	return Result(line)
+
+
+def refetch_in_open_editors(page_id: str) -> None:
+	"""An editor with the page open reloads its doc, as after Bob's publish, so it shows the page live."""
+	from builder.ai.agent.events import EVENT_PREFIX
+
+	frappe.publish_realtime(
+		f"{EVENT_PREFIX}_refetch_{page_id}",
+		{"page_id": page_id, "resources": ["page"]},
+		user=frappe.session.user,
+		after_commit=True,
+	)
 
 
 PAGE = {

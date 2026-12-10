@@ -81,7 +81,10 @@ class TestPageTools(IntegrationTestCase):
 			call("create_page", {"title": "Again", "route": self.route})
 
 	def test_publish_page_puts_the_draft_live(self):
-		self.assertTrue(self.text("publish_page", page=self.page_id).startswith("Published"))
+		with patch("frappe.publish_realtime") as publish_realtime:
+			self.assertTrue(self.text("publish_page", page=self.page_id).startswith("Published"))
+		event, data = publish_realtime.call_args.args
+		self.assertEqual((event, data["resources"]), (f"ai_chat_refetch_{self.page_id}", ["page"]))
 		self.assertEqual(frappe.db.get_value("Builder Page", self.page_id, "published"), 1)
 		self.assertIn("ALREADY LIVE", self.text("publish_page", page=self.page_id))
 
