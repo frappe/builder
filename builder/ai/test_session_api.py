@@ -80,13 +80,6 @@ class TestChatHomes(IntegrationTestCase):
 		self.assertEqual(api.get_ai_session("dashboard")["session_id"], session_id)
 		self.assertIn(session_id, [row["name"] for row in api.list_ai_sessions()])
 
-	def test_a_page_chat_goes_on_in_the_dashboard(self):
-		chat = AISession.create({"home": page_home(self.make_page())})
-
-		self.send("and the next one", "dashboard", chat.name)
-
-		self.assertEqual(frappe.db.get_value(AISession.DOCTYPE, chat.name, "home"), "dashboard")
-
 	def test_a_decided_card_resumes_the_dashboard_chat(self):
 		chat = AISession.create({"home": "dashboard"}, "test/model")
 

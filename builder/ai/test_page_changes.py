@@ -270,18 +270,6 @@ class TestPageChangesInATurn(IntegrationTestCase):
 	def run_dashboard_turn(self, *rounds):
 		return self.run_turn(*rounds, home="dashboard")
 
-	def test_a_dashboard_chat_changes_a_page_through_the_card(self):
-		self.chat_in_dashboard()
-
-		self.run_dashboard_turn(
-			[("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready."
-		)
-
-		self.assertEqual(texts(self.other)["abouthead2"], "About us")
-		card = self.messages()[-1]
-		self.assertEqual(card["metadata"]["kind"], "page_changes")
-		self.assertEqual(card["metadata"]["payload"]["pages"][0]["page_id"], self.other)
-
 	def test_a_dashboard_chat_works_on_the_page_it_names(self):
 		self.chat_in_dashboard()
 

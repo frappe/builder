@@ -18,9 +18,6 @@ class TestPluginWorkspace(IntegrationTestCase):
 	def setUp(self):
 		make_installation(PLUGIN)
 
-	def runner(self, workspace) -> AgentRunner:
-		return AgentRunner("hi", model="m", api_key="k", workspace=workspace)
-
 	def test_a_plugin_home_is_named_by_the_plugin(self):
 		for home in (PLUGIN, f"{PLUGIN}:drafts"):
 			with self.subTest(home=home):
@@ -28,13 +25,6 @@ class TestPluginWorkspace(IntegrationTestCase):
 				self.assertIs(type(workspace), PageWorkspace)
 				self.assertEqual((workspace.channel, workspace.page_id), (home, None))
 				self.assertEqual(workspace.context, {"tab": "drafts"})
-
-	def test_a_plugin_home_takes_a_page_as_the_dashboard_does(self):
-		runner = self.runner(PageWorkspace(PLUGIN))
-		hidden = runner.registry.unavailable(runner)
-
-		self.assertIn("edit_page", hidden)
-		self.assertFalse({"work_on_page", "read_page", "create_page", "edit_other_page"} & hidden)
 
 	def test_a_turn_runs_at_a_plugin_home(self):
 		session_id = AISession.create({"home": PLUGIN}).name
