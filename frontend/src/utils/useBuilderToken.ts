@@ -126,7 +126,6 @@ function builderTokenComposable() {
 
 	const tokenUndoStack: TokenHistoryEntry[] = [];
 	const tokenRedoStack: TokenHistoryEntry[] = [];
-	const tokenHistoryVersion = ref(0);
 	const tokenEditVersion = ref(0);
 	const pendingEditFlushes = new Set<() => void>();
 	const flushPendingEdits = () => pendingEditFlushes.forEach((flush) => flush());
@@ -171,7 +170,6 @@ function builderTokenComposable() {
 		builderTokenStore.data = (builderTokenStore.data || []).map((token: BuilderToken) =>
 			values.has(token.name) ? { ...token, ...values.get(token.name) } : token,
 		);
-		tokenHistoryVersion.value++;
 		for (const [name, fields] of values) {
 			updateVariable({ name, ...fields }).catch((error) =>
 				toast.error((error as Error).message || "Failed to update variable"),
@@ -198,7 +196,6 @@ function builderTokenComposable() {
 		redoTokenChange: () => moveTokenChange(tokenRedoStack, tokenUndoStack, "after"),
 		lastTokenUndoAt: () => tokenUndoStack[0]?.at ?? 0,
 		lastTokenRedoAt: () => tokenRedoStack[0]?.at ?? 0,
-		tokenHistoryVersion,
 		tokenEditVersion,
 		variables: computed({
 			get: () => (builderTokenStore.data as BuilderToken[]) || [],
