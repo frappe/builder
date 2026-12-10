@@ -14,7 +14,7 @@ from builder.ai.agent.page_changes import PageChanges, apply_page_changes
 from builder.ai.agent.tools.settings import emit_refetch
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 
 
 def make_page(title: str, route: str, children: list, folder: str = "") -> str:
@@ -191,7 +191,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.tag = frappe.generate_hash(length=6)
 		self.open_page = make_page("Home", f"mpt-home-{self.tag}", [heading("homehead2", "Welcome")])
 		self.other = make_page("About", f"mpt-about-{self.tag}", [heading("abouthead2", "About us")])
-		self.session_id = AISession.create({"page": self.open_page}).name
+		self.session_id = AISession.create({"home": page_home(self.open_page)}).name
 		self.events = []
 
 	def run_turn(self, *rounds, next_builds=None):
@@ -344,8 +344,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.assertEqual(
 			[(e, m["page_id"]) for e, m in self.events],
 			[
-				(f"ai_chat_tool_batch_{new_page}", new_page),
-				(f"ai_chat_step_{self.open_page}", self.open_page),
+				(f"ai_chat_tool_batch_page:{new_page}", new_page),
+				(f"ai_chat_step_page:{self.open_page}", self.open_page),
 			],
 		)
 
@@ -361,7 +361,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 		self.assertEqual(
 			[e for e, _ in self.events],
-			[f"ai_chat_refetch_{self.open_page}", f"ai_chat_refetch_{new_page}"],
+			[f"ai_chat_refetch_page:{self.open_page}", f"ai_chat_refetch_page:{new_page}"],
 		)
 		self.assertIn("Working page: 'Careers'", PageContext(runner.workspace).open_page_text(runner))
 

@@ -10,7 +10,7 @@ from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.page_writer import load_page_root
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import chunk, heading, make_page, tool_call
 
 
@@ -80,7 +80,7 @@ class TestOutOfTimeTurn(IntegrationTestCase):
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Atlas", f"turn-clock-{tag}", [heading("tchead", "Remapping")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 		self.runner = AgentRunner(
 			"make it bolder", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
 		)

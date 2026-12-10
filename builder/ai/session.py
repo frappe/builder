@@ -10,11 +10,24 @@ from builder.ai.attachments import TurnImages
 # run of empty "New chat" sessions, shallow enough to stay one small query.
 RECENT_SESSION_SCAN = 20
 
+# A chat's home is the place it lives, as "<kind>:<name>" or a bare "<kind>". Chats live on
+# pages, as "page:<page id>".
+PAGE_KIND = "page"
+
+
+def page_home(page_id: str) -> str:
+	return f"{PAGE_KIND}:{page_id}"
+
+
+def page_of(home: str | None) -> str | None:
+	"""The page a home is on, or None for a home of another kind."""
+	kind, _, name = (home or "").partition(":")
+	return name if kind == PAGE_KIND else None
+
 
 class AISession:
 	DOCTYPE = "Builder AI Session"
 	MESSAGE_DOCTYPE = "Builder AI Message"
-	PAGE_DOCTYPE = "Builder AI Session Page"
 	CONTEXT_WINDOW = 10  # how many prior turns to feed back to the model
 	IMAGE_REPLAY_LIMIT = 8  # newest attached images re-shown to a vision model
 
@@ -48,20 +61,16 @@ class AISession:
 		return next((name for name in recent if name in spoken), recent[0])
 
 	@classmethod
-	def on_page(cls, page_id: str, user: str | None = None) -> dict:
-		"""Filters for a user's chats on a page: one is on every page it was used on
-		or changed, not only the one it started on."""
-		user = user or frappe.session.user
-		listed = frappe.get_all(
-			cls.PAGE_DOCTYPE, {"page": page_id, "parenttype": cls.DOCTYPE}, pluck="parent"
-		)
-		started = frappe.get_all(cls.DOCTYPE, {"page": page_id, "session_user": user}, pluck="name")
-		return {"name": ["in", list({*listed, *started}) or [""]], "session_user": user}
+	def can_open(cls, session_id: str) -> bool:
+		"""A user's chats are global: each one opens from any home."""
+		return frappe.db.get_value(cls.DOCTYPE, session_id, "session_user") == frappe.session.user
 
 	@classmethod
-	def can_open(cls, session_id: str, page_id: str) -> bool:
-		doc = frappe.db.exists(cls.DOCTYPE, session_id) and frappe.get_doc(cls.DOCTYPE, session_id)
-		return bool(doc) and doc.session_user == frappe.session.user and cls(doc).touches(page_id)
+	def delete_home(cls, home: str) -> None:
+		"""Every user's chats that live at the home go. A chat that went on elsewhere lives
+		there now, and stays."""
+		for session in frappe.get_all(cls.DOCTYPE, {"home": home}, pluck="name"):
+			frappe.delete_doc(cls.DOCTYPE, session, ignore_missing=True, ignore_permissions=True)
 
 	@classmethod
 	def create(cls, values: dict, model: str | None = None):
@@ -79,17 +88,14 @@ class AISession:
 		return cls(doc)
 
 	@classmethod
-	def get(cls, session_id: str, page_id: str | None = None, user: str | None = None):
+	def get(cls, session_id: str, user: str | None = None):
 		user = user or frappe.session.user
 		if not frappe.db.exists(cls.DOCTYPE, session_id):
 			frappe.throw(_("AI session not found"))
 		doc = frappe.get_doc(cls.DOCTYPE, session_id)
 		if doc.session_user != user:
 			frappe.throw(_("You do not have access to this AI session"))
-		session = cls(doc)
-		if page_id and not session.touches(page_id):
-			frappe.throw(_("AI session does not belong to this page"))
-		return session
+		return cls(doc)
 
 	@classmethod
 	def try_append_message(cls, session_id: str | None, role: str, content: str, **kwargs) -> str | None:
@@ -112,29 +118,20 @@ class AISession:
 		return self._doc.name
 
 	@property
-	def page(self):
-		return self._doc.page
+	def home(self) -> str:
+		return self._doc.home
 
-	def touches(self, page_id: str) -> bool:
-		return self._doc.page == page_id or self.lists(page_id)
+	@property
+	def page(self) -> str | None:
+		return page_of(self._doc.home)
 
-	def lists(self, page_id: str) -> bool:
-		return any(row.page == page_id for row in self._doc.pages)
-
-	def add_pages(self, *page_ids: str) -> None:
-		"""Record pages this chat changed or was used on, so each of them lists it."""
-		for page_id in dict.fromkeys(page for page in page_ids if page):
-			if not self.lists(page_id):
-				self._doc.append("pages", {"page": page_id}).db_insert()
-
-	def move_to(self, page_id: str) -> None:
-		"""The chat goes on from another page: it lives there now, and both pages list it.
-		Its page is where the server's own turns (a build, a resume) report back."""
-		if not page_id or self._doc.page == page_id:
+	def move_to(self, home: str) -> None:
+		"""The chat goes on from another place, and lives there now. Its home is where the
+		server's own turns (a build, a resume) report, and which screen opens it first."""
+		if self._doc.home == home:
 			return
-		self.add_pages(self._doc.page, page_id)
-		self._doc.page = page_id
-		frappe.db.set_value(self.DOCTYPE, self._doc.name, "page", page_id, update_modified=False)
+		self._doc.home = home
+		frappe.db.set_value(self.DOCTYPE, self._doc.name, "home", home, update_modified=False)
 
 	@property
 	def selected_model(self):
@@ -306,7 +303,7 @@ class AISession:
 	def sent_from(self, content: str, metadata_json: str | None) -> str:
 		"""A message sent from another page says so: its "this page" meant that one."""
 		page = self.load_metadata(metadata_json).get("page") or {}
-		if not page.get("page_id") or page["page_id"] == self._doc.page:
+		if not page.get("page_id") or page["page_id"] == self.page:
 			return content
 		return f"[Sent from the page '{page.get('title')}' ({page.get('route')}), id {page['page_id']}]\n{content}"
 

@@ -21,7 +21,7 @@
 						variant="ghost"
 						size="sm"
 						icon="lucide-history"
-						tooltip="Chats on this page"
+						tooltip="Your chats"
 						:disabled="isSubmitting" />
 				</Dropdown>
 			</div>

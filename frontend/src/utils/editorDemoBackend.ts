@@ -13,7 +13,7 @@ const STUBS: Record<string, unknown> = {
 	"builder.ai.api.ai_setup_state": { configured: false },
 	"builder.ai.api.get_ai_models": [],
 	"builder.ai.api.get_ai_session": null,
-	"builder.ai.api.list_page_ai_sessions": [],
+	"builder.ai.api.list_ai_sessions": [],
 };
 
 // the page methods the editor only reads through; every other one would save or publish

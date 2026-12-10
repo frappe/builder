@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.utils import Block
 
 
@@ -19,21 +19,21 @@ class TestLazySessions(IntegrationTestCase):
 		).insert()
 
 	def page_sessions(self) -> list[str]:
-		return frappe.get_all(AISession.DOCTYPE, {"page": self.page.name}, pluck="name")
+		return frappe.get_all(AISession.DOCTYPE, {"home": page_home(self.page.name)}, pluck="name")
 
 	def test_reading_a_page_without_chats_creates_nothing(self):
-		result = api.get_ai_session(self.page.name, model="some/model")
+		result = api.get_ai_session(page_home(self.page.name), model="some/model")
 
 		self.assertEqual(result["session_id"], "")
 		self.assertEqual(result["messages"], [])
 		self.assertEqual(self.page_sessions(), [])
 
 	def test_reading_reopens_the_chat_that_was_talked_to(self):
-		spoken = AISession.create({"page": self.page.name})
+		spoken = AISession.create({"home": page_home(self.page.name)})
 		spoken.append_message("user", "make it blue")
-		AISession.create({"page": self.page.name})
+		AISession.create({"home": page_home(self.page.name)})
 
-		result = api.get_ai_session(self.page.name)
+		result = api.get_ai_session(page_home(self.page.name))
 
 		self.assertEqual(result["session_id"], spoken.name)
 		self.assertEqual(len(self.page_sessions()), 2)
@@ -45,13 +45,62 @@ class TestLazySessions(IntegrationTestCase):
 			patch.object(api, "resolve_api_key", return_value="key"),
 			patch.object(api.frappe, "enqueue") as enqueue,
 		):
-			result = api.run("make it blue", self.page.name, model="test/model")
+			result = api.run("make it blue", page_home(self.page.name), model="test/model")
 
 		session_id = result["session_id"]
 		self.assertEqual(self.page_sessions(), [session_id])
 		self.assertEqual(enqueue.call_args.kwargs["session_id"], session_id)
 		messages = AISession.get(session_id).get_messages()
 		self.assertEqual([(m["role"], m["content"]) for m in messages], [("user", "make it blue")])
+
+
+class TestChatHomes(IntegrationTestCase):
+	"""A chat lives at a home, such as its page. Every chat of the user opens from any home."""
+
+	def send(self, prompt: str, home: str, session_id: str | None = None, **kwargs):
+		with (
+			patch.object(api.ModelRegistry, "get_default", return_value="test/model"),
+			patch.object(api.ModelRegistry, "is_known_model", return_value=True),
+			patch.object(api, "resolve_api_key", return_value="key"),
+			patch.object(api.frappe, "enqueue") as enqueue,
+		):
+			result = api.run(prompt, home, model="test/model", session_id=session_id, **kwargs)
+		return result["session_id"], enqueue
+
+	def make_page(self) -> str:
+		return frappe.get_doc({"doctype": "Builder Page", "page_title": "Any Page"}).insert().name
+
+	def talked_to(self, home: str) -> str:
+		chat = AISession.create({"home": home})
+		chat.append_message("user", "hello")
+		return chat.name
+
+	def test_each_home_opens_its_own_last_chat_and_lists_every_chat(self):
+		first, second = self.make_page(), self.make_page()
+		on_first, on_second = (self.talked_to(page_home(page)) for page in (first, second))
+
+		self.assertEqual(api.get_ai_session(page_home(first))["session_id"], on_first)
+		self.assertEqual(api.get_ai_session(page_home(second))["session_id"], on_second)
+		self.assertTrue({on_first, on_second} <= {row["name"] for row in api.list_ai_sessions()})
+
+	def test_a_chat_goes_on_from_any_home_and_moves_there(self):
+		first, second = self.make_page(), self.make_page()
+		chat = AISession.create({"home": page_home(first)})
+
+		self.send("make it blue", page_home(second), chat.name)
+		self.assertEqual(frappe.db.get_value(AISession.DOCTYPE, chat.name, "home"), page_home(second))
+		self.assertEqual(api.get_ai_session(page_home(first), session_id=chat.name)["session_id"], chat.name)
+
+	def test_a_home_with_no_workspace_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.send("hi", "nowhere:1")
+
+	def test_another_users_chat_never_opens(self):
+		chat = AISession.create({"home": page_home(self.make_page())})
+		frappe.db.set_value(AISession.DOCTYPE, chat.name, "session_user", "Guest")
+
+		self.assertFalse(AISession.can_open(chat.name))
+		self.assertNotIn(chat.name, [row["name"] for row in api.list_ai_sessions()])
 
 
 class TestPluginsWritten(IntegrationTestCase):
@@ -65,7 +114,7 @@ class TestPluginsWritten(IntegrationTestCase):
 		).insert()
 
 	def test_lists_each_plugin_the_replies_wrote_once_oldest_first(self):
-		session = AISession.create({"page": self.page.name})
+		session = AISession.create({"home": page_home(self.page.name)})
 		session.append_message("user", "an icon picker")
 		session.append_message("assistant", "Added Icons.", metadata={"plugins": ["bob/icons"]})
 		session.append_message(
@@ -75,7 +124,7 @@ class TestPluginsWritten(IntegrationTestCase):
 		self.assertEqual(AISession.plugins_written(session.name), ["bob/icons", "bob/stickers"])
 
 	def test_a_chat_that_wrote_no_plugin_has_none(self):
-		session = AISession.create({"page": self.page.name})
+		session = AISession.create({"home": page_home(self.page.name)})
 		session.append_message("assistant", "Made the hero blue.", metadata={"operations": 2})
 
 		self.assertEqual(AISession.plugins_written(session.name), [])
@@ -91,7 +140,7 @@ class TestMessageContent(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert()
-		session = AISession.create({"page": page.name})
+		session = AISession.create({"home": page_home(page.name)})
 		svg = '<svg viewBox="0 0 18 18"><path d="M9 1a8 8 0 1 0 8 8"></path></svg>'
 		reply = 'Use `<a target="_blank" href="mailto:security@frappe.io">` for the link.'
 		session.append_message("user", f"swap in this icon {svg}")
@@ -111,7 +160,7 @@ class TestReadSourcesInHistory(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert()
-		session = AISession.create({"page": page.name})
+		session = AISession.create({"home": page_home(page.name)})
 		session.append_message("user", "make it blue")
 		session.append_message("assistant", "Made it blue.")
 		session.append_message("user", "fill the cards from eventyay")

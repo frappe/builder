@@ -7,7 +7,7 @@ from builder.ai import llm, locks
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page, texts
 
 LOCKED = "Another AI request is still working on this page"
@@ -20,7 +20,7 @@ class TestPageWorkspace(IntegrationTestCase):
 		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"pc-home-{tag}", [heading("pchead", "Welcome")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 		self.model_calls = 0
 
 	def turn(self, *rounds) -> AgentRunner:
