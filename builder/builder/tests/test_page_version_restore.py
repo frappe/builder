@@ -1,14 +1,40 @@
+import json
 from unittest.mock import patch
 
 import frappe
+from frappe.website.serve import get_response_content
 
-from builder.builder.tests.test_page_versions import PageVersionTestCase, get_script
+from builder.builder.doctype.builder_token.builder_token import get_variables_css
+from builder.builder.tests.test_page_versions import PageVersionTestCase, get_script, make_root
 
 
 class TestPageVersionRestore(PageVersionTestCase):
 	def get_changes(self, version: str) -> dict:
 		self.page.reload()
 		return {change["name"]: change for change in self.page.get_restore_plan(version)}
+
+	def get_linked_token(self) -> str:
+		self.page.reload()
+		return frappe.parse_json(self.page.draft_blocks)[0]["baseStyles"]["color"][len("var(--") : -1]
+
+	def restore_token_for_this_page(self, dark_value: str = "", version: str | None = None) -> str:
+		"""Restore the token's version for this page only, and give the token the page links."""
+		self.token.dark_value = dark_value
+		self.token.save()
+		version = version or self.page.create_manual_snapshot()
+		self.set_token("#dc2626")
+		self.page.reload()
+		self.page.restore_snapshot(version, shared="this_page")
+		return self.get_linked_token()
+
+	def make_token_page(self):
+		return frappe.get_doc(
+			{
+				"doctype": "Builder Page",
+				"page_title": "Other",
+				"draft_blocks": json.dumps([make_root(self.token.name)]),
+			}
+		).insert()
 
 	def set_script(self, content: str):
 		self.script.script = content
@@ -126,3 +152,51 @@ class TestPageVersionRestore(PageVersionTestCase):
 		version = self.page.create_manual_snapshot()
 
 		self.assertRaises(frappe.ValidationError, self.page.restore_snapshot, version, shared="everything")
+
+	def test_a_shared_token_restored_for_this_page_becomes_a_restored_copy(self):
+		self.make_token_page()
+
+		copy = frappe.get_doc("Builder Token", self.restore_token_for_this_page())
+
+		self.assertEqual(copy.copy_of, self.token.name)
+		self.assertEqual(copy.value, "#2563eb")
+		self.assertEqual(copy.group, "Restored")
+		self.assertRegex(copy.token_name, rf"^{self.token.token_name}-restored-\w{{4}}$")
+		self.assertEqual(frappe.db.get_value("Builder Token", self.token.name, "value"), "#dc2626")
+
+	def test_a_restored_copy_keeps_its_dark_value(self):
+		self.make_token_page()
+
+		copy = self.restore_token_for_this_page(dark_value="#60a5fa")
+
+		self.assertEqual(frappe.db.get_value("Builder Token", copy, "dark_value"), "#60a5fa")
+
+	def test_restoring_the_same_token_version_twice_reuses_the_copy(self):
+		self.make_token_page()
+		version = self.page.create_manual_snapshot()
+		first = self.restore_token_for_this_page(version=version)
+
+		self.assertEqual(self.restore_token_for_this_page(version=version), first)
+
+	def test_a_token_only_this_page_uses_is_restored_in_place(self):
+		self.assertEqual(self.restore_token_for_this_page(), self.token.name)
+		self.assertEqual(frappe.db.get_value("Builder Token", self.token.name, "value"), "#2563eb")
+
+	def test_the_published_page_renders_the_restored_copy(self):
+		self.make_token_page()
+		copy = self.restore_token_for_this_page()
+		with patch("builder.builder.doctype.builder_page.builder_page.capture"):
+			self.page.publish()
+
+		self.assertIn(f"var(--{copy})", get_response_content(f"/{self.page.route}"))
+		self.assertIn(f"--{copy}: #2563eb", get_variables_css())
+
+	def test_removing_page_overrides_links_the_shared_token_and_deletes_the_copy(self):
+		self.make_token_page()
+		copy = self.restore_token_for_this_page()
+
+		self.page.reload()
+		self.page.remove_page_overrides()
+
+		self.assertEqual(self.get_linked_token(), self.token.name)
+		self.assertFalse(frappe.db.exists("Builder Token", copy))

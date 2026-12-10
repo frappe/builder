@@ -24,6 +24,7 @@ class BuilderToken(StandardFileSync, Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		copy_of: DF.Link | None
 		dark_value: DF.Data | None
 		group: DF.Data | None
 		is_standard: DF.Check
