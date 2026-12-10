@@ -106,7 +106,7 @@
 							? 'bg-surface-gray-3'
 							: 'hover:bg-surface-gray-2'
 					"
-					@click="canvasStore.previewVersion(snapshot.name)">
+					@click="pageStore.previewVersion(snapshot.name)">
 					<span
 						class="mt-1.5 h-2 w-2 shrink-0 self-start rounded-full"
 						:class="SNAPSHOT_DOTS[snapshot.snapshot_type as string] || 'bg-green-500'" />

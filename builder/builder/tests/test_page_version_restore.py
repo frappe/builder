@@ -278,3 +278,16 @@ class TestPageVersionRestore(PageVersionTestCase):
 		self.page.reload()
 		self.assertEqual([row.builder_script for row in self.page.client_scripts], [self.script.name])
 		self.assertEqual(get_script(self.script.name), ".hero { opacity: 1; }")
+
+	def test_a_preview_shows_the_version_token_value_and_changes_nothing(self):
+		version = self.page.create_manual_snapshot()
+		self.set_token("#dc2626")
+		self.page.reload()
+		draft = self.page.draft_blocks
+
+		preview = self.page.get_version_preview(version)
+
+		self.assertEqual(frappe.parse_json(preview)[0]["baseStyles"][f"--{self.token.name}"], "#2563eb")
+		self.page.reload()
+		self.assertEqual(self.page.draft_blocks, draft)
+		self.assertEqual(frappe.db.get_value("Builder Token", self.token.name, "value"), "#dc2626")

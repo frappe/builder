@@ -300,6 +300,16 @@ const usePageStore = defineStore("pageStore", {
 			return res;
 		},
 
+		// a version's blocks carry its token values, so the preview shows its colors
+		async previewVersion(snapshotName: string) {
+			const res = await webPages.runDocMethod.submit({
+				name: this.selectedPage as string,
+				method: "get_version_preview",
+				snapshot: snapshotName,
+			});
+			useCanvasStore().previewVersionBlocks(res?.message, snapshotName);
+		},
+
 		async getRestorePlan(snapshotName: string): Promise<RestoreChange[]> {
 			const res = await webPages.runDocMethod.submit({
 				name: this.selectedPage as string,
