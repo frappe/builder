@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.context import AgentContext, ContextProvider
 from builder.ai.agent.loop import AgentRunner
@@ -23,7 +23,7 @@ def hooks(hook, *args, **kwargs):
 	return []
 
 
-class TestAgentContext(FrappeTestCase):
+class TestAgentContext(UnitTestCase):
 	def test_apps_add_instructions_for_the_open_page(self):
 		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
 		with patch("frappe.get_hooks", side_effect=hooks):
@@ -43,7 +43,7 @@ class Fixed(ContextProvider):
 		return self.value
 
 
-class TestContextProviders(FrappeTestCase):
+class TestContextProviders(UnitTestCase):
 	def test_the_context_joins_each_providers_text_in_order(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.loop_model = "m"
@@ -61,7 +61,7 @@ def home_page_text(runner) -> str:
 EMPTY = {"blockId": "root", "element": "div", "children": []}
 
 
-class TestHomePageNudge(FrappeTestCase):
+class TestHomePageNudge(IntegrationTestCase):
 	"""A site with no home page, whose first page Bob is about to build (each test rolls back)."""
 
 	def setUp(self):

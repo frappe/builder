@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.site_key import (
@@ -66,7 +66,7 @@ def chunk(text: str | None = None, final_usage=None):
 	return SimpleNamespace(choices=choices, usage=final_usage)
 
 
-class SiteKeyTestCase(FrappeTestCase):
+class SiteKeyTestCase(IntegrationTestCase):
 	def setUp(self):
 		self.meter = Meter()
 		for target, value in (

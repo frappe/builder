@@ -2,7 +2,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.tools.web import (
 	IMAGES_LIMIT,
@@ -32,7 +32,7 @@ def ctx(**overrides):
 	return SimpleNamespace(**{**defaults, **overrides})
 
 
-class TestHtmlToText(FrappeTestCase):
+class TestHtmlToText(UnitTestCase):
 	def test_strips_code_and_keeps_copy(self):
 		markup = "<html><script>var x=1;</script><style>.a{}</style><h1>Bakery</h1><p>Since 1―982</p></html>"
 
@@ -74,7 +74,7 @@ SPEAKERS = {
 }
 
 
-class TestPickFields(FrappeTestCase):
+class TestPickFields(UnitTestCase):
 	def test_keeps_named_keys_at_any_depth(self):
 		picked = pick_fields(SPEAKERS, {"fullname", "avatar_url"})
 
@@ -92,7 +92,7 @@ class TestPickFields(FrappeTestCase):
 		self.assertIsNone(pick_fields(SPEAKERS, {"title"}))
 
 
-class TestReadUrl(FrappeTestCase):
+class TestReadUrl(UnitTestCase):
 	def test_refuses_private_addresses(self):
 		out = run_read_url(ctx(), {"url": "http://127.0.0.1:8000/admin"})
 
@@ -240,7 +240,7 @@ class TestReadUrl(FrappeTestCase):
 		self.assertIn("limit reached", out)
 
 
-class TestResearch(FrappeTestCase):
+class TestResearch(UnitTestCase):
 	def test_uses_the_online_variant_of_the_loop_model(self):
 		with patch("builder.ai.llm.complete", return_value="- Finding (https://src)") as complete:
 			out = run_research(ctx(), {"question": "What are Café Nine's opening hours?"})

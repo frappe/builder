@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
@@ -13,7 +13,7 @@ from builder.ai.session import AISession
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
 
-class TestTurnEvents(FrappeTestCase):
+class TestTurnEvents(UnitTestCase):
 	def setUp(self):
 		self.sent = []
 
@@ -56,7 +56,12 @@ class TestTurnEvents(FrappeTestCase):
 		self.assertEqual(events.live_text, "")
 
 
-class TestTurnEventsInATurn(FrappeTestCase):
+class TestTurnEventsInATurn(IntegrationTestCase):
+	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
+
 	def test_a_read_step_names_the_block_it_read(self):
 		tag = frappe.generate_hash(length=6)
 		page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
@@ -74,7 +79,7 @@ class TestTurnEventsInATurn(FrappeTestCase):
 		self.assertEqual(runner.events.tool_steps[0]["summary"], "Read block: <h1>")
 
 
-class TestStepLabels(FrappeTestCase):
+class TestStepLabels(IntegrationTestCase):
 	def test_every_tool_the_loop_runs_as_a_step_has_a_line_in_the_users_words(self):
 		registry = build_default_registry()
 		as_steps = [registry.get(name) for name in registry.names()]

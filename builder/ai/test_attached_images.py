@@ -3,7 +3,7 @@ import json
 import os
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.artifact import read_site_image
 from builder.ai.attachments import AttachedImage, TurnImages
@@ -23,11 +23,11 @@ def saved(**kwargs) -> AttachedImage:
 
 
 def make_user(email: str) -> str:
-	if not frappe.db.exists("User", email):
-		frappe.get_doc({"doctype": "User", "email": email, "first_name": "Perm"}).insert(
-			ignore_permissions=True
-		)
-	return email
+	return frappe.db.get_value("User", {"email": email}) or (
+		frappe.get_doc({"doctype": "User", "email": email, "first_name": "Perm"})
+		.insert(ignore_permissions=True)
+		.name
+	)
 
 
 def user_row(*urls: str, legacy: bool = False) -> dict:
@@ -38,7 +38,7 @@ def user_row(*urls: str, legacy: bool = False) -> dict:
 	return {"role": "user", "content": "hi", "metadata_json": json.dumps(meta)}
 
 
-class TestAttachedImages(FrappeTestCase):
+class TestAttachedImages(IntegrationTestCase):
 	def session(self) -> AISession:
 		return AISession(frappe.new_doc("Builder AI Session"))
 
@@ -184,7 +184,7 @@ SVG_LOGO = (
 )
 
 
-class TestAttachedImageLimits(FrappeTestCase):
+class TestAttachedImageLimits(IntegrationTestCase):
 	def test_a_message_takes_twelve_images_and_a_video_s_frames(self):
 		self.assertEqual(TurnImages.MAX_IMAGES, 12 + 8)
 		frames = [{"data": DATA_URL, "video": "demo.mp4", "at": i} for i in range(8)]
@@ -199,7 +199,7 @@ class TestAttachedImageLimits(FrappeTestCase):
 		)
 
 
-class TestAttachedSVG(FrappeTestCase):
+class TestAttachedSVG(IntegrationTestCase):
 	def sent(self) -> AttachedImage:
 		# markup of its own: a File with the same content as an earlier one gets that one's address
 		logo = SVG_LOGO.replace("#123456", f"#{frappe.generate_hash(length=6)}")

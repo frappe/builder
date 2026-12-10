@@ -1,5 +1,5 @@
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from lxml import etree
 
 from builder.ai.svg_sanitizer import MAX_SVG_BYTES, SVGSanitizer
@@ -11,7 +11,7 @@ def clean(body: str) -> str:
 	return SVGSanitizer.clean(SVG.format(body))
 
 
-class TestSVGSanitizer(FrappeTestCase):
+class TestSVGSanitizer(IntegrationTestCase):
 	def test_scripts_and_what_holds_html_are_dropped(self):
 		out = clean(
 			"<script>alert(1)</script><foreignObject><div>hi</div></foreignObject>"

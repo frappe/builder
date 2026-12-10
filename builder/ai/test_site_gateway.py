@@ -6,17 +6,17 @@ import traceback
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api, test_presets
 from builder.ai.models import SITE_KEY_LISTING_KEY
-from builder.ai.test_presets import MEMBER, SITE_KEY, site_config
+from builder.ai.test_presets import SITE_KEY, site_config
 
 HOST = "grove.test"
 LISTED = ["openai/gpt-6-luna"]
 
 
-class TestSiteGateway(FrappeTestCase):
+class TestSiteGateway(IntegrationTestCase):
 	def setUp(self):
 		test_presets.TestSiteProviderIsLocked.setUp(self)
 		frappe.cache.delete(frappe.cache.make_key(SITE_KEY_LISTING_KEY))
@@ -26,7 +26,7 @@ class TestSiteGateway(FrappeTestCase):
 		self.enterContext(patch("builder.ai.models.fetch_openrouter_catalog", return_value={}))
 
 	def test_members_read_no_gateway_address(self):
-		frappe.set_user(MEMBER)
+		frappe.set_user(self.member)
 		models = api.get_ai_models()
 		providers = frappe.get_list("Builder AI Provider", fields=["*"])
 		row = frappe.get_doc("Builder AI Provider", "Frappe").as_dict()
@@ -36,7 +36,7 @@ class TestSiteGateway(FrappeTestCase):
 		self.assertTrue(all(m["gateway"] for m in frappe_models))
 
 	def test_asking_for_the_latest_models_lists_the_gateway_at_most_once_a_minute(self):
-		frappe.set_user(MEMBER)
+		frappe.set_user(self.member)
 		with patch("builder.ai.models.fetch_listing", return_value=LISTED) as fetch:
 			api.sync_ai_models("Frappe")
 			api.sync_ai_models("Frappe")

@@ -5,7 +5,7 @@ import zipfile
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import api, document_text
 from builder.ai.agent.loop import AgentRunner
@@ -77,7 +77,7 @@ def user_row(*documents: dict) -> dict:
 	}
 
 
-class TestReadingDocuments(FrappeTestCase):
+class TestReadingDocuments(IntegrationTestCase):
 	def test_each_kind_is_read_as_text(self):
 		pdf = read("menu.pdf", make_pdf(MENU, "Coffee and tea"))
 		self.assertEqual((pdf.kind, pdf.pages, pdf.scanned), ("pdf", 2, False))
@@ -140,7 +140,7 @@ class TestReadingDocuments(FrappeTestCase):
 		self.assertIn("scripts", str(refused.exception))
 
 
-class TestDocumentCaps(FrappeTestCase):
+class TestDocumentCaps(IntegrationTestCase):
 	def test_a_message_takes_so_many_documents(self):
 		documents = [request(f"n{i}.txt", b"hi") for i in range(TurnDocuments.MAX_DOCUMENTS + 1)]
 		with self.assertRaises(frappe.ValidationError):
@@ -171,7 +171,7 @@ class TestDocumentCaps(FrappeTestCase):
 		self.assertIn(f"pages 1-50 of {pages}", document.shown(1, 10**6))
 
 
-class TestScannedPDFs(FrappeTestCase):
+class TestScannedPDFs(IntegrationTestCase):
 	def test_a_scan_is_refused_to_a_model_that_cannot_see_it(self):
 		with self.assertRaises(frappe.ValidationError) as refused:
 			read("scan.pdf", make_pdf("", "12"))
@@ -194,7 +194,7 @@ class TestScannedPDFs(FrappeTestCase):
 		self.assertIn("no page of it is shown", turn.documents[2].shown(3, 10**6))
 
 
-class TestDocumentParts(FrappeTestCase):
+class TestDocumentParts(IntegrationTestCase):
 	def saved_menu(self) -> TurnDocuments:
 		# bytes of their own: a File with the same content as an earlier one gets that one's address
 		second = f"{MENU} {frappe.generate_hash()}"
@@ -241,7 +241,7 @@ class TestDocumentParts(FrappeTestCase):
 		self.assertTrue(prompt[1]["text"].startswith("Attached file 1: menu.pdf"))
 
 
-class Test3DFiles(FrappeTestCase):
+class Test3DFiles(IntegrationTestCase):
 	def test_each_3d_kind_is_taken_without_reading_it(self):
 		for name in (
 			"a.glb", "a.gltf", "a.fbx", "a.usd", "a.usda", "a.usdc", "a.USDZ",
@@ -266,7 +266,7 @@ class Test3DFiles(FrappeTestCase):
 		self.assertIn("can't see inside it", part["text"])
 
 
-class TestDocumentReplay(FrappeTestCase):
+class TestDocumentReplay(IntegrationTestCase):
 	def session(self) -> AISession:
 		return AISession(frappe.new_doc("Builder AI Session"))
 

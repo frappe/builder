@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm, locks
 from builder.ai.agent.loop import AgentRunner, CancelledError
@@ -12,8 +12,11 @@ from builder.ai.test_page_changes import ScriptedModel, heading, make_page, text
 LOCKED = "Another AI request is still working on this page"
 
 
-class TestPageWorkspace(FrappeTestCase):
+class TestPageWorkspace(IntegrationTestCase):
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"pc-home-{tag}", [heading("pchead", "Welcome")])
 		self.session_id = AISession.create({"page": self.page}).name

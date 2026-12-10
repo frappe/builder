@@ -1,7 +1,7 @@
 import json
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.data import CODE_FIELD_CAP, FIELD_CAP, get_document, query_records
 
@@ -10,7 +10,7 @@ def read(request: dict):
 	return json.loads(get_document(None, request))
 
 
-class TestGetDocument(FrappeTestCase):
+class TestGetDocument(IntegrationTestCase):
 	def test_returns_code_fields_nearly_whole(self):
 		style = "\n".join(f".rule-{i} {{ color: red; }}" for i in range(200))
 		frappe.db.set_single_value("Builder Settings", "style", style)
@@ -26,15 +26,19 @@ class TestGetDocument(FrappeTestCase):
 		self.assertIn("no field 'no_such_field'", out["no_such_field"])
 
 
-class TestGetDocumentRecordPermission(FrappeTestCase):
+class TestGetDocumentRecordPermission(IntegrationTestCase):
 	"""ToDo is readable by its owner or assignee only: the record decides, not the DocType"""
 
 	def setUp(self):
-		self.reader = "bob-reader@example.com"
-		if not frappe.db.exists("User", self.reader):
-			frappe.get_doc(
-				{"doctype": "User", "email": self.reader, "first_name": "Reader", "send_welcome_email": 0}
-			).insert(ignore_permissions=True)
+		email = "bob-reader@example.com"
+		self.reader = (
+			frappe.db.get_value("User", {"email": email})
+			or frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": "Reader", "send_welcome_email": 0}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
 		frappe.get_doc("User", self.reader).add_roles("Desk User")
 		self.theirs = frappe.get_doc({"doctype": "ToDo", "description": "not yours"}).insert().name
 		frappe.set_user(self.reader)
@@ -50,7 +54,7 @@ class TestGetDocumentRecordPermission(FrappeTestCase):
 		self.assertEqual(read({"doctype": "ToDo", "name": self.mine})["description"], "yours")
 
 
-class TestQueryRecords(FrappeTestCase):
+class TestQueryRecords(IntegrationTestCase):
 	def test_bounds_page_block_trees_and_long_values(self):
 		page = frappe.get_doc(
 			{
@@ -76,7 +80,7 @@ class TestQueryRecords(FrappeTestCase):
 		self.assertLessEqual(len(rows[0]["meta_description"]), FIELD_CAP + 1)
 
 
-class TestQueryRecordsPaging(FrappeTestCase):
+class TestQueryRecordsPaging(IntegrationTestCase):
 	def query(self, **args):
 		filters = {"page_title": ["like", "Paging Probe %"]}
 		return json.loads(query_records(None, {"doctype": "Builder Page", "filters": filters, **args}))

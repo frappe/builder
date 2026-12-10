@@ -1,4 +1,4 @@
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.context import CarriedSkillContext
 from builder.ai.agent.loop import AgentRunner
@@ -20,7 +20,7 @@ def runner_on(root) -> AgentRunner:
 	return runner
 
 
-class TestSkillBoundTools(FrappeTestCase):
+class TestSkillBoundTools(UnitTestCase):
 	def test_a_skill_bound_tool_is_offered_only_with_its_skill(self):
 		self.assertNotIn("connect_form", offered())
 		self.assertIn("connect_form", offered({"forms-and-data"}))
@@ -50,7 +50,7 @@ class TestSkillBoundTools(FrappeTestCase):
 		self.assertIn("components", runner.attached_skills)
 
 
-class TestSkillsAcrossTurns(FrappeTestCase):
+class TestSkillsAcrossTurns(IntegrationTestCase):
 	def runner_after(self, message_type: str, skills: list[str], children=()) -> AgentRunner:
 		session = AISession.create({}, "m")
 		session.append_message(
@@ -82,7 +82,7 @@ class TestSkillsAcrossTurns(FrappeTestCase):
 		self.assertEqual(CarriedSkillContext().text(self.runner_after("clarification", ["new-page"])), "")
 
 
-class TestSkillIndex(FrappeTestCase):
+class TestSkillIndex(IntegrationTestCase):
 	def test_a_personal_site_is_routed_to_its_skill(self):
 		self.assertIn("- personal-site: a person's own site", Skills.index())
 		self.assertIn("read_skill('personal-site')", Prompts.AGENT_SYSTEM)

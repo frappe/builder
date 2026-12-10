@@ -9,7 +9,7 @@ from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm, test_presets
 from builder.ai.agent.loop import AgentRunner
@@ -62,7 +62,7 @@ def listing_response(entries=LISTED):
 	return response
 
 
-class TestAnthropicParams(FrappeTestCase):
+class TestAnthropicParams(IntegrationTestCase):
 	"""What each of Builder's calls asks of Anthropic's own API."""
 
 	def test_no_call_sends_a_sampling_knob_and_every_call_names_its_effort(self):
@@ -154,7 +154,7 @@ class CapturedAnthropic:
 		self.server.server_close()
 
 
-class TestWhatLitellmSends(FrappeTestCase):
+class TestWhatLitellmSends(IntegrationTestCase):
 	"""The request bodies themselves, as litellm's native Anthropic route writes them."""
 
 	TOOLS: ClassVar[list] = [
@@ -200,7 +200,7 @@ class TestWhatLitellmSends(FrappeTestCase):
 		self.assertEqual(title, "Pricing Plans")
 
 
-class TestRefusal(FrappeTestCase):
+class TestRefusal(IntegrationTestCase):
 	"""A refusal (finish_reason content_filter from litellm) ends the turn with words, applying nothing of
 	the round it cut off."""
 
@@ -246,7 +246,7 @@ def thought(text):
 	return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=None)], usage=None)
 
 
-class TestPageGenerationThinking(FrappeTestCase):
+class TestPageGenerationThinking(IntegrationTestCase):
 	"""Claude plans a whole page before it writes a line of it, which can take a minute or more: its thinking
 	streams into a thinking step meanwhile, so neither the chat nor the canvas sits silent."""
 
@@ -288,7 +288,7 @@ class TestPageGenerationThinking(FrappeTestCase):
 		self.assertTrue(all(s["status"] == "done" for s in runner.events.steps if s["kind"] == "thinking"))
 
 
-class TestAnthropicSiteKey(FrappeTestCase):
+class TestAnthropicSiteKey(IntegrationTestCase):
 	"""`ai_keys: [{"provider": "anthropic", "api_key": ...}]`: Anthropic's own API as the Frappe provider."""
 
 	def setUp(self):
@@ -443,7 +443,7 @@ class TestAnthropicSiteKey(FrappeTestCase):
 		self.assertEqual(frappe.db.get_single_value("Builder Settings", "default_ai_model"), own.name)
 
 
-class TestAnthropicUsage(FrappeTestCase):
+class TestAnthropicUsage(IntegrationTestCase):
 	"""What a call on the site key settles with, from the usage Anthropic reports through litellm."""
 
 	def test_cache_reads_and_writes_are_told_apart(self):

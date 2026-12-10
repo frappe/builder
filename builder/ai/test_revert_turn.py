@@ -8,7 +8,7 @@ import json
 import os
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 from frappe.utils import get_files_path
 
 from builder.ai.agent.loop import AgentRunner
@@ -28,7 +28,7 @@ def tree(*texts: str) -> str:
 	)
 
 
-class TestRevertTurn(FrappeTestCase):
+class TestRevertTurn(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		# Builder's own revert, whatever an installed host refuses on save (frappe.page's own site refuses

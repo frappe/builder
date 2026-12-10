@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import page_writer
 from builder.ai.agent.tools.data import write_page_data_script
@@ -23,7 +23,7 @@ CLEAN_ROOT = {"blockId": "root", "element": "div", "children": [], "innerHTML": 
 JINJA_ROOT = {"blockId": "root", "element": "div", "children": [], "innerHTML": "{{ 6*7 }}"}
 
 
-class TestContentAHostingAppRefuses(FrappeTestCase):
+class TestContentAHostingAppRefuses(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()

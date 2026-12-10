@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.tools.preview import attach_block_images, render_page_image, run_preview_page
@@ -14,7 +14,7 @@ from builder.builder.tests.hosting_hooks import hosting_hooks, isolate, page_too
 from builder.html_preview_image import SITE_ONLY_POLICY, render, render_full_page, site_only
 
 
-class TestRenderPageImage(FrappeTestCase):
+class TestRenderPageImage(UnitTestCase):
 	def test_renders_from_a_real_viewport_size(self):
 		page = Mock()
 		page.get_preview_html.return_value = "<p>Hi</p>"
@@ -27,7 +27,7 @@ class TestRenderPageImage(FrappeTestCase):
 		)
 
 
-class TestFullPageCapture(FrappeTestCase):
+class TestFullPageCapture(UnitTestCase):
 	def setUp(self):
 		super().setUp()
 		self.generator = Mock(_devtools_url=None, _chromium_process=None)
@@ -176,7 +176,7 @@ class TestFullPageCapture(FrappeTestCase):
 		)
 
 
-class TestPreviewOffTheWeb(FrappeTestCase):
+class TestPreviewOffTheWeb(IntegrationTestCase):
 	"""A hosting app that withholds Bob's web tools (frappe.page's own site) keeps its server off the web, and
 	its pages load nothing from outside: the screenshots Bob takes and the page thumbnails fetch nothing either."""
 
@@ -257,7 +257,7 @@ class TestPreviewOffTheWeb(FrappeTestCase):
 		self.assertFalse(thumbnail())
 
 
-class TestPreviewPageErrors(FrappeTestCase):
+class TestPreviewPageErrors(IntegrationTestCase):
 	def test_a_page_that_raises_says_why_instead_of_blaming_the_renderer(self):
 		import frappe
 

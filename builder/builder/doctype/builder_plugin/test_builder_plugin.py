@@ -2,14 +2,14 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder.tests.plugin_fixtures import drop_installations, make_installation, write_entry
 
 PLUGIN = "acme/released"
 
 
-class TestBuilderPlugin(FrappeTestCase):
+class TestBuilderPlugin(IntegrationTestCase):
 	def setUp(self):
 		drop_installations(PLUGIN)
 		self.addCleanup(drop_installations, PLUGIN)

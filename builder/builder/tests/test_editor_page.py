@@ -3,14 +3,14 @@ from unittest.mock import patch
 
 import frappe
 from frappe.client import set_value
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.www._builder import get_context, get_editor_boot
 
 CLOUD_SETTINGS = "frappe.integrations.frappe_providers.cloud_settings"
 
 
-class TestEditorPage(FrappeTestCase):
+class TestEditorPage(IntegrationTestCase):
 	def editor_context(self, dev_server: int) -> frappe._dict:
 		context = frappe._dict()
 		with patch.object(frappe, "_dev_server", dev_server), patch("builder.www._builder.capture"):

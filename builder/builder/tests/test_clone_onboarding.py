@@ -5,7 +5,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.clone_onboarding import (
 	CLONE_USER,
@@ -28,7 +28,11 @@ SESSION = "builder.clone_onboarding.public_session"
 HEALTH = "builder.clone_onboarding.live_service_api"
 
 
-class CloneTestCase(FrappeTestCase):
+def clone_user_id() -> str | None:
+	return frappe.db.get_value("User", {"email": CLONE_USER})
+
+
+class CloneTestCase(IntegrationTestCase):
 	def setUp(self):
 		frappe.db.set_default(STATE_KEY, "")
 		# the module commits so the service can use the key mid-request; the class rollback must still undo it
@@ -65,8 +69,8 @@ class TestStartClone(CloneTestCase):
 		payload = called.call_args_list[0].args[2]
 		self.assertEqual(view["status"], "Queued")
 		self.assertEqual(confirmed, [True])
-		self.assertEqual(frappe.db.get_value("User", CLONE_USER, "api_key"), payload["api_key"])
-		self.assertTrue({"System Manager", "Website Manager"} <= set(frappe.get_roles(CLONE_USER)))
+		self.assertEqual(frappe.db.get_value("User", clone_user_id(), "api_key"), payload["api_key"])
+		self.assertTrue({"System Manager", "Website Manager"} <= set(frappe.get_roles(clone_user_id())))
 		self.assertEqual(json.loads(payload["design"])["mode"], "redesign")
 		self.assertEqual(
 			json.loads(frappe.db.get_default(STATE_KEY)), {"clone": "m1", "token": "t1", "api": "clone.api"}
@@ -87,7 +91,7 @@ class TestStartClone(CloneTestCase):
 		nonce.assert_not_called()
 
 
-class TestServiceHealth(FrappeTestCase):
+class TestServiceHealth(IntegrationTestCase):
 	def test_probes_the_clone_app_without_credentials_or_redirects(self):
 		with patch(SESSION) as make_session:
 			get = make_session.return_value.__enter__.return_value.get
@@ -152,18 +156,18 @@ class TestCloneStatus(CloneTestCase):
 		with patch(SERVICE, return_value={"status": "Done"}) as service:
 			self.assertEqual(clone_status()["status"], "Done")
 		service.assert_called_once_with("moveday.api", "status", {"move": "m1", "token": "t1"}, http="GET")
-		self.assertEqual(frappe.db.get_value("User", CLONE_USER, ["enabled", "api_key"]), (0, None))
+		self.assertEqual(frappe.db.get_value("User", clone_user_id(), ["enabled", "api_key"]), (0, None))
 		disable_clone_user()
 
 
-class TestConfirmCloneRequest(FrappeTestCase):
+class TestConfirmCloneRequest(UnitTestCase):
 	def test_a_nonce_confirms_once(self):
 		frappe.cache.set_value(nonce_key("abc"), 1)
 		self.assertTrue(confirm_clone_request("abc"))
 		self.assertFalse(confirm_clone_request("abc"))
 
 
-class TestCallService(FrappeTestCase):
+class TestCallService(UnitTestCase):
 	def service(self, status: int, body: dict) -> MagicMock:
 		response = MagicMock(status_code=status, is_redirect=False)
 		response.json.return_value = body
