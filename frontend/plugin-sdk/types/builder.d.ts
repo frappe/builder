@@ -10,7 +10,7 @@
  * types reach most of the editor's source.
  */
 declare module "builder" {
-	import type { Component, ComputedRef } from "vue";
+	import type { Component, ComputedRef, DefineComponent, SlotsType } from "vue";
 
 	type RegistryEntry = {
 		name: string;
@@ -151,6 +151,45 @@ declare module "builder" {
 	 * or at the end of the page, and selects it. Cmd+Z takes it out.
 	 */
 	export function insertBlock(options: Record<string, unknown>): Block | undefined;
+
+	export type AIChatSuggestion = {
+		/** What the button shows. */
+		label: string;
+		/** What a click puts in the composer, for the user to finish and send. */
+		prompt: string;
+	};
+
+	/**
+	 * Bob's chat panel, for a plugin's own view, such as a dashboard item. It fills its container.
+	 *
+	 * The chat has no page: Bob works on the site, with the tools and the context that apps give
+	 * through `builder_agent_tools` and `builder_agent_context`, and on one page each turn through
+	 * `work_on_page`. The user's chats are the same in every plugin. In the editor, open the Chat
+	 * tab instead: `useBuilderStore().leftPanelActiveTab = "Chat"`.
+	 */
+	export const AIChatPanel: DefineComponent<
+		{
+			suggestions?: AIChatSuggestion[];
+			placeholder?: string;
+			/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front: "blog" gives "<plugin>:blog". Defaults to the plugin's one home. */
+			home?: string;
+			/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
+			context?: () => Record<string, unknown>;
+		},
+		{},
+		{},
+		{},
+		{},
+		{},
+		{},
+		{},
+		string,
+		{},
+		{},
+		{},
+		/** `actions`: buttons at the end of the panel's header, such as Close. */
+		SlotsType<{ actions?: {} }>
+	>;
 
 	/** Call from a draggable element's dragstart; the canvas inserts the block where it is dropped. */
 	export function startBlockDrag(event: DragEvent, options: Record<string, unknown>): void;
