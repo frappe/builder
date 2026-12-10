@@ -432,7 +432,16 @@ import { confirm } from "@/utils/helpers";
 import { historyTimestamp } from "@/utils/historyTimestamp";
 import { tokenType, useBuilderToken } from "@/utils/useBuilderToken";
 import { Button, Dialog, TabButtons, toast, Tooltip } from "frappe-ui";
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type ComponentPublicInstance } from "vue";
+import {
+	computed,
+	nextTick,
+	onBeforeUnmount,
+	reactive,
+	ref,
+	toRaw,
+	watch,
+	type ComponentPublicInstance,
+} from "vue";
 
 const props = defineProps<{
 	modelValue: boolean;
@@ -540,16 +549,20 @@ const getRowObject = (variable: BuilderToken) => {
 	}
 	return row;
 };
-// tokens also change outside the table (generators, AI, undo, CSV import); the row being edited keeps its draft
+// tokens also change outside the table (generators, AI, undo, CSV import); the row being edited keeps its draft.
+// Read and write only these fields: a deep watch walks every token on each color picker step.
+const TOKEN_FIELDS = ["token_name", "value", "dark_value", "group", "type", "is_standard"] as const;
 watch(
-	variables,
-	(tokens) => {
-		for (const token of tokens) {
+	() => variables.value.map((token) => TOKEN_FIELDS.map((field) => token[field])),
+	() => {
+		for (const token of variables.value) {
 			const row = rowObjects.get(token.name);
-			if (row && editingCell.value?.rowId !== row.id) Object.assign(row, token);
+			if (!row || editingCell.value?.rowId === row.id) continue;
+			for (const field of TOKEN_FIELDS) {
+				if (toRaw(row)[field] !== token[field]) Object.assign(row, { [field]: token[field] });
+			}
 		}
 	},
-	{ deep: true },
 );
 
 const tokenSnapshot = (row: Row) => ({
