@@ -50,12 +50,17 @@ class TestPluginWorkspace(IntegrationTestCase):
 		return patch("frappe.get_hooks", side_effect=hooks)
 
 	def test_the_editors_screen_is_told_by_the_page_context_alone(self):
-		screen = {"selected_block_ids": ["hero"], "canvas_theme": "dark", "tab": "drafts"}
+		screen = {
+			"selected_blocks": [{"id": "hero", "label": "Hero"}],
+			"canvas_theme": "dark",
+			"tab": "drafts",
+		}
 		workspace = PageWorkspace(PLUGIN, context=screen)
 		turn = self.runner(workspace)
 
 		told = next(p for p in workspace.context_providers if isinstance(p, ScreenContext)).text(turn)
 		self.assertNotIn("canvas_theme", told)
+		self.assertNotIn("selected_blocks", told)
 		self.assertIn('"tab": "drafts"', told)
 		self.assertEqual((workspace.selected_block_ids, workspace.canvas_theme), (["hero"], "dark"))
 

@@ -39,7 +39,6 @@ def run(
 	model: str | None = None,
 	session_id: str | None = None,
 	images: list | None = None,
-	selected_block_context: list | None = None,
 	display_text: str | None = None,
 	effort: str | None = None,
 	context: dict | None = None,
@@ -79,7 +78,7 @@ def run(
 		session = AISession.get(session_id)
 		session.move_to(home)
 		# each message keeps the page it was sent from, since a chat goes on across pages
-		msg_meta: dict = {"selectedBlockContext": selected_block_context or []}
+		msg_meta: dict = {}
 		if page_id:
 			msg_meta["page"] = page_row(page_id)
 		if context:

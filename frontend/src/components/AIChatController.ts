@@ -984,13 +984,12 @@ export class AIChatController {
 		this.prompt.value = "";
 
 		// Only explicitly attached blocks travel with the message.
-		const selectedBlockContext = this.attachedBlocks.value.map((b) => ({ id: b.id, label: b.label }));
-		const selectedIds = this.attachedBlocks.value.map((b) => b.id);
+		const selectedBlocks = this.attachedBlocks.value.map((b) => ({ id: b.id, label: b.label }));
 		this.attachedBlocks.value = [];
 		// what the user's screen shows: the editor's selection and theme, or the panel's own
 		const screen = {
 			...this.screenContext?.(),
-			...(selectedIds.length ? { selected_block_ids: selectedIds } : {}),
+			...(selectedBlocks.length ? { selected_blocks: selectedBlocks } : {}),
 			...(this.onPage ? { canvas_theme: this.builderStore.canvasDarkMode ? "dark" : "light" } : {}),
 		};
 		const context = Object.keys(screen).length ? screen : undefined;
@@ -1000,7 +999,7 @@ export class AIChatController {
 		this.pendingDisplayText = null;
 
 		const contextMeta: Record<string, any> = {};
-		if (selectedBlockContext.length) contextMeta.selectedBlockContext = selectedBlockContext;
+		if (context) contextMeta.context = context;
 		if (images.length) contextMeta.attachedImages = sentImages(images);
 		if (displayText) contextMeta.displayText = displayText;
 
@@ -1031,7 +1030,6 @@ export class AIChatController {
 					...(context ? { context } : {}),
 					model: this.selectedModel.value,
 					session_id: sessionId,
-					...(selectedBlockContext.length ? { selected_block_context: selectedBlockContext } : {}),
 					...(images.length ? { images } : {}),
 					...(displayText ? { display_text: displayText } : {}),
 					...(this.selectedEffort.value ? { effort: this.selectedEffort.value } : {}),
