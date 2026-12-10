@@ -33,7 +33,9 @@ def get_script(name: str) -> str:
 	return frappe.db.get_value("Builder Client Script", name, "script")
 
 
-class TestPageVersions(IntegrationTestCase):
+class PageVersionTestCase(IntegrationTestCase):
+	"""A page whose blocks use a token and which links a client script."""
+
 	def setUp(self):
 		# the bench worker would render the preview from committed data and cache stale token CSS
 		preview = patch("builder.builder.doctype.builder_page.builder_page.BuilderPage.enqueue_preview_image")
@@ -60,6 +62,12 @@ class TestPageVersions(IntegrationTestCase):
 		self.page.update(values)
 		self.page.save()
 
+	def set_token(self, value: str):
+		self.token.value = value
+		self.token.save()
+
+
+class TestPageVersions(PageVersionTestCase):
 	def test_a_version_keeps_page_fields_and_pins_shared_documents(self):
 		data = get_version(self.page.create_manual_snapshot())
 
@@ -117,10 +125,6 @@ class TestPageVersions(IntegrationTestCase):
 		second = get_version(self.page.create_manual_snapshot())["_dependencies"]
 
 		self.assertEqual(first, second)
-
-	def set_token(self, value: str):
-		self.token.value = value
-		self.token.save()
 
 	def test_a_changed_token_gets_a_new_token_version(self):
 		first = get_version(self.page.create_manual_snapshot())["_dependencies"]
