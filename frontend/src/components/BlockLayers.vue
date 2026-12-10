@@ -102,7 +102,7 @@
 							aria-hidden="true"
 							@click.stop="element.toggleVisibility()" />
 					</span>
-					<div v-if="canShowChildLayer(element)">
+					<div v-if="canShowChildLayer(element)" class="layer-children">
 						<BlockLayers
 							:blocks="element.children"
 							:ref="childLayer"
@@ -456,18 +456,19 @@ defineExpose({
 }
 
 .block-selected {
-	@apply overflow-hidden !bg-surface-blue-1 text-ink-gray-9;
+	@apply text-ink-gray-9;
 }
 
 .block-selected > span {
-	@apply rounded-none bg-surface-blue-3;
+	@apply rounded-4 ring-1 ring-inset ring-outline-blue-5;
+}
+
+/* Only the nested layers get a fill; :has skips a selected layer with no children. */
+.block-selected > .layer-children:has(.block-layer-item) {
+	@apply mt-0.5 rounded-4 bg-surface-blue-1;
 }
 
 .block-selected .block-layer-item {
 	@apply bg-transparent;
-}
-
-.block-selected .block-layer-item > span {
-	@apply rounded-none;
 }
 </style>
