@@ -10,9 +10,13 @@ from builder.ai.attachments import TurnImages
 # run of empty "New chat" sessions, shallow enough to stay one small query.
 RECENT_SESSION_SCAN = 20
 
-# A chat's home is the place it lives, as "<kind>:<name>" or a bare "<kind>". Chats live on
-# pages, as "page:<page id>".
+# A chat's home is the place it lives, as "<kind>:<name>" or a bare "<kind>". Builder has
+# the "page" kind. A plugin's kind is its name, as "<publisher>/<plugin>".
 PAGE_KIND = "page"
+
+
+def home_kind(home: str) -> str:
+	return home.partition(":")[0]
 
 
 def page_home(page_id: str) -> str:

@@ -7,6 +7,7 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent import loop, pending
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool, ToolRegistry
 from builder.ai.agent.tools import forms
@@ -119,7 +120,8 @@ class TestProposals(IntegrationTestCase):
 				request_create_doctype(None, {"name": "Bob Visit Log", "fields": [{"fieldname": "title"}]}),
 				request_seed_sample_data(None, {"doctype": "User", "rows": [{"email": "x@example.com"}]}),
 				forms.request_connect_form(
-					SimpleNamespace(page_id="page-x"), form_payload("Bob Visit Request")
+					SimpleNamespace(workspace=SimpleNamespace(page_id="page-x")),
+					form_payload("Bob Visit Request"),
 				),
 			]
 
@@ -132,7 +134,9 @@ class TestProposals(IntegrationTestCase):
 				None, {"name": "Builder Page", "fields": [{"fieldname": "title"}]}
 			)
 			with patch.object(forms, "connected_submission_doctype", return_value="Bob Visit Request"):
-				connected = forms.request_connect_form(SimpleNamespace(page_id="page-x"), {})
+				connected = forms.request_connect_form(
+					SimpleNamespace(workspace=SimpleNamespace(page_id="page-x")), {}
+				)
 			missing = forms.missing_create_permission("Builder Page")
 
 		self.assertIn("already EXISTS", reused)
@@ -161,7 +165,9 @@ class TestChatPrivacy(IntegrationTestCase):
 			listed = frappe.get_list(
 				"Builder AI Message", filters={"name": ["in", [mine, theirs]]}, pluck="name"
 			)
-			through_bob = run_python(SimpleNamespace(page_id=page), {"script": script})
+			through_bob = run_python(
+				SimpleNamespace(workspace=PageWorkspace(page_home(page))), {"script": script}
+			)
 
 		self.assertEqual(listed, [mine])
 		self.assertEqual(json.loads(through_bob), ["hi", None, None, 1])

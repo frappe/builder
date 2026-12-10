@@ -82,7 +82,11 @@ class TestOutOfTimeTurn(IntegrationTestCase):
 		self.page = make_page("Atlas", f"turn-clock-{tag}", [heading("tchead", "Remapping")])
 		self.session_id = AISession.create({"home": page_home(self.page)}).name
 		self.runner = AgentRunner(
-			"make it bolder", "m", "k", workspace=PageWorkspace(self.page), session_id=self.session_id
+			"make it bolder",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(self.page)),
+			session_id=self.session_id,
 		)
 
 	def run_turn(self, complete) -> dict:

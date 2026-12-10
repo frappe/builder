@@ -3,6 +3,7 @@ the card at the end of the turn (agent/page_changes.py), and built the turn afte
 
 from typing import TYPE_CHECKING
 
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ create_page = Tool(
 	describe=describe_create_page,
 	label=("Proposing a new page", "Proposed a new page"),
 	side="server",
+	available=on_pages,
 	handler=run_create_page,
 	description=(
 		"Propose a NEW page for this site, only when the user asks for another page (an empty open "

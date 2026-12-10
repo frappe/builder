@@ -25,16 +25,14 @@ from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
 from builder.ai.agent.events import TurnEvents
-from builder.ai.agent.page.context import PageContext
-from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
-from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
+from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.skills import Skills
 
 logger = frappe.logger("builder.ai.agent.loop")
@@ -174,7 +172,7 @@ class AgentRunner:
 			workspace.event_tags if workspace else None,
 		)
 		self.context_providers = (
-			(PageContext(self.workspace), *CONTEXT_PROVIDERS) if self.workspace else CONTEXT_PROVIDERS
+			(*workspace.context_providers, *CONTEXT_PROVIDERS) if workspace else CONTEXT_PROVIDERS
 		)
 		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
@@ -307,10 +305,6 @@ class AgentRunner:
 			time.sleep(step)
 			waited += step
 
-	@property
-	def page_id(self) -> str | None:
-		return self.workspace.page_id if self.workspace else None
-
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
 		"""The cache-read slice of prompt tokens, across provider shapes: OpenAI/litellm
@@ -376,12 +370,6 @@ class AgentRunner:
 				task_type="agent",
 				metadata={"status": "pending_action", **card.metadata},
 			)
-
-	def build_skill_context(self) -> str:
-		"""Include the build guide when the model asks to inspect an empty page."""
-		if not self.workspace or (self.workspace.root and self.workspace.root.get("children")):
-			return ""
-		return self.attach_skill("new-page", "For building on this empty page")
 
 	def attach_skill(self, name: str, reason: str) -> str:
 		"""A skill the open page's state calls for, put in context before the model asks."""
@@ -851,7 +839,7 @@ class AgentRunner:
 		AISession.clear_notes(self.session_id)
 		started = time.monotonic()
 		logger.info(
-			f"AgentRunner.run: page_id={self.page_id}, model={self.model}, "
+			f"AgentRunner.run: home={self.workspace and self.workspace.home}, model={self.model}, "
 			f"session_id={self.session_id}, user={self.user}"
 		)
 
@@ -1067,10 +1055,10 @@ class AgentRunner:
 
 		elapsed_ms = round((time.monotonic() - started) * 1000)
 		logger.info(
-			"AI turn done | page=%s rounds=%d llm_calls=%d prompt_tokens=%d "
+			"AI turn done | home=%s rounds=%d llm_calls=%d prompt_tokens=%d "
 			"cached_tokens=%d completion_tokens=%d total_tokens=%d tool_failures=%d "
 			"stream_retries=%d elapsed_ms=%d stop=%s",
-			self.page_id,
+			self.workspace and self.workspace.home,
 			len(self.trace),
 			self.usage["calls"],
 			self.usage["prompt_tokens"],
@@ -1194,8 +1182,9 @@ def run_agent_job(
 	prompt: str,
 	model: str,
 	*,
+	home: str | None = None,
+	context: dict | None = None,
 	page_id: str | None = None,
-	open_page_id: str | None = None,
 	next_builds: list[dict] | None = None,
 	**kwargs,
 ):
@@ -1205,6 +1194,9 @@ def run_agent_job(
 	if image := kwargs.pop("image_url", None):
 		kwargs["images"] = [{"data": image, "url": kwargs.get("image_file_url") or ""}]
 	kwargs.pop("image_file_url", None)
+	# ...and jobs queued before chats had homes name the open page.
+	home = home or page_home(kwargs.pop("open_page_id", None) or page_id)
 	# The queue carries ids. The workspace reads the database, so the job builds it.
-	workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
+	page_work = {"page_id": page_id, "next_builds": next_builds} if page_id else {}
+	workspace = get_workspace_class(home)(home, context=context, **page_work)
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()
