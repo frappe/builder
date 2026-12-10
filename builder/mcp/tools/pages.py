@@ -63,13 +63,13 @@ def read_page(page: str, block: str | None = None) -> Result:
 	if block:
 		return Result(read_block(root, block, refs, label))
 	sets = {}
-	parts = [
+	parts = (
 		f"Page {label}, as it is in the editor (its draft, when it has one). Change it with edit_page and "
 		"these @refs; get_guide('markup') explains the edit script.",
 		render_reference(root, design_digest(root), SET_PREFIX, sets, refs),
 		render_components(root),
 		render_scripts(page_id),
-	]
+	)
 	remember_sets(page_id, sets)
 	return Result("\n\n".join(part for part in parts if part))
 
@@ -132,7 +132,7 @@ PAGE = {
 	"description": "The page's id (from list_pages), its route, or its title.",
 }
 
-TOOLS = [
+TOOLS = (
 	Tool(
 		name="list_pages",
 		title="List pages",
@@ -187,4 +187,4 @@ TOOLS = [
 		required=("page",),
 		handler=publish_page,
 	),
-]
+)

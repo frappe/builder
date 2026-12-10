@@ -40,12 +40,12 @@ class TestEndpoint(IntegrationTestCase):
 	def test_a_guest_or_a_browser_session_is_asked_to_sign_in(self):
 		frappe.set_user("Guest")
 		try:
-			status, body, response = rpc("tools/list")
+			status, _, response = rpc("tools/list")
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(status, 401)
 		self.assertTrue(response.headers["WWW-Authenticate"].startswith("Bearer"))
-		status, body, _ = rpc("tools/list", auth=None)
+		status = rpc("tools/list", auth=None)[0]
 		self.assertEqual(status, 401)
 
 	def test_only_post(self):

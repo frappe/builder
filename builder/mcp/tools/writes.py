@@ -78,7 +78,7 @@ def outline(root: dict) -> str:
 	return f"{kept}\n… ({text.count(chr(10)) - kept.count(chr(10))} more blocks)"
 
 
-TOOLS = [
+TOOLS = (
 	Tool(
 		name="edit_page",
 		title="Edit a page",
@@ -117,4 +117,4 @@ TOOLS = [
 		handler=write_page,
 		destructive=True,
 	),
-]
+)

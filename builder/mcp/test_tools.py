@@ -4,6 +4,7 @@ answer every refusal with a message the agent can act on."""
 from unittest.mock import patch
 
 import frappe
+from frappe import _
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import locks
@@ -24,7 +25,7 @@ def policy_rules():
 
 
 def refuse_on_save(doc, method=None):
-	frappe.throw("Not on this host")
+	frappe.throw(_("Not on this host"))
 
 
 class TestPageTools(IntegrationTestCase):

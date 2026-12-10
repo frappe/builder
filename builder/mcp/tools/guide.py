@@ -40,7 +40,7 @@ def get_guide(topic: str) -> Result:
 	return Result(TOPICS[topic]())
 
 
-TOOLS = [
+TOOLS = (
 	Tool(
 		name="get_guide",
 		title="Read a guide",
@@ -54,4 +54,4 @@ TOOLS = [
 		handler=get_guide,
 		read_only=True,
 	),
-]
+)

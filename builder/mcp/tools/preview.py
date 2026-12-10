@@ -44,7 +44,7 @@ def may_reach_web() -> bool:
 	return allowed is None or WEB_TOOLS <= allowed
 
 
-TOOLS = [
+TOOLS = (
 	Tool(
 		name="preview_page",
 		title="Preview a page",
@@ -61,4 +61,4 @@ TOOLS = [
 		handler=preview_page,
 		read_only=True,
 	),
-]
+)
