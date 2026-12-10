@@ -3,7 +3,7 @@ it before the turn, sends it the client ops of each round, and closes it when th
 ends, however the turn ends.
 
 A chat's home decides its workspace. Builder's own kinds map to their Workspace class. Any
-other kind is the name of an enabled plugin, and its homes get a plain Workspace."""
+other kind is the name of an enabled plugin, and its homes work as the dashboard does."""
 
 import json
 from dataclasses import dataclass
@@ -34,8 +34,9 @@ class Card:
 	metadata: dict
 
 
-WORKSPACES = {PAGE_KIND: "builder.ai.agent.page.workspace.PageWorkspace"}
-PLUGIN_WORKSPACE = "builder.ai.agent.workspace.Workspace"
+PAGE_WORKSPACE = "builder.ai.agent.page.workspace.PageWorkspace"
+WORKSPACES = {PAGE_KIND: PAGE_WORKSPACE, "dashboard": PAGE_WORKSPACE}
+PLUGIN_WORKSPACE = PAGE_WORKSPACE
 
 
 def get_workspace_class(home: str) -> type["Workspace"]:

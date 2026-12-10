@@ -194,12 +194,12 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.session_id = AISession.create({"home": page_home(self.open_page)}).name
 		self.events = []
 
-	def run_turn(self, *rounds, next_builds=None):
+	def run_turn(self, *rounds, next_builds=None, home=None):
 		runner = AgentRunner(
 			"change the about page",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(self.open_page), next_builds=next_builds),
+			workspace=PageWorkspace(home or page_home(self.open_page), next_builds=next_builds),
 			session_id=self.session_id,
 		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
@@ -253,6 +253,80 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		results = [m["content"] for m in self.model.messages if m["role"] == "tool"]
 		self.assertIn("Change it with edit_page", results[0])
 		self.assertNotIn("kind", self.messages()[-1]["metadata"])
+
+	def test_a_saved_draft_tells_open_views_of_the_page(self):
+		from builder.ai.page_writer import save_draft_blocks
+
+		with patch("frappe.publish_realtime") as publish:
+			save_draft_blocks(self.other, load_page_root(self.other))
+
+		self.assertEqual(publish.call_args.args[0], "list_update")
+		self.assertEqual(publish.call_args.args[1]["name"], self.other)
+		self.assertEqual(publish.call_args.kwargs["doctype"], "Builder Page")
+
+	def chat_in_dashboard(self):
+		self.session_id = AISession.create({"home": "dashboard"}).name
+
+	def run_dashboard_turn(self, *rounds):
+		return self.run_turn(*rounds, home="dashboard")
+
+	def test_a_dashboard_chat_works_on_the_page_it_names(self):
+		self.chat_in_dashboard()
+
+		self.run_dashboard_turn(
+			[("work_on_page", {"page": self.other})],
+			[("edit_page", {"ops": '@abouthead2 "Our story"'})],
+			"Done.",
+		)
+
+		self.assertEqual(texts(self.other)["abouthead2"], "Our story")
+		reply = self.messages()[-1]["metadata"]
+		self.assertEqual((reply["workingPage"]["page_id"], reply["pageId"]), (self.other, self.other))
+		self.assertIn("revertSnapshot", reply)
+		# the chat hears its events in the dashboard, and the page's editors hear the edits
+		channels = {event.rsplit("_", 1)[1] for event, _ in self.events if event.startswith("ai_chat_")}
+		self.assertEqual(channels, {"dashboard", page_home(self.other)})
+
+	def test_a_dashboard_turn_works_on_one_page(self):
+		runner = AgentRunner(
+			"x",
+			"m",
+			"k",
+			workspace=PageWorkspace("dashboard"),
+			session_id=AISession.create({"home": "dashboard"}).name,
+		)
+		self.addCleanup(lambda: runner.workspace.close(runner))
+
+		context = runner.workspace.take(runner, self.other)
+		second = runner.workspace.take(runner, self.open_page)
+
+		self.assertIn(f"id {self.other}", context)
+		self.assertIn("outside the editor", context)
+		self.assertNotIn("generate_page", runner.unavailable_tools)
+		self.assertIn("FAILED", second)
+		self.assertEqual(runner.workspace.page_id, self.other)
+
+	def test_the_next_dashboard_turn_hears_of_the_last_working_page(self):
+		self.chat_in_dashboard()
+		self.run_dashboard_turn([("work_on_page", {"page": self.other})], "Read it.")
+
+		runner = AgentRunner("x", "m", "k", workspace=PageWorkspace("dashboard"), session_id=self.session_id)
+		context = PageContext(runner.workspace).text(runner)
+
+		self.assertIn(f"work_on_page('{self.other}')", context)
+
+	def test_a_page_approved_in_the_dashboard_builds_there(self):
+		self.chat_in_dashboard()
+		runner = AgentRunner("build", "m", "k", workspace=PageWorkspace("dashboard", page_id=self.other))
+
+		self.assertTrue(runner.workspace.off_screen)
+		self.assertEqual(
+			(runner.events.channel, runner.workspace.build_page["page_id"]), ("dashboard", self.other)
+		)
+		self.assertIn(
+			"A new page the user approved. The user is outside the editor",
+			PageContext(runner.workspace).open_page_text(runner),
+		)
 
 	def test_the_editors_changed_blocks_land_on_the_reply_not_the_card(self):
 		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
