@@ -67,7 +67,7 @@ class TestContentAHostingAppRefuses(IntegrationTestCase):
 		self.assertNotIn("{{", self.stored("draft_blocks"))
 
 	def test_refused_page_settings_are_not_saved(self):
-		ctx = SimpleNamespace(page_id=self.page.name)
+		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=self.page.name))
 		with (
 			hosting_hooks(builder_content_problems=[refuse_template_syntax]),
 			self.assertRaises(frappe.ValidationError),
@@ -77,7 +77,7 @@ class TestContentAHostingAppRefuses(IntegrationTestCase):
 
 	def test_a_refused_page_data_script_is_neither_run_nor_saved(self):
 		"""Bob's data script is test-run before it saves; the hosting app is asked before that run"""
-		ctx = SimpleNamespace(page_id=self.page.name)
+		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=self.page.name))
 		with hosting_hooks(builder_content_problems=[refuse_template_syntax]):
 			with (
 				patch(

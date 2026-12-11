@@ -22,7 +22,7 @@ from builder.ai.documents import TurnDocuments
 from builder.ai.host_policy import check_prompt
 from builder.ai.llm import Effort, resolve_api_key, route, settings_api_key
 from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
-from builder.ai.presets import get_credits_url, get_site_ai_key
+from builder.ai.presets import get_site_ai_key
 from builder.ai.session import AISession, page_home, page_of
 from builder.ai.turns import TurnQueue
 from builder.utils import has_page_write
