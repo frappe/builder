@@ -162,7 +162,7 @@ declare module "builder" {
 	/**
 	 * Bob's chat panel, for a plugin's own view, such as a dashboard item. It fills its container.
 	 *
-	 * The chat has no page: Bob works on the site, with the tools and the guide of every app's
+	 * The chat has no page: Bob works on the site, with the tools and the context of every app's
 	 * workspace (the `builder_agent_workspace` hook), and on one page each turn through
 	 * `work_on_page`. The user's chats are the same in every plugin. In the editor, open the Chat
 	 * tab instead: `useBuilderStore().leftPanelActiveTab = "Chat"`.

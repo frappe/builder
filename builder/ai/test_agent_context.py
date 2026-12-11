@@ -29,12 +29,12 @@ def hooks(hook, *args, **kwargs):
 
 class AppWorkspace(Workspace):
 	@classmethod
-	def get_guide(cls, page_id):
-		return f"Guide for {page_id}"
+	def get_app_context(cls, page_id):
+		return f"Context for {page_id}"
 
 
 class TestAgentContext(UnitTestCase):
-	def test_every_installed_workspace_gives_its_guide_after_the_hooks(self):
+	def test_every_installed_workspace_gives_its_context_after_the_hooks(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("dashboard"))
 		with (
 			patch("frappe.get_hooks", side_effect=hooks),
@@ -43,7 +43,7 @@ class TestAgentContext(UnitTestCase):
 			),
 		):
 			self.assertEqual(
-				AgentContext("page-x").text(runner), "Instructions for page-x\n\nGuide for page-x"
+				AgentContext("page-x").text(runner), "Instructions for page-x\n\nContext for page-x"
 			)
 
 	def test_apps_add_instructions_for_the_open_page(self):

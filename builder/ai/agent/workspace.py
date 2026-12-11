@@ -2,7 +2,7 @@
 the turn and closes it when the turn ends, however the turn ends.
 
 Each installed app may give one workspace through the builder_agent_workspace hook. Every
-turn gets the tools and the guide of every installed workspace, whichever one is open.
+turn gets the tools and the context of every installed workspace, whichever one is open.
 
 A chat's home decides the open workspace. Builder's own kinds map to their Workspace class.
 Any other kind is the name of an enabled plugin: the workspace of the app that ships it, or a
@@ -83,7 +83,7 @@ class Workspace:
 		return []
 
 	@classmethod
-	def get_guide(cls, page_id: str | None) -> str | None:
+	def get_app_context(cls, page_id: str | None) -> str | None:
 		"""What Bob reads in every turn about this app: what it is for and how to use its tools,
 		and the turn's page if it is one of the app's. None for nothing."""
 		return None
@@ -97,7 +97,7 @@ class Workspace:
 	def context_providers(self) -> tuple["ContextProvider", ...]:
 		"""What the model reads while this workspace is open, such as the page tree or the
 		screen in words, before the context every turn has. An override starts from super(),
-		which holds the screen and every installed workspace's guide."""
+		which holds the screen and every installed workspace's context."""
 		from builder.ai.agent.context import AgentContext, ScreenContext
 
 		return (ScreenContext(self.screen_context), AgentContext())

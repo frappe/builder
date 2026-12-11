@@ -126,8 +126,8 @@ The workspace is a subclass of `builder.ai.agent.workspace.Workspace`. To keep t
 
 | Level | When | Members |
 | --- | --- | --- |
-| Installed | In every turn, at every home, while the app is installed | `get_app_tools()`: the app's tools. `get_guide(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a chat without a page |
-| Open | While a chat is at one of the homes of the app's plugin | `prompt`, `tools`, `context_providers`, such as the panel's `screenContext` in words, `open`, `close` and `reply`. Start `tools` and `context_providers` from `super()`: it holds every installed workspace's tools and guide |
+| Installed | In every turn, at every home, while the app is installed | `get_app_tools()`: the app's tools. `get_app_context(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a chat without a page |
+| Open | While a chat is at one of the homes of the app's plugin | `prompt`, `tools`, `context_providers`, such as the panel's `screenContext` in words, `open`, `close` and `reply`. Start `tools` and `context_providers` from `super()`: it holds every installed workspace's tools and context |
 
 Builder finds the app of a plugin from the plugin's row, or from the app's manifests for a plugin in development.
 

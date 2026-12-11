@@ -25,8 +25,9 @@ class ContextProvider:
 
 
 class AgentContext(ContextProvider):
-	"""The guide of every installed app's workspace (Workspace.get_guide): about the app, and
-	about the turn's page, or with None for a chat with no page. The open workspace gives the page."""
+	"""The context of every installed app's workspace (Workspace.get_app_context): about the
+	app, and about the turn's page, or with None for a chat with no page. The open workspace
+	gives the page."""
 
 	def __init__(self, page_id: str | None = None):
 		self.page_id = page_id
@@ -38,8 +39,8 @@ class AgentContext(ContextProvider):
 		legacy = [
 			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
 		]
-		guides = [workspace.get_guide(self.page_id) for workspace in get_installed_workspaces()]
-		return "\n\n".join(text for text in (*legacy, *guides) if text)
+		contexts = [workspace.get_app_context(self.page_id) for workspace in get_installed_workspaces()]
+		return "\n\n".join(text for text in (*legacy, *contexts) if text)
 
 
 class MemoryContext(ContextProvider):
