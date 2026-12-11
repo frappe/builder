@@ -48,7 +48,7 @@ class ToolContext:
 
 	workspace: "Workspace"
 	events: "TurnEvents"
-	registry: "ToolRegistry"
+	tools: "ToolRegistry"
 	user: str
 	session_id: str | None
 	model: str
@@ -211,5 +211,5 @@ def build_default_registry(page_tools: bool = False) -> ToolRegistry:
 	for method in frappe.get_hooks("builder_agent_tools"):
 		registry.extend(frappe.get_attr(method)())
 	for workspace in get_installed_workspaces():
-		registry.extend(workspace.get_tools())
+		registry.extend(workspace.get_app_tools())
 	return registry

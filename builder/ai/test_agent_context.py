@@ -85,13 +85,13 @@ class TestHomePageNudge(IntegrationTestCase):
 		frappe.db.set_single_value("Builder Settings", "home_page", "")
 		frappe.db.set_single_value("Website Settings", "home_page", "")
 
-	def nudge(self, root=EMPTY, registry=None) -> str:
+	def nudge(self, root=EMPTY, tools=None) -> str:
 		runner = AgentRunner(
 			"Build my bakery's site",
 			model="m",
 			api_key="k",
 			workspace=PageWorkspace(page_home("page-x")),
-			registry=registry,
+			tools=tools,
 		)
 		runner.workspace.tree = WorkingTree(root)
 		return PageContext(runner.workspace).home_page_text(runner)
@@ -121,4 +121,4 @@ class TestHomePageNudge(IntegrationTestCase):
 		registry = ToolRegistry()
 		registry.extend([default.get(name) for name in default.names() if name != "set_home_page"])
 
-		self.assertEqual(self.nudge(registry=registry), "")
+		self.assertEqual(self.nudge(tools=registry), "")

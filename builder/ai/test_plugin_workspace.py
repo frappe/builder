@@ -89,7 +89,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 		self.assertEqual((workspace.selected_block_ids, workspace.canvas_theme), (["hero"], "dark"))
 
 	def test_a_workspace_with_no_pages_has_no_page_tools(self):
-		names = set(Workspace(PLUGIN).registry.names())
+		names = set(Workspace(PLUGIN).tools.names())
 
 		self.assertIn("query_records", names)
 		self.assertFalse({"edit_page", "read_page", "create_page", "set_home_page"} & names)

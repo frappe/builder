@@ -131,7 +131,7 @@ class PageWorkspace(Workspace):
 		return Prompts.AGENT_SYSTEM
 
 	@property
-	def registry(self) -> ToolRegistry:
+	def tools(self) -> ToolRegistry:
 		return build_page_registry()
 
 	@property
@@ -258,9 +258,9 @@ class PageWorkspace(Workspace):
 	def hold_back_cards(self, turn: "ToolContext") -> None:
 		"""Changes held for the user's OK end the turn on their own card, and only the chat's
 		last message takes a click: the tools that end a turn on another card wait."""
-		registry = turn.registry
-		for name in registry.names():
-			if registry.get(name).side == "terminal":
+		tools = turn.tools
+		for name in tools.names():
+			if tools.get(name).side == "terminal":
 				turn.held_back[name] = HELD_CARD
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:

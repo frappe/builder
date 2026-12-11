@@ -26,7 +26,7 @@ class TestSkillBoundTools(UnitTestCase):
 
 	def test_calling_one_before_its_skill_asks_for_the_skill(self):
 		runner = runner_on({"blockId": "root", "children": []})
-		tool = runner.registry.get("write_page_data_script")
+		tool = runner.tools.get("write_page_data_script")
 
 		out = runner.run_handler(tool, {"tool_name": tool.name, "args": {}})
 

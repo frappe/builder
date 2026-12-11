@@ -138,9 +138,9 @@ class TestPageWorkspace(IntegrationTestCase):
 		args = {"script_type": "CSS", "script": ".hero { color: red; }"}
 
 		with patch("frappe.publish_realtime"):
-			runner.run_handler(runner.registry.get("read_page"), {"args": {}})
+			runner.run_handler(runner.tools.get("read_page"), {"args": {}})
 			self.assertIsNone(runner.workspace.revert_snapshot)
-			runner.run_handler(runner.registry.get("set_page_script"), {"args": args})
+			runner.run_handler(runner.tools.get("set_page_script"), {"args": args})
 		self.assertTrue(runner.workspace.revert_snapshot)
 
 	def test_a_tree_a_tool_wrote_reaches_the_tree_and_the_draft(self):

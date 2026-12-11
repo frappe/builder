@@ -78,7 +78,7 @@ def load_workspace_class(path: str) -> type["Workspace"]:
 
 class Workspace:
 	@classmethod
-	def get_tools(cls) -> list["Tool"]:
+	def get_app_tools(cls) -> list["Tool"]:
 		"""The tools this app gives Bob in every turn, whichever workspace is open."""
 		return []
 
@@ -104,14 +104,14 @@ class Workspace:
 
 	@property
 	def prompt(self) -> str:
-		"""Bob's system prompt in this place: who Bob is, how Bob works, what the place is for."""
+		"""Bob's system prompt at this home: who Bob is, how Bob works, what the home is for."""
 		from builder.ai.prompts import Prompts
 
 		return Prompts.AGENT_CORE
 
 	@property
-	def registry(self) -> "ToolRegistry":
-		"""The tools Bob may call in this place."""
+	def tools(self) -> "ToolRegistry":
+		"""The tools Bob may call at this home."""
 		from builder.ai.agent.registry import build_default_registry
 
 		return build_default_registry()

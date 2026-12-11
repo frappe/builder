@@ -218,7 +218,7 @@ class PageContext(ContextProvider):
 		root = self.workspace.root
 		if self.workspace.off_screen or (root and root.get("children")):
 			return ""
-		if not turn.registry.get("set_home_page") or site_has_home_page():
+		if not turn.tools.get("set_home_page") or site_has_home_page():
 			return ""
 		if frappe.db.exists("Builder Page", {"is_template": 0, "name": ("!=", self.page_id)}):
 			return ""

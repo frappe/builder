@@ -121,7 +121,7 @@ class AgentRunner:
 		session_id: str | None = None,
 		images: list[dict] | None = None,
 		effort: str | None = None,
-		registry: ToolRegistry | None = None,
+		tools: ToolRegistry | None = None,
 		system_prompt: str | None = None,
 	):
 		self.prompt = prompt
@@ -136,7 +136,7 @@ class AgentRunner:
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
 		self.clock = TurnClock(self.effort.turn_budget)
-		self.registry = registry or workspace.registry
+		self.tools = tools or workspace.tools
 		# Skills in context, including read_skill results; reset on every turn.
 		self.attached_skills: set[str] = set()
 		self.round_skills: set[str] = set()
@@ -188,7 +188,7 @@ class AgentRunner:
 		self.tool_context = ToolContext(
 			workspace=workspace,
 			events=self.events,
-			registry=self.registry,
+			tools=self.tools,
 			user=self.user,
 			session_id=session_id,
 			model=model,
@@ -431,7 +431,7 @@ class AgentRunner:
 		stream = llm.complete_with_tools(
 			self.loop_model,
 			messages,
-			self.registry.schemas(self.round_skills, self.tool_context.unavailable_tools),
+			self.tools.schemas(self.round_skills, self.tool_context.unavailable_tools),
 			self.effort.params("agent"),
 			api_key=self.api_key,
 			stream=True,
@@ -559,7 +559,7 @@ class AgentRunner:
 		tool this user or model can't use, "unknown": no tool of that name."""
 		if op["tool_name"] in self.tool_context.unavailable_tools:
 			return "unavailable"
-		tool = self.registry.get(op["tool_name"])
+		tool = self.tools.get(op["tool_name"])
 		if tool and tool.artifact:
 			return "artifact"
 		return tool.side if tool else "unknown"
@@ -616,7 +616,7 @@ class AgentRunner:
 			)
 		if held := self.tool_context.held_back.get(op["tool_name"]):
 			return held
-		tool = self.registry.get(op["tool_name"])
+		tool = self.tools.get(op["tool_name"])
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
 			# already exists") — the reason goes back as a tool result and the loop
@@ -738,7 +738,7 @@ class AgentRunner:
 			self.fail_turn(str(blocked))
 			return
 
-		self.tool_context.unavailable_tools = self.registry.unavailable(self.tool_context)
+		self.tool_context.unavailable_tools = self.tools.unavailable(self.tool_context)
 		label = ModelRegistry.get_label(self.loop_model)
 		self.events.emit("progress", message=f"Thinking with {label}" if label else "Thinking…")
 
@@ -828,7 +828,7 @@ class AgentRunner:
 		nothing in the round still needs a look: every call landed, and none was a read
 		whose result the model has yet to see."""
 		reply, self.tool_context.proposed_reply = self.tool_context.proposed_reply, ""
-		if any((tool := self.registry.get(op["tool_name"])) and tool.reads_only for op in ops):
+		if any((tool := self.tools.get(op["tool_name"])) and tool.reads_only for op in ops):
 			return ""
 		return "" if any("FAILED" in str(result) for result in results) else reply
 
@@ -987,7 +987,7 @@ class AgentRunner:
 		persists the message). Returns the handler's return value: None = the turn
 		is over (question/plan/confirm card emitted); a string = the handler DECLINED
 		(invalid proposal) and the loop should continue with that as the tool result."""
-		tool = self.registry.get(op["tool_name"])
+		tool = self.tools.get(op["tool_name"])
 		if missing := self.skill_missing(tool):
 			return missing
 		if not (tool and tool.handler):

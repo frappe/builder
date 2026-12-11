@@ -114,7 +114,7 @@ class TestAppTools(UnitTestCase):
 		tool = registry.Tool(name="app_tool", side="server", description="d", parameters={}, handler=print)
 
 		class AppWorkspace(Workspace):
-			get_tools = staticmethod(lambda: [tool])
+			get_app_tools = staticmethod(lambda: [tool])
 
 		with patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=[AppWorkspace]):
 			built = registry.build_default_registry()
