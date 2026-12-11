@@ -1028,6 +1028,7 @@ export {
 	getDataForKey,
 	getDefaultPropsList,
 	getErrorMessage,
+	getFontNameFromFile,
 	getImageBlock,
 	getNumberFromPx,
 	getPageUsageMessage,

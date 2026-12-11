@@ -125,7 +125,7 @@ describe("ChatAttachments", () => {
 		expect(toast.error).toHaveBeenLastCalledWith("huge.pdf is over 10 MB");
 		sized.add([file("a.pdf", "application/pdf", 8 * MB), file("b.pdf", "application/pdf", 8 * MB)]);
 		expect(sized.items.value.map((a) => a.name)).toEqual(["a.pdf"]);
-		expect(toast.error).toHaveBeenLastCalledWith("These documents are too large to send together");
+		expect(toast.error).toHaveBeenLastCalledWith("These files are too large to send together");
 	});
 });
 

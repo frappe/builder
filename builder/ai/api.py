@@ -148,7 +148,10 @@ def run(
 	)
 	capture("builder_ai_used", "builder")
 	frappe.local.response.http_status_code = 202
-	return {"status": "accepted", "session_id": session_id}
+	response = {"status": "accepted", "session_id": session_id}
+	if fonts := docs.fonts():
+		response["fonts"] = fonts
+	return response
 
 
 def turn_effort(level: str | None, model: str) -> Effort:

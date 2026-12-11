@@ -1,6 +1,7 @@
 import type Block from "@/block";
 import builderTokens from "@/data/builderToken";
 import { webPages } from "@/data/webPage";
+import userFont from "@/data/userFonts";
 import { type AIChatHandlers, attachAIChatListeners, detachAIChatListeners } from "@/components/ai/realtime";
 import { type AffectedItems, type PageCanvas, ToolDispatcher } from "@/components/ai/toolDispatch";
 import { type Credits, creditsFor } from "@/components/ai/commands/shared";
@@ -15,6 +16,7 @@ import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import usePageStore from "@/stores/pageStore";
 import { confirm, getErrorMessage } from "@/utils/helpers";
+import { registerCustomFont } from "@/utils/fontManager";
 import { useBuilderToken } from "@/utils/useBuilderToken";
 import { until, useLocalStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
@@ -1081,8 +1083,14 @@ export class AIChatController {
 					...(this.selectedEffort.value ? { effort: this.selectedEffort.value } : {}),
 				}),
 			}).submit();
+			const response = result as {
+				session_id?: string;
+				status?: string;
+				message?: string;
+				fonts?: Record<string, string>;
+			};
+			if (response.fonts) loadInstalledFonts(response.fonts);
 			if (!stillOwned()) return true;
-			const response = result as { session_id?: string; status?: string; message?: string };
 			if (response.session_id) this.sessionId.value = response.session_id;
 			// a blank chat's first send created its session; list it in the switcher
 			if (!sessionId) this.loadSessions();
@@ -1176,4 +1184,11 @@ export class AIChatController {
 	unmount() {
 		if (this.home.value) detachAIChatListeners(this.builderStore.realtime, this.home.value, this.handlers);
 	}
+}
+
+/** Fonts a message installed on the site, by family: loaded now, so text Bob sets in one shows in it at
+ * once, and listed in the font picker. */
+function loadInstalledFonts(fonts: Record<string, string>) {
+	for (const [family, url] of Object.entries(fonts)) registerCustomFont(family, url);
+	userFont.reload();
 }
