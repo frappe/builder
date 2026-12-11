@@ -53,14 +53,14 @@ class TestSkillBoundTools(UnitTestCase):
 
 class TestSkillsAcrossTurns(IntegrationTestCase):
 	def runner_after(self, message_type: str, skills: list[str], children=()) -> AgentRunner:
-		session = AISession.create({}, "m")
+		runner = runner_on({"blockId": "root", "children": list(children)})
+		session = AISession.create({"home": page_home(runner.page_id)}, "m")
 		session.append_message(
 			"assistant",
 			"Which of the 412 do you still remember?",
 			message_type=message_type,
 			metadata={"status": "ui", "skills": skills},
 		)
-		runner = runner_on({"blockId": "root", "children": list(children)})
 		runner.session_id = session.name
 		return runner
 
