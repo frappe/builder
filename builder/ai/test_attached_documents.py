@@ -9,6 +9,7 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import api, document_text
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.documents import AttachedDocument, TurnDocuments
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession, page_home
@@ -232,7 +233,12 @@ class TestDocumentParts(IntegrationTestCase):
 		page, session = chat_session()
 		turn = self.saved_menu()
 		runner = AgentRunner(
-			"make a menu page", "m", "k", page_id=page, session_id=session, documents=turn.payload()
+			"make a menu page",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(page)),
+			session_id=session,
+			documents=turn.payload(),
 		)
 		prompt = runner.build_messages()[-1]["content"]
 		self.assertIn("publishes a copy", prompt[0]["text"])
