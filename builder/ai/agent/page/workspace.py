@@ -29,10 +29,6 @@ HELD_CARD = (
 	"ask anything else on your next turn."
 )
 
-# What the editor sends in `screen_context`, told by the page context.
-EDITOR_SCREEN = ("selected_blocks", "canvas_theme")
-
-
 # The tools that change the working page. A chat off the editor starts with none, so they
 # wait for work_on_page. They stay in the schemas, which open the prompt the provider caches.
 PAGE_CHANGING_TOOLS = (
@@ -55,6 +51,10 @@ def build_page_registry() -> ToolRegistry:
 
 
 class PageWorkspace(Workspace):
+	# The screen_context keys this workspace's own providers tell in words, so the screen's JSON
+	# leaves them out. The editor's are told by the page context. A subclass adds its own.
+	explained_screen: tuple[str, ...] = ("selected_blocks", "canvas_theme")
+
 	def __init__(
 		self,
 		home: str,
@@ -121,7 +121,7 @@ class PageWorkspace(Workspace):
 		from builder.ai.agent.context import AgentContext, ScreenContext
 		from builder.ai.agent.page.context import PageContext
 
-		rest = {key: value for key, value in self.screen_context.items() if key not in EDITOR_SCREEN}
+		rest = {key: value for key, value in self.screen_context.items() if key not in self.explained_screen}
 		return (PageContext(self), ScreenContext(rest), AgentContext(self.page_id))
 
 	@property

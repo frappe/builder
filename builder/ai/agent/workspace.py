@@ -1,8 +1,12 @@
 """What a turn works on and changes. A turn has one workspace: the runner opens it before
 the turn and closes it when the turn ends, however the turn ends.
 
-A chat's home decides its workspace. Builder's own kinds map to their Workspace class. Any
-other kind is the name of an enabled plugin, and its homes work as the dashboard does."""
+Each installed app may give one workspace through the builder_agent_workspace hook. Every
+turn gets the tools and the guide of every installed workspace, whichever one is open.
+
+A chat's home decides the open workspace. Builder's own kinds map to their Workspace class.
+Any other kind is the name of an enabled plugin: the workspace of the app that ships it, or a
+PageWorkspace, so its homes work as the dashboard does."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -12,11 +16,12 @@ from frappe import _
 
 from builder.ai.session import PAGE_KIND, home_kind
 from builder.plugins.access import find_installation
+from builder.plugins.app_plugins import get_plugin_app
 
 if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.registry import ToolRegistry
+	from builder.ai.agent.registry import Tool, ToolRegistry
 
 
 class TurnBlocked(Exception):
@@ -40,11 +45,31 @@ PLUGIN_WORKSPACE = PAGE_WORKSPACE
 def get_workspace_class(home: str) -> type["Workspace"]:
 	kind = home_kind(home)
 	path = WORKSPACES.get(kind)
-	if not path and find_installation(kind, enabled_only=True):
-		# an app may give its plugin's homes a workspace through builder_agent_workspaces
-		path = (frappe.get_hooks("builder_agent_workspaces", default={}).get(kind) or [PLUGIN_WORKSPACE])[-1]
+	# a dev server loads its plugin only while the installation is disabled (plugins/development.py)
+	if not path and find_installation(kind, enabled_only=not frappe.conf.get("developer_mode")):
+		path = get_plugin_workspace_path(kind)
 	if not path:
 		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
+	return load_workspace_class(path)
+
+
+def get_plugin_workspace_path(plugin: str) -> str:
+	app = get_plugin_app(plugin)
+	paths = frappe.get_hooks("builder_agent_workspace", app_name=app) if app else []
+	return (paths or [PLUGIN_WORKSPACE])[-1]
+
+
+def get_installed_workspaces() -> list[type["Workspace"]]:
+	"""The workspace of each installed app, in the order of the installed apps. Their tools open
+	the prompt the provider caches, so the order must stay fixed."""
+	return [
+		load_workspace_class(paths[-1])
+		for app in frappe.get_installed_apps()
+		if (paths := frappe.get_hooks("builder_agent_workspace", app_name=app))
+	]
+
+
+def load_workspace_class(path: str) -> type["Workspace"]:
 	workspace_class = frappe.get_attr(path)
 	if not issubclass(workspace_class, Workspace):
 		frappe.throw(_("{0} is not a Bob workspace").format(path))
@@ -52,6 +77,17 @@ def get_workspace_class(home: str) -> type["Workspace"]:
 
 
 class Workspace:
+	@classmethod
+	def get_tools(cls) -> list["Tool"]:
+		"""The tools this app gives Bob in every turn, whichever workspace is open."""
+		return []
+
+	@classmethod
+	def get_guide(cls, page_id: str | None) -> str | None:
+		"""What Bob reads in every turn about this app: what it is for and how to use its tools,
+		and the turn's page if it is one of the app's. None for nothing."""
+		return None
+
 	def __init__(self, home: str, screen_context: dict | None = None):
 		self.home = home
 		# What the user's screen shows, as the chat panel sent it with the message.
@@ -59,8 +95,9 @@ class Workspace:
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
-		"""What the model reads about this place, before the context every turn has. An
-		override keeps super()'s, or the apps' builder_agent_context text goes."""
+		"""What the model reads while this workspace is open, such as the page tree or the
+		screen in words, before the context every turn has. An override starts from super(),
+		which holds the screen and every installed workspace's guide."""
 		from builder.ai.agent.context import AgentContext, ScreenContext
 
 		return (ScreenContext(self.screen_context), AgentContext())

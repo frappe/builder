@@ -25,17 +25,19 @@ class ContextProvider:
 
 
 class AgentContext(ContextProvider):
-	"""Instructions installed apps give through the builder_agent_context hook: for the turn's
-	page, or with None for a chat with no page. The workspace gives the page."""
+	"""The guide of every installed app's workspace (Workspace.get_guide): about the app, and
+	about the turn's page, or with None for a chat with no page. The open workspace gives the page."""
 
 	def __init__(self, page_id: str | None = None):
 		self.page_id = page_id
 
 	def text(self, turn: "AgentRunner") -> str:
-		texts = (
-			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
-		)
-		return "\n\n".join(text for text in texts if text)
+		from builder.ai.agent.workspace import get_installed_workspaces
+
+		# deprecated: builder_agent_context. Phase it out once apps moved to their workspace.
+		legacy = [frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")]
+		guides = [workspace.get_guide(self.page_id) for workspace in get_installed_workspaces()]
+		return "\n\n".join(text for text in (*legacy, *guides) if text)
 
 
 class MemoryContext(ContextProvider):

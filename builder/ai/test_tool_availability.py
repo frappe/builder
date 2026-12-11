@@ -105,7 +105,22 @@ CACHED_ORDER = [
 
 
 class TestAppTools(UnitTestCase):
-	"""An app gives Bob its own tools through the builder_agent_tools hook."""
+	"""An app gives Bob its own tools through its workspace, or the deprecated builder_agent_tools hook."""
+
+	def test_an_installed_workspace_gives_bob_its_tools(self):
+		from builder.ai.agent import registry
+		from builder.ai.agent.workspace import Workspace
+
+		tool = registry.Tool(name="app_tool", side="server", description="d", parameters={}, handler=print)
+
+		class AppWorkspace(Workspace):
+			get_tools = staticmethod(lambda: [tool])
+
+		with patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=[AppWorkspace]):
+			built = registry.build_default_registry()
+
+		self.assertIs(built.get("app_tool"), tool)
+		self.assertEqual(built.names()[-1], "app_tool")
 
 	def test_an_app_gives_bob_tools_through_the_hook(self):
 		from builder.ai.agent import registry
@@ -114,6 +129,7 @@ class TestAppTools(UnitTestCase):
 		with (
 			patch.object(registry.frappe, "get_hooks", return_value=["app.tools"]),
 			patch.object(registry.frappe, "get_attr", return_value=lambda: [tool]),
+			patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=[]),
 		):
 			built = registry.build_default_registry()
 

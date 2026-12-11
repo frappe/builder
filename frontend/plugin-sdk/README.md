@@ -114,15 +114,24 @@ The user's chats are global: the panel lists all of them, wherever they live. A 
 
 #### What Bob gets at the plugin's home
 
-Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. He gets the `screenContext` as JSON. The app's `builder_agent_tools` hook gives Bob tools, and its `builder_agent_context` hook gives him text, with `None` for a chat without a page.
+Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. He gets the `screenContext` as JSON, without the keys that the open workspace tells in words. A `PageWorkspace` names those keys in `explained_screen`.
 
-An app can give its plugin's homes a workspace of its own, through the `builder_agent_workspaces` hook. Key it by the plugin's name:
+An app gives Bob one workspace, through the `builder_agent_workspace` hook in its `hooks.py`:
 
 ```python
-builder_agent_workspaces = {"acme/notes": "acme_notes.bob.NotesWorkspace"}
+builder_agent_workspace = "acme_notes.bob.NotesWorkspace"
 ```
 
-The workspace is a subclass of `builder.ai.agent.workspace.Workspace`. It gives Bob's system prompt (`prompt`), his tools (`registry`) and what he reads about the place (`context_providers`). To keep the page tools, subclass `builder.ai.agent.page.workspace.PageWorkspace`.
+The workspace is a subclass of `builder.ai.agent.workspace.Workspace`. To keep the page tools, subclass `builder.ai.agent.page.workspace.PageWorkspace`. It works at two levels:
+
+| Level | When | Members |
+| --- | --- | --- |
+| Installed | In every turn, at every home, while the app is installed | `get_tools()`: the app's tools. `get_guide(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a chat without a page |
+| Open | While a chat is at one of the homes of the app's plugin | `prompt`, `registry`, `context_providers`, such as the panel's `screenContext` in words, `open`, `close` and `reply`. Start `registry` and `context_providers` from `super()`: it holds every installed workspace's tools and guide |
+
+Builder finds the app of a plugin from the plugin's row, or from the app's manifests for a plugin in development.
+
+The `builder_agent_tools` and `builder_agent_context` hooks still work, but they are deprecated. Use one way in an app, not both.
 
 In the editor, use the Chat tab, which is on the open page: `useBuilderStore().leftPanelActiveTab = "Chat"`.
 

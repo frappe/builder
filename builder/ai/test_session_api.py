@@ -138,7 +138,11 @@ class TestChatHomes(IntegrationTestCase):
 	def test_a_home_with_no_workspace_is_refused(self):
 		make_installation("acme/off", enabled=0)
 		for home in ("nowhere:1", "acme/off:1"):
-			with self.subTest(home=home), self.assertRaises(frappe.ValidationError):
+			with (
+				self.subTest(home=home),
+				patch.dict(frappe.conf, {"developer_mode": 0}),
+				self.assertRaises(frappe.ValidationError),
+			):
 				self.send("hi", home)
 
 	def test_another_users_chat_never_opens(self):

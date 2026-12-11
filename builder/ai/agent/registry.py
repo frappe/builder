@@ -198,14 +198,18 @@ TOOL_MODULES = (
 
 
 def build_default_registry(page_tools: bool = False) -> ToolRegistry:
-	"""Every tool module's tools, without its PAGE_TOOLS unless asked, then the tools
-	installed apps give Bob through the builder_agent_tools hook. Imported lazily, as
-	tool handlers import the loop."""
+	"""Every tool module's tools, without its PAGE_TOOLS unless asked, then the tools of every
+	installed app's workspace. Imported lazily, as tool handlers import the loop."""
+	from builder.ai.agent.workspace import get_installed_workspaces
+
 	registry = ToolRegistry()
 	for name in TOOL_MODULES:
 		module = importlib.import_module(f"builder.ai.agent.tools.{name}")
 		left_out = set() if page_tools else {tool.name for tool in getattr(module, "PAGE_TOOLS", ())}
 		registry.extend(tool for tool in module.TOOLS if tool.name not in left_out)
+	# deprecated: builder_agent_tools. Phase it out once apps moved to their workspace.
 	for method in frappe.get_hooks("builder_agent_tools"):
 		registry.extend(frappe.get_attr(method)())
+	for workspace in get_installed_workspaces():
+		registry.extend(workspace.get_tools())
 	return registry
