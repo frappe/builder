@@ -245,6 +245,31 @@ class TestDocumentParts(IntegrationTestCase):
 		self.assertTrue(prompt[1]["text"].startswith("Attached file 1: menu.pdf"))
 
 
+class Test3DFiles(IntegrationTestCase):
+	def test_each_3d_kind_is_taken_without_reading_it(self):
+		for name in (
+			"a.glb", "a.gltf", "a.fbx", "a.usd", "a.usda", "a.usdc", "a.USDZ",
+			"a.blend", "a.max", "a.ma", "a.mb", "a.c4d", "a.skp", "a.ztl",
+		):  # fmt: skip
+			with self.subTest(name=name):
+				document = read(name, b"\x00\x01 not a document")
+				self.assertTrue(document.is_model)
+				self.assertEqual(document.text, "")
+
+	def test_the_model_is_told_what_the_file_is_and_where_it_is(self):
+		# bytes of their own: a File with the same content as an earlier one gets that one's address
+		turn = TurnDocuments.from_request(
+			[request("chair.glb", frappe.generate_hash().encode())], vision=False
+		)
+		turn.save()
+		[part] = TurnDocuments.from_payload(turn.payload()).parts()
+		url = turn.documents[0].url
+		self.assertTrue(
+			part["text"].startswith(f"Attached file 1: chair.glb (glTF binary 3D model, saved at {url})")
+		)
+		self.assertIn("can't see inside it", part["text"])
+
+
 class TestDocumentReplay(IntegrationTestCase):
 	def session(self) -> AISession:
 		return AISession(frappe.new_doc("Builder AI Session"))

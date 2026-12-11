@@ -1,4 +1,4 @@
-"""Documents the user attaches to one chat turn: PDF, Word, plain text, Markdown and CSV.
+"""Documents the user attaches to one chat turn: PDF, Word, plain text, Markdown and CSV, and 3D files.
 
 Every model reads text, so a document reaches the model as the text in it, labelled with its name and
 the address of its original: a private file named like an attached image (ai-attachment-<hash>.<ext>),
@@ -7,6 +7,9 @@ without reading the file again.
 
 A PDF with no text layer (a scan) has nothing to read. A vision model gets its first pages as images
 instead, a few per message, as it would photos of them; any other model is refused it, saying why.
+
+A 3D file (glTF, FBX, USD, or a 3D app's own file) has no text a model reads. It is kept the same way, and
+the model is told its name, its kind and its address, so Bob can link it from a page for visitors to get.
 """
 
 import base64
@@ -19,8 +22,40 @@ from frappe import _
 from builder.ai.attachments import AttachedImage, save_private_file
 from builder.ai.document_text import KINDS, DocumentReader, render_pages
 
-KIND_NAMES = {"pdf": "PDF", "docx": "Word document", "txt": "text", "md": "Markdown", "csv": "CSV"}
+# 3D files Bob keeps but can't look inside, by extension: the three scene formats most used to move
+# models between tools, and the files the common 3D apps save.
+MODEL_KINDS = {
+	"glb": "glTF binary 3D model",
+	"gltf": "glTF 3D model",
+	"fbx": "FBX 3D model",
+	"usd": "USD 3D scene",
+	"usda": "USD 3D scene",
+	"usdc": "USD 3D scene",
+	"usdz": "USDZ 3D model",
+	"blend": "Blender file",
+	"max": "3ds Max file",
+	"ma": "Maya file",
+	"mb": "Maya file",
+	"c4d": "Cinema 4D file",
+	"skp": "SketchUp file",
+	"ztl": "ZBrush file",
+}
+KIND_NAMES = {
+	"pdf": "PDF",
+	"docx": "Word document",
+	"txt": "text",
+	"md": "Markdown",
+	"csv": "CSV",
+	**MODEL_KINDS,
+}
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+MODEL_NOTE = (
+	"It is a 3D file: you can't see inside it. To offer it on the page, link its address "
+	"(for example a download button); placing it publishes a copy."
+)
+MODEL_UNSAVED_NOTE = (
+	"It is a 3D file: you can't see inside it, and it couldn't be saved, so it can't be placed."
+)
 
 
 class AttachedDocument:
@@ -51,9 +86,17 @@ class AttachedDocument:
 	@classmethod
 	def from_request(cls, d: dict) -> "AttachedDocument":
 		name = clean_name(d.get("name"))
-		kind = KINDS.get(name.rsplit(".", 1)[-1].lower()) if "." in name else None
+		extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+		if extension in MODEL_KINDS:
+			return cls(name, extension, content=decode(name, d["data"]))
+		kind = KINDS.get(extension)
 		if not kind:
-			frappe.throw(_("Attach documents as PDF, Word (.docx), text, Markdown or CSV files."))
+			frappe.throw(
+				_(
+					"Attach documents as PDF, Word (.docx), text, Markdown or CSV files, or 3D files as glTF, "
+					"FBX, USD, or Blender, 3ds Max, Maya, Cinema 4D, SketchUp or ZBrush files."
+				)
+			)
 		content = decode(name, d["data"])
 		read = DocumentReader(name, kind, content).read()
 		# a scan's few stray characters (a page number, "Scanned by ...") are no text to read
@@ -95,6 +138,10 @@ class AttachedDocument:
 		return d
 
 	@property
+	def is_model(self) -> bool:
+		return self.kind in MODEL_KINDS
+
+	@property
 	def extension(self) -> str:
 		return self.name.rsplit(".", 1)[-1].lower()
 
@@ -109,6 +156,8 @@ class AttachedDocument:
 	def shown(self, number: int, budget: int) -> str:
 		"""The label, and as much of the text as `budget` characters leave room for."""
 		label = self.label(number)
+		if self.is_model:
+			return f"{label}. {MODEL_NOTE if self.url else MODEL_UNSAVED_NOTE}"
 		if self.scanned:
 			return f"{label}. {self.scan_note()}"
 		if budget <= 0 and self.text:

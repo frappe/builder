@@ -19,8 +19,35 @@ const DOCUMENT_TYPES: Record<string, string> = {
 	"text/markdown": "md",
 	"text/csv": "csv",
 };
-const DOCUMENT_ACCEPT = [...DOCUMENT_EXTENSIONS.map((ext) => `.${ext}`), ...Object.keys(DOCUMENT_TYPES)];
-const UNSUPPORTED = "Attach images, a video, or PDF, Word (.docx), text, Markdown or CSV files";
+/** 3D files Bob keeps and can link from a page, but can't look inside (MODEL_KINDS in
+ * builder/ai/documents.py). They travel as documents. Browsers give most of them no type. */
+const MODEL_EXTENSIONS = [
+	"glb",
+	"gltf",
+	"fbx",
+	"usd",
+	"usda",
+	"usdc",
+	"usdz",
+	"blend",
+	"max",
+	"ma",
+	"mb",
+	"c4d",
+	"skp",
+	"ztl",
+];
+const MODEL_TYPES: Record<string, string> = {
+	"model/gltf-binary": "glb",
+	"model/gltf+json": "gltf",
+	"model/vnd.usdz+zip": "usdz",
+};
+const DOCUMENT_ACCEPT = [
+	...[...DOCUMENT_EXTENSIONS, ...MODEL_EXTENSIONS].map((ext) => `.${ext}`),
+	...Object.keys(DOCUMENT_TYPES),
+	...Object.keys(MODEL_TYPES),
+];
+const UNSUPPORTED = "Attach images, a video, documents (PDF, Word, text, Markdown, CSV) or 3D files";
 const OVER_LIMIT = `Attach up to ${LIMITS.image} images, ${LIMITS.video} video and ${LIMITS.document} documents per message`;
 
 export type Kind = keyof typeof LIMITS;
@@ -164,8 +191,13 @@ export function documentName(file: Pick<File, "name" | "type">): string {
 
 function documentExtension(file: Pick<File, "name" | "type">): string | null {
 	const ext = nameExtension(file.name);
-	if (DOCUMENT_EXTENSIONS.includes(ext)) return ext;
-	return DOCUMENT_TYPES[file.type] ?? null;
+	if (DOCUMENT_EXTENSIONS.includes(ext) || MODEL_EXTENSIONS.includes(ext)) return ext;
+	return DOCUMENT_TYPES[file.type] ?? MODEL_TYPES[file.type] ?? null;
+}
+
+/** Whether a document's name makes it a 3D file, which its chip shows with its own icon. */
+export function isModelName(name: string): boolean {
+	return MODEL_EXTENSIONS.includes(nameExtension(name));
 }
 
 function nameExtension(name: string): string {
@@ -200,6 +232,7 @@ export function sentAttachmentChips(metadata?: Record<string, any>): AttachmentC
 
 /** What a document's chip says on hover: how much of it Bob read. */
 export function documentTitle(sent: SentDocument): string {
+	if (isModelName(sent.name)) return `${sent.name}: 3D file`;
 	if (sent.scanned) return `${sent.name}: scanned, sent as page images`;
 	const pages = sent.pages ? `${sent.pages} page${sent.pages === 1 ? "" : "s"}` : "";
 	const size = pages || (sent.chars !== undefined ? `${sent.chars.toLocaleString()} characters` : "");
