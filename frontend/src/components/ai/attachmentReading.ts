@@ -1,9 +1,16 @@
-/** Reading an attached file in the browser: an image downscaled for the model, a video as frames, a
- * document as the data URL the server extracts its text from. */
+/** Reading an attached file in the browser: an image downscaled for the model, a video as frames, any
+ * other file as the data URL the server reads it from, and a font's family name, as the editor's font
+ * upload reads it. */
 
 import { toast } from "frappe-ui";
 
-import type { AttachedDocument, AttachedImage, Kind } from "@/components/ai/attachments";
+import {
+	fileKindOf,
+	type AttachedDocument,
+	type AttachedImage,
+	type Facts,
+	type Kind,
+} from "@/components/ai/attachments";
 
 const MAX_FRAMES = 8;
 const SECONDS_PER_FRAME = 3;
@@ -28,7 +35,7 @@ export async function readAttachment(
 	kind: Kind,
 	name: string,
 ): Promise<{ images?: AttachedImage[]; document?: AttachedDocument }> {
-	if (kind === "document") return { document: { name, data: await fileData(file) } };
+	if (kind === "document") return { document: await documentData(file, name) };
 	if (kind === "video") return { images: await videoFrames(file) };
 	if (!isVector(file)) return { images: [{ data: await imageData(file) }] };
 	// The model sees the raster; the markup is what Bob can place as a vector.
@@ -36,6 +43,37 @@ export async function readAttachment(
 	if (file.size <= MAX_SVG_BYTES) image.svg = await file.text();
 	else toast.warning(`${file.name} is over 1 MB: Bob gets it as an image, without its vector`);
 	return { images: [image] };
+}
+
+async function documentData(file: File, name: string): Promise<AttachedDocument> {
+	const attached: AttachedDocument = { name, data: await fileData(file) };
+	const facts = await FACTS[fileKindOf(name) ?? ""]?.(file);
+	if (facts && Object.keys(facts).length) attached.facts = facts;
+	return attached;
+}
+
+/** What the editor reads from a file of a kind for the server to go by, where the server can't read it
+ * itself: the server has no WOFF2 decompressor, so a font's name. */
+const FACTS: Record<string, (file: File) => Promise<Facts>> = {
+	font: async (file) => {
+		const family = await fontFamily(file);
+		return family ? { family } : {};
+	},
+};
+
+/** The name a font gives itself. Reading a WOFF2 first fetches a decompressor, so it may fail or hang;
+ * then the server names the font after its file. */
+async function fontFamily(file: File): Promise<string | undefined> {
+	const { getFontNameFromFile } = await import("@/utils/helpers");
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<undefined>((resolve) => (timer = setTimeout(resolve, LOAD_TIMEOUT)));
+	try {
+		return await Promise.race([getFontNameFromFile(file), timeout]);
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 function isVector(file: File): boolean {

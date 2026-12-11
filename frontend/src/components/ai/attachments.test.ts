@@ -9,6 +9,7 @@ import {
 	acceptFor,
 	documentName,
 	documentTitle,
+	fileIcon,
 	isRead,
 	kindOf,
 	sentAttachmentChips,
@@ -69,6 +70,11 @@ describe("what can be attached", () => {
 			expect(kindOf(file(`model.${ext}`)), ext).toBe("document");
 	});
 
+	it("takes fonts as documents, by name or by type", () => {
+		for (const ext of ["woff2", "woff", "ttf", "otf"]) expect(kindOf(file(`brand.${ext}`)), ext).toBe("document");
+		expect(documentName(file("pasted", "font/woff2"))).toBe("pasted.woff2");
+	});
+
 	it("names a document by an extension the server reads", () => {
 		expect(documentName(file("menu.pdf", "application/pdf"))).toBe("menu.pdf");
 		expect(documentName(file("", "text/plain"))).toBe("pasted.txt");
@@ -87,6 +93,7 @@ describe("what can be attached", () => {
 		expect(blind).toEqual(
 			expect.arrayContaining([".pdf", ".docx", ".txt", ".md", ".csv", "application/pdf"]),
 		);
+		expect(blind).toEqual(expect.arrayContaining([".glb", ".usdz", ".woff2", ".ttf", "font/woff2"]));
 		expect(blind).not.toContain("image/*");
 		expect(blind).not.toContain("video/*");
 	});
@@ -125,7 +132,7 @@ describe("ChatAttachments", () => {
 		expect(toast.error).toHaveBeenLastCalledWith("huge.pdf is over 10 MB");
 		sized.add([file("a.pdf", "application/pdf", 8 * MB), file("b.pdf", "application/pdf", 8 * MB)]);
 		expect(sized.items.value.map((a) => a.name)).toEqual(["a.pdf"]);
-		expect(toast.error).toHaveBeenLastCalledWith("These documents are too large to send together");
+		expect(toast.error).toHaveBeenLastCalledWith("These files are too large to send together");
 	});
 });
 
@@ -157,6 +164,19 @@ describe("a sent message's chips", () => {
 		expect(documentTitle({ name: "a.pdf", pages: 1 })).toBe("a.pdf: 1 page");
 		expect(documentTitle({ name: "n.md", chars: 1200 })).toBe(`n.md: ${(1200).toLocaleString()} characters`);
 		expect(documentTitle({ name: "b.txt", chars: 40000, truncated: true })).toContain("only partly read");
+	});
+
+	it("says what a file Bob doesn't read is, and a font's family", () => {
+		expect(documentTitle({ name: "chair.glb" })).toBe("chair.glb: glTF binary 3D model");
+		expect(documentTitle({ name: "brand.woff2", facts: { family: "Fraunces SemiBold" } })).toBe(
+			"brand.woff2: WOFF2 font, Fraunces SemiBold",
+		);
+	});
+
+	it("gives each kind of file its icon", () => {
+		expect(fileIcon("menu.pdf")).toBe("lucide-file-text");
+		expect(fileIcon("chair.glb")).toBe("lucide-box");
+		expect(fileIcon("brand.otf")).toBe("lucide-type");
 	});
 
 	it("keeps an SVG's markup out of the chat's copy of the message", () => {
