@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from builder.ai.agent.registry import Tool
+from builder.ai.session import page_of
 from builder.plugins import bob
 from builder.plugins.access import INSTALLATION_DOCTYPE, find_installation, is_plugin_manager
 
@@ -60,7 +61,7 @@ def run_write_plugin(ctx: "AgentRunner", args: dict) -> str:
 	)
 	if doc.plugin not in ctx.plugins_written:
 		ctx.plugins_written.append(doc.plugin)
-	if not ctx.page_id:
+	if not (ctx.workspace and page_of(ctx.workspace.home)):
 		return "Installed. It loads the next time each user opens the editor."
 	if not doc.enabled:
 		return "Saved, but the plugin is turned off on this site. Tell the user to turn it on in Settings, under Plugins."

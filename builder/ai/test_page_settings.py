@@ -12,7 +12,9 @@ def make_page(**fields):
 
 class TestSetPageSettings(IntegrationTestCase):
 	def set_route(self, page, route):
-		return set_page_settings(SimpleNamespace(page_id=page.name), {"route": route})
+		return set_page_settings(
+			SimpleNamespace(workspace=SimpleNamespace(page_id=page.name)), {"route": route}
+		)
 
 	def test_dynamic_route_is_flagged_and_explained(self):
 		page = make_page()

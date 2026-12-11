@@ -101,6 +101,12 @@ export interface AITurnStep {
 	ms?: number;
 }
 
+/** A running turn so far, for a chat that reloads while it runs. */
+export interface AILiveTurn {
+	steps?: AITurnStep[];
+	text?: string;
+}
+
 export interface ChatMessage {
 	id: string;
 	role: "user" | "assistant";

@@ -7,13 +7,14 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
 from builder.ai.agent.tools.settings import set_page_settings
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.attachments import AttachedImage
 from builder.ai.page_writer import load_page_root, persist_page
 from builder.ai.public_files import COPY_PREFIX, FOLDER, publish_attachments
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.test_attached_images import PNG_BYTES, make_user
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
@@ -67,8 +68,8 @@ class TestPublicFiles(IntegrationTestCase):
 			"put my photo under the heading",
 			"m",
 			"k",
-			page_id=page,
-			session_id=AISession.create({"page": page}).name,
+			workspace=PageWorkspace(page_home(page)),
+			session_id=AISession.create({"home": page_home(page)}).name,
 		)
 		events = []
 		model = ScriptedModel([("edit_page", {"ops": f"add @root\n  img [src={self.url}]"})], "Added.")
@@ -106,7 +107,7 @@ class TestPublicFiles(IntegrationTestCase):
 	def test_the_meta_image_gets_the_copy(self):
 		page = make_page("Shared", f"pub-meta-{self.tag}", [])
 
-		set_page_settings(SimpleNamespace(page_id=page), {"meta_image": self.url})
+		set_page_settings(SimpleNamespace(workspace=SimpleNamespace(page_id=page)), {"meta_image": self.url})
 
 		self.assertPublicCopy(frappe.db.get_value("Builder Page", page, "meta_image"))
 

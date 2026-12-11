@@ -9,9 +9,10 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import api, document_text
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.documents import AttachedDocument, TurnDocuments
 from builder.ai.models import ModelRegistry
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.site_key import CHARS_PER_TOKEN, DEFAULT_COMPLETION_TOKENS, IMAGE_TOKENS
 from builder.ai.test_agent_jobs import chat_session
 from builder.ai.test_attached_images import DATA_URL
@@ -234,7 +235,12 @@ class TestDocumentParts(IntegrationTestCase):
 		page, session = chat_session()
 		turn = self.saved_menu()
 		runner = AgentRunner(
-			"make a menu page", "m", "k", page_id=page, session_id=session, documents=turn.payload()
+			"make a menu page",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(page)),
+			session_id=session,
+			documents=turn.payload(),
 		)
 		prompt = runner.build_messages()[-1]["content"]
 		self.assertIn("publishes a copy", prompt[0]["text"])
@@ -305,17 +311,22 @@ class TestSendingDocuments(TurnsTestCase):
 
 	def test_a_model_without_vision_takes_documents_and_not_images(self):
 		self.assertFalse(ModelRegistry.supports_vision(MODEL["name"]))
-		api.run("a menu page", self.page, model=MODEL["name"], documents=[request("menu.md", MENU.encode())])
+		api.run(
+			"a menu page",
+			page_home(self.page),
+			model=MODEL["name"],
+			documents=[request("menu.md", MENU.encode())],
+		)
 		[document] = self.enqueue.call_args.kwargs["documents"]
 		self.assertEqual((document["name"], document["text"]), ("menu.md", MENU))
 		self.assertTrue(document["url"].startswith("/private/files/"))
 		sent = AISession.get(self.enqueue.call_args.kwargs["session_id"]).get_messages()[-1]
 		self.assertEqual(sent["metadata"]["attachedDocuments"][0]["name"], "menu.md")
 		with self.assertRaises(frappe.ValidationError):
-			api.run("like this", self.page, model=MODEL["name"], images=[{"data": DATA_URL}])
+			api.run("like this", page_home(self.page), model=MODEL["name"], images=[{"data": DATA_URL}])
 
 	def test_a_turn_without_documents_queues_none(self):
-		api.run("hi", self.page, model=MODEL["name"])
+		api.run("hi", page_home(self.page), model=MODEL["name"])
 		self.assertNotIn("documents", self.enqueue.call_args.kwargs)
 
 	def test_the_allowance_must_have_room_for_the_documents_text(self):
@@ -325,7 +336,12 @@ class TestSendingDocuments(TurnsTestCase):
 			patch("builder.ai.site_key.is_site_key", return_value=True),
 			patch("builder.ai.site_key.allowance", return_value=meter),
 		):
-			api.run("read this", self.page, model=MODEL["name"], documents=[request("a.txt", text.encode())])
+			api.run(
+				"read this",
+				page_home(self.page),
+				model=MODEL["name"],
+				documents=[request("a.txt", text.encode())],
+			)
 		held = api.text_as_images(len(text))
 		self.assertGreaterEqual(held * IMAGE_TOKENS, len(text) / CHARS_PER_TOKEN)
 		self.assertEqual(meter.holds, [held * IMAGE_TOKENS + DEFAULT_COMPLETION_TOKENS])

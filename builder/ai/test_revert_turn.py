@@ -12,6 +12,8 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import get_files_path
 
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.session import page_home
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 from builder.builder.tests.hosting_hooks import hosting_hooks, without_save_hooks
 
@@ -74,7 +76,9 @@ class TestRevertTurn(IntegrationTestCase):
 
 	def publish_page(self) -> str:
 		with hosting_hooks(builder_allowed_agent_tools=[]):
-			runner = AgentRunner("publish it", model="m", api_key="k", page_id=self.page.name)
+			runner = AgentRunner(
+				"publish it", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
+			)
 		return runner.run_handler(
 			runner.registry.get("publish_page"), {"tool_name": "publish_page", "args": {}}
 		)

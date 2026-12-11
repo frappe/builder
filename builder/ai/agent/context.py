@@ -9,6 +9,7 @@ from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.workspace import Workspace
 
 
 class ContextProvider:
@@ -48,12 +49,15 @@ class WithheldContext(ContextProvider):
 
 
 class AgentContext(ContextProvider):
+	"""Instructions installed apps give through the builder_agent_context hook: for the turn's
+	page, or with None for a chat with no page. The workspace gives the page."""
+
+	def __init__(self, page_id: str | None = None):
+		self.page_id = page_id
+
 	def text(self, turn: "AgentRunner") -> str:
-		"""Instructions installed apps give for the open page, through the builder_agent_context hook."""
-		if not turn.page_id:
-			return ""
 		texts = (
-			frappe.get_attr(method)(turn.page_id) for method in frappe.get_hooks("builder_agent_context")
+			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
 		)
 		return "\n\n".join(text for text in texts if text)
 
@@ -91,10 +95,18 @@ class PluginsContext(ContextProvider):
 		return ""
 
 
-# Every turn has these. A turn on a page puts its page providers (page/context.py) before them.
+class ScreenContext(ContextProvider):
+	def __init__(self, workspace: "Workspace"):
+		self.workspace = workspace
+
+	def text(self, turn: "AgentRunner") -> str:
+		return self.workspace.screen_text()
+
+
+# Every turn has these. The turn's workspace puts its own (Workspace.context_providers) before
+# them, the apps' AgentContext included.
 CONTEXT_PROVIDERS = (
 	WithheldContext(),
-	AgentContext(),
 	CarriedSkillContext(),
 	MemoryContext(),
 	PluginsContext(),

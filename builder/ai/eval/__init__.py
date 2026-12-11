@@ -154,9 +154,9 @@ class ScenarioRun:
 		return page
 
 	def run_turn(self, page):
-		from builder.ai.session import AISession
+		from builder.ai.session import AISession, page_home
 
-		session = AISession.create({"page": page.name}, self.model)
+		session = AISession.create({"home": page_home(page.name)}, self.model)
 		runner = self.send(session, page, self.scenario.prompt)
 		if self.scenario.follow_up:
 			self.first_reply = self.final_reply(session.name)
@@ -166,11 +166,17 @@ class ScenarioRun:
 	def send(self, session, page, text: str):
 		from builder.ai import llm
 		from builder.ai.agent.loop import AgentRunner
+		from builder.ai.agent.page.workspace import PageWorkspace
+		from builder.ai.session import page_home
 
 		session.append_message("user", text, message_type="chat", task_type="agent")
 		frappe.db.commit()  # nosemgrep
 		runner = AgentRunner(
-			text, self.model, llm.resolve_api_key(self.model), page_id=page.name, session_id=session.name
+			text,
+			self.model,
+			llm.resolve_api_key(self.model),
+			workspace=PageWorkspace(page_home(page.name)),
+			session_id=session.name,
 		)
 		runner.run()
 		frappe.db.commit()  # nosemgrep

@@ -13,9 +13,10 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm, test_presets
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.models import GatewayListing, ModelRegistry, current_claude_models
 from builder.ai.presets import ADOPTED_DEFAULT_KEY, sync_site_provider
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.site_key import ANTHROPIC_API, REDACTED, Charge, SiteAIKey, Usage
 from builder.ai.test_page_changes import chunk, heading, make_page, texts, tool_call
 from builder.ai.test_presets import SITE_KEY, site_config
@@ -207,13 +208,15 @@ class TestRefusal(IntegrationTestCase):
 	def setUp(self):
 		self.tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"refusal-{self.tag}", [heading("head1", "Welcome")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 
 	def test_a_refused_round_applies_nothing_and_says_why(self):
 		half_call = tool_call("edit_page", {"ops": '@head1 "Changed"'})
 		refused = iter([chunk(content="Sure, ", tool_calls=[half_call], finish_reason=llm.REFUSED)])
 		events = []
-		runner = AgentRunner("change it", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"change it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", return_value=refused),
 			patch("frappe.publish_realtime", lambda event, message, **kw: events.append((event, message))),
@@ -229,7 +232,9 @@ class TestRefusal(IntegrationTestCase):
 	def test_a_refused_page_generation_keeps_no_partial_page(self):
 		from builder.ai.agent.artifact import generate_page_markup
 
-		runner = AgentRunner("build it", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"build it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		partial = iter([chunk(content="section\n  h1 Pri", finish_reason=llm.REFUSED)])
 		with (
 			patch.object(llm, "complete", return_value=partial),
@@ -253,13 +258,15 @@ class TestPageGenerationThinking(IntegrationTestCase):
 	def setUp(self):
 		self.tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"thinking-{self.tag}", [heading("head1", "Welcome")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 
 	def generate(self, stream):
 		from builder.ai.agent.artifact import generate_page_markup
 
 		events = []
-		runner = AgentRunner("build it", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"build it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete", return_value=iter(stream)),
 			patch("frappe.publish_realtime", lambda event, message, **kw: events.append((event, message))),

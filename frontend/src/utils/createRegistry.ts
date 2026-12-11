@@ -1,4 +1,15 @@
-import { computed, markRaw, reactive, ref, toRaw } from "vue";
+import {
+	computed,
+	defineComponent,
+	h,
+	markRaw,
+	provide,
+	reactive,
+	ref,
+	toRaw,
+	type Component,
+	type InjectionKey,
+} from "vue";
 
 const isComponentLike = (value: unknown): value is object =>
 	Boolean(value) &&
@@ -16,6 +27,27 @@ function withRawComponents<T extends object>(item: T): T {
 		}
 	}
 	return item;
+}
+
+/** The plugin that registered the component a view sits in. Bob's chat panel names its home by it. */
+export const PLUGIN_KEY: InjectionKey<string> = Symbol("plugin");
+
+function inPlugin(plugin: string, component: Component): Component {
+	return defineComponent({
+		name: "InPlugin",
+		inheritAttrs: false,
+		setup(_, { attrs, slots }) {
+			provide(PLUGIN_KEY, plugin);
+			return () => h(component, attrs, slots);
+		},
+	});
+}
+
+// a plugin's view provides the plugin's name, whichever surface renders it
+function withPlugin<T extends object>(item: T, plugin: string | null): T {
+	const { component } = item as { component?: unknown };
+	if (!plugin || !isComponentLike(component)) return item;
+	return { ...item, component: inPlugin(plugin, component as Component) };
 }
 
 /** The plugin whose install() is running, and the unregisters of what each plugin registered. */
@@ -101,7 +133,8 @@ export function createRegistry<T extends RegistryEntry>() {
 
 	// returns its own unregister, so a caller never has to track names
 	const register = (item: T) => {
-		const registered = withRawComponents({ ...item, plugin: installingPlugin ?? undefined });
+		const owned = withPlugin({ ...item, plugin: installingPlugin ?? undefined }, installingPlugin);
+		const registered = withRawComponents(owned);
 		items.set(item.name, registered);
 		place(registered);
 		// a later registration under the same name owns the entry, so this must not delete it

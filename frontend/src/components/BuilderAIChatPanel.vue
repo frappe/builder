@@ -8,22 +8,26 @@
 					{{ isSubmitting ? currentActivity : currentSessionTitle }}
 				</div>
 			</div>
-			<div v-if="builderStore.isAIEnabled" class="flex shrink-0 items-center gap-1">
-				<Button
-					variant="ghost"
-					size="sm"
-					icon="lucide-plus"
-					tooltip="New chat"
-					:disabled="isSubmitting"
-					@click="newSession" />
-				<Dropdown v-if="sessionOptions.length" :options="sessionOptions" :offset="6">
+			<div class="flex shrink-0 items-center gap-1">
+				<template v-if="builderStore.isAIEnabled">
 					<Button
 						variant="ghost"
 						size="sm"
-						icon="lucide-history"
-						tooltip="Chats on this page"
-						:disabled="isSubmitting" />
-				</Dropdown>
+						icon="lucide-plus"
+						tooltip="New chat"
+						:disabled="isSubmitting"
+						@click="newSession" />
+					<Dropdown v-if="sessionOptions.length" :options="sessionOptions" :offset="6">
+						<Button
+							variant="ghost"
+							size="sm"
+							icon="lucide-history"
+							tooltip="Your chats"
+							:disabled="isSubmitting" />
+					</Dropdown>
+				</template>
+				<!-- the host's own buttons, such as Close -->
+				<slot name="actions" />
 			</div>
 		</div>
 
@@ -69,9 +73,11 @@
 							<SparklesIcon class="bob-orb-spark relative z-10 size-7 text-ink-gray-8" />
 						</span>
 						<p class="text-sm font-medium text-ink-gray-8">
-							{{ pageHasContent ? "What should we change?" : "Tell me what you're building" }}
+							{{ emptyTitle }}
 						</p>
-						<p class="text-p-xs text-ink-gray-5">Try one of these, or type your own below</p>
+						<p v-if="promptSuggestions.length" class="text-p-xs text-ink-gray-5">
+							Try one of these, or type your own below
+						</p>
 					</div>
 					<div class="flex w-full flex-col gap-2">
 						<Button
@@ -565,15 +571,41 @@ import { linkParts, renderMarkdown } from "@/components/ai/markdown";
 import { pageBuilds } from "@/components/ai/pageChanges";
 import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
+import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
 import { isIsolated, siteFileURL } from "@/utils/frappePage";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
 import { onClickOutside, useScroll } from "@vueuse/core";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
-const chat = new AIChatController();
+type Suggestion = { label: string; prompt: string };
+
+const props = defineProps<{
+	/** On the page open in the editor. Only the editor's Chat tab sets it: two panels would both edit the canvas. */
+	onPage?: boolean;
+	/** What an empty chat offers. The label shows, and a click puts the prompt in the composer. */
+	suggestions?: Suggestion[];
+	placeholder?: string;
+	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
+	home?: string;
+	/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
+	context?: () => Record<string, unknown>;
+}>();
+
+// the plugin whose view shows the panel, from the registry that rendered the view
+const plugin = inject(PLUGIN_KEY, null);
+if (!props.onPage && !plugin)
+	console.warn(
+		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
+	);
+const panelHome = () => {
+	if (!plugin) return "dashboard";
+	return props.home ? `${plugin}:${props.home}` : plugin;
+};
+
+const chat = new AIChatController(props.onPage, panelHome, () => props.context?.());
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
@@ -726,6 +758,8 @@ function turnRunning(message: ChatMessage): boolean {
 
 /** A turn's snapshot restores onto its own page, and a chat goes on across pages. */
 function canRevert(message: ChatMessage): boolean {
+	// a dashboard chat restores the page on the server
+	if (!props.onPage) return !!message.metadata?.revertSnapshot && !!message.metadata?.pageId;
 	const page = message.metadata?.pageId;
 	return !!message.metadata?.revertSnapshot && (!page || page === chat.pageId.value);
 }
@@ -765,7 +799,6 @@ const visibleMessages = computed(() =>
 // (name, vibe, sections, emphasis) so the agent can proceed with the fewest
 // follow-up questions. It's an editable starting point, not a command.
 // A wide, characterful pool sampled 3-at-a-time so the panel feels fresh.
-type Suggestion = { label: string; prompt: string };
 const pageHasContent = computed(() => (canvasStore.activeCanvas?.getRootBlock()?.children?.length ?? 0) > 0);
 const BUILD_POOL: Suggestion[] = [
 	{
@@ -872,7 +905,14 @@ function sample3(pool: Suggestion[]): Suggestion[] {
 // Picked once per mount (a computed would reshuffle on every reactive read).
 const buildPicks = sample3(BUILD_POOL);
 const editPicks = sample3(EDIT_POOL);
-const promptSuggestions = computed(() => (pageHasContent.value ? editPicks : buildPicks));
+const promptSuggestions = computed(() => {
+	if (props.suggestions || !props.onPage) return props.suggestions ?? [];
+	return pageHasContent.value ? editPicks : buildPicks;
+});
+const emptyTitle = computed(() => {
+	if (!props.onPage) return "What should we do?";
+	return pageHasContent.value ? "What should we change?" : "Tell me what you're building";
+});
 const promptInput = ref<InstanceType<typeof Textarea> | null>(null);
 function useSuggestion(suggestion: Suggestion) {
 	prompt.value = suggestion.prompt;
@@ -896,7 +936,7 @@ const cardPlugins = (message: ChatMessage): string[] =>
 watch(
 	() => builderStore.aiPromptDraft,
 	(draft) => {
-		if (draft === null) return;
+		if (draft === null || !props.onPage) return;
 		builderStore.aiPromptDraft = null;
 		prompt.value = draft;
 		nextTick(() => promptInput.value?.focus());
@@ -957,6 +997,9 @@ function formatDuration(ms: number): string {
 	return mins % 60 ? `${hrs}h ${mins % 60}m` : `${hrs}h`;
 }
 
+// the Chat tab stays mounted behind the editor's other tabs; any other host unmounts the panel
+const isOpen = () => !props.onPage || builderStore.leftPanelActiveTab === "Chat";
+
 // --- "/" commands ----------------------------------------------------------
 const menu = useCommandMenu(prompt);
 const { isOpen: menuOpen, level: menuLevel } = menu;
@@ -983,7 +1026,7 @@ useKeyboardShortcut({
 	combo: "Escape",
 	description: __("Close Bob's Menu"),
 	group: __("General"),
-	enabled: () => menuOpen.value && builderStore.leftPanelActiveTab === "Chat",
+	enabled: () => menuOpen.value && isOpen(),
 	handler: (event) => menu.onKeydown(event),
 });
 
@@ -991,6 +1034,8 @@ const composerPlaceholder = computed(() => {
 	if (menuLevel.value && !menuLevel.value.input) return "Type to filter";
 	if (isSubmitting.value && queuedNotes.value.length) return "Press ↑ to edit what Bob hasn't read";
 	if (isSubmitting.value) return "Tell Bob something while it works";
+	if (props.placeholder) return props.placeholder;
+	if (!props.onPage) return "Ask Bob, or type / for commands";
 	return "Ask to create or edit this page, or type / for commands";
 });
 
@@ -1056,7 +1101,7 @@ onMounted(() => {
 	// is actually usable rather than inferring it from Builder Settings alone.
 	builderStore.refreshAIState();
 });
-useAIStatePoll(() => builderStore.leftPanelActiveTab === "Chat", builderStore);
+useAIStatePoll(isOpen, builderStore);
 
 // the chat usually loads behind the closed tab, where the scroll can't land
 watch(

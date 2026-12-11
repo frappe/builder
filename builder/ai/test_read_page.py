@@ -6,12 +6,14 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.page.context import FULL_CONTEXT_LIMIT, PageContext
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tools.query import (
 	MAX_PAGE_READS_PER_TURN,
 	layout_scaffold,
 	resolve_page_reference,
 	run_read_page,
 )
+from builder.ai.session import page_home
 from builder.utils import Block
 
 
@@ -48,7 +50,9 @@ class TestReadPage(IntegrationTestCase):
 		cls.page.save(ignore_permissions=True)
 
 	def ctx(self, page_id="some-other-page", page_read_count=0, workspace=None):
-		return SimpleNamespace(page_id=page_id, page_read_count=page_read_count, workspace=None)
+		return SimpleNamespace(
+			page_read_count=page_read_count, workspace=SimpleNamespace(page_id=page_id, root=None)
+		)
 
 	def test_returns_digest_and_structure_for_another_page(self):
 		out = run_read_page(self.ctx(), {"page_id": self.page.name})
@@ -69,7 +73,9 @@ class TestReadPage(IntegrationTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("edit this", model="m", api_key="k", page_id=self.page.name)
+		runner = AgentRunner(
+			"edit this", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
+		)
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "element": "div", "children": [{"blockId": "live", "innerHTML": "Updated"}]}
 		)
@@ -85,7 +91,9 @@ class TestReadPage(IntegrationTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("edit this", model="m", api_key="k", page_id=self.page.name)
+		runner = AgentRunner(
+			"edit this", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
+		)
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "children": [{"blockId": "k3x9abcde", "element": "h2", "innerHTML": "Hi"}]}
 		)
@@ -95,7 +103,9 @@ class TestReadPage(IntegrationTestCase):
 
 	def test_a_reference_reads_its_style_sets_under_its_own_prefix(self):
 		sets = {}
-		ctx = SimpleNamespace(page_id="other", page_read_count=0, workspace=None, style_sets=sets)
+		ctx = SimpleNamespace(
+			page_read_count=0, workspace=SimpleNamespace(page_id="other", root=None), style_sets=sets
+		)
 		page = frappe.get_doc(
 			{
 				"doctype": "Builder Page",
@@ -202,7 +212,7 @@ class TestOpenPageContext(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name)
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home(page.name)))
 
 		out = PageContext(runner.workspace).open_page_text(runner)
 
@@ -217,7 +227,7 @@ class TestOpenPageContext(IntegrationTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
 		runner.workspace.tree = WorkingTree(root)
 		return runner
 
@@ -261,7 +271,9 @@ class TestOpenPageContext(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", page_id=page.name, canvas_theme="dark")
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(page.name)), canvas_theme="dark"
+		)
 
 		self.assertIn(
 			"viewing it in dark mode in the editor", PageContext(runner.workspace).open_page_text(runner)
@@ -270,7 +282,7 @@ class TestOpenPageContext(IntegrationTestCase):
 	def test_resume_recovers_the_latest_theme(self):
 		from builder.ai.session import AISession
 
-		session = AISession.create({"page": None})
+		session = AISession.create({"home": "dashboard"})
 		session_id = session._doc.name
 		for theme in ("light", "dark"):
 			AISession.try_append_message(session_id, "user", "hi", metadata={"canvasTheme": theme})
@@ -313,7 +325,8 @@ class TestComponentContract(IntegrationTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
+			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			{"page_id": page.name},
 		)
 
 		self.assertIn("Embedded components", out)
@@ -365,7 +378,8 @@ class TestComponentContract(IntegrationTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
+			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			{"page_id": page.name},
 		)
 
 		# The page renders the PINNED block, so the contract must state its styles.
@@ -419,7 +433,11 @@ class TestComponentContract(IntegrationTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
+		ctx = SimpleNamespace(
+			page_read_count=0,
+			workspace=SimpleNamespace(page_id="another-page", root=None),
+			reference_reads=[],
+		)
 
 		run_read_page(ctx, {"page_id": page.name})
 
@@ -452,7 +470,11 @@ class TestComponentContract(IntegrationTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
+		ctx = SimpleNamespace(
+			page_read_count=0,
+			workspace=SimpleNamespace(page_id="another-page", root=None),
+			reference_reads=[],
+		)
 
 		with patch(
 			"builder.ai.agent.tools.query.google_font_exists", side_effect=lambda f: f != "Inter Variable"
@@ -475,7 +497,11 @@ class TestComponentContract(IntegrationTestCase):
 				),
 			}
 		).insert()
-		ctx = SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None, reference_reads=[])
+		ctx = SimpleNamespace(
+			page_read_count=0,
+			workspace=SimpleNamespace(page_id="another-page", root=None),
+			reference_reads=[],
+		)
 
 		with patch("builder.ai.agent.tools.query.google_font_exists", return_value=True):
 			out = run_read_page(ctx, {"page_id": page.name})
@@ -656,7 +682,8 @@ class TestComponentContract(IntegrationTestCase):
 		).insert()
 
 		out = run_read_page(
-			SimpleNamespace(page_id="another-page", page_read_count=0, workspace=None), {"page_id": page.name}
+			SimpleNamespace(page_read_count=0, workspace=SimpleNamespace(page_id="another-page", root=None)),
+			{"page_id": page.name},
 		)
 
 		# One instance renders the pinned block, the other the live one — both contracts show.

@@ -11,6 +11,8 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import locks
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
 from builder.builder.tests.hosting_hooks import hosting_hooks
 
@@ -31,7 +33,9 @@ class TestPublishPage(IntegrationTestCase):
 		self.route = f"pub-{frappe.generate_hash(length=6)}"
 		self.page_id = make_page("Launch", self.route, [heading("pubhead", "Hi")])
 		with hosting_hooks(builder_allowed_agent_tools=[]):
-			self.runner = AgentRunner("publish it", model="m", api_key="k", page_id=self.page_id)
+			self.runner = AgentRunner(
+				"publish it", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page_id))
+			)
 
 	def publish(self, *pages: str) -> str:
 		op = {"tool_name": "publish_page", "args": {"pages": list(pages)} if pages else {}}

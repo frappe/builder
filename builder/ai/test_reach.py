@@ -12,7 +12,9 @@ from builder.ai import page_writer
 from builder.ai.agent import reach
 from builder.ai.agent.context import WithheldContext
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tree import WorkingTree
+from builder.ai.session import page_home
 from builder.builder.tests.hosting_hooks import hosting_hooks, page_tools, search_tools, without_save_hooks
 
 
@@ -55,7 +57,9 @@ class TestReach(IntegrationTestCase):
 
 	def context(self, page_id: str, *hooks) -> str:
 		with hosting_hooks(builder_allowed_agent_tools=list(hooks or [page_tools])):
-			runner = AgentRunner("rename the brand", model="m", api_key="k", page_id=page_id)
+			runner = AgentRunner(
+				"rename the brand", model="m", api_key="k", workspace=PageWorkspace(page_home(page_id))
+			)
 		runner.workspace.tree = WorkingTree(page_writer.load_page_root(page_id))
 		return WithheldContext().text(runner)
 

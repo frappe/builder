@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
@@ -8,7 +9,7 @@ from builder.ai.agent.tools.data import write_page_data_script
 
 class Ctx:
 	def __init__(self, page_id):
-		self.page_id = page_id
+		self.workspace = SimpleNamespace(page_id=page_id)
 
 
 class TestWriteDataScript(IntegrationTestCase):

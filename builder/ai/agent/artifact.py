@@ -220,7 +220,7 @@ def save_stream_buffer(ctx: "AgentRunner", blocks: list) -> None:
 	"""Keep the latest preview frame in Redis so an editor that loads (or refreshes)
 	mid-build shows the live build instead of a stale draft."""
 	frappe.cache().set_value(
-		stream_buffer_key(ctx.page_id),
+		stream_buffer_key(ctx.workspace.page_id),
 		frappe.as_json({"blocks": blocks, "session_id": ctx.session_id}),
 		expires_in_sec=600,
 	)
@@ -268,7 +268,7 @@ class PagePreview:
 		sections = [s for s in blocks[0].get("children") or [] if isinstance(s, dict)]
 		if sections:
 			self.step["summary"] = f"Section {len(sections)}: {block_label(sections[-1])}"
-			self.ctx.events.emit("step", **self.step)
+			self.ctx.events.publish_step(self.step)
 
 
 def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dict]:
@@ -326,7 +326,9 @@ def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dic
 			messages.append({"role": "user", "content": build_text})
 
 	title = (
-		frappe.db.get_value("Builder Page", ctx.page_id, "page_title") if ctx.workspace.off_screen else None
+		frappe.db.get_value("Builder Page", ctx.workspace.page_id, "page_title")
+		if ctx.workspace.off_screen
+		else None
 	)
 	ctx.events.emit("progress", message=f"Building {title}…" if title else "Building the page…")
 
@@ -379,25 +381,27 @@ def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dic
 			ctx.events.finish_step(thinking, started=thinking_since)
 		# The buffer only serves mid-build refreshes; once this function returns the
 		# draft is persisted (or the turn failed/cancelled) and the DB is the truth.
-		clear_stream_buffer(ctx.page_id)
+		clear_stream_buffer(ctx.workspace.page_id)
 
 	if finish_reason == llm.REFUSED:
 		# a page the model declined part way is not one to keep: the turn ends, saying why
-		logger.info("generate_page: the model refused (model=%s, page=%s)", ctx.model, ctx.page_id)
+		logger.info("generate_page: the model refused (model=%s, page=%s)", ctx.model, ctx.workspace.page_id)
 		raise llm.Refused
 
-	if not text.strip() or not ctx.page_id:
-		logger.warning("generate_page: nothing to persist (model=%s, page=%s)", ctx.model, ctx.page_id)
+	if not text.strip() or not ctx.workspace.page_id:
+		logger.warning(
+			"generate_page: nothing to persist (model=%s, page=%s)", ctx.model, ctx.workspace.page_id
+		)
 		return []
 
 	from builder.ai import page_writer
 
 	errors: list[str] = []
-	root, data_script = page_writer.persist_page(ctx.page_id, text, errors)
+	root, data_script = page_writer.persist_page(ctx.workspace.page_id, text, errors)
 	ctx.generation_errors = errors
 	log_generation_quality(ctx.model, finish_reason, text, root)
 	# The raw output, for diagnosing a page that came out thin or missing pieces.
-	dump = frappe.get_site_path("private", "files", f"ai-generation-{ctx.page_id}.txt")
+	dump = frappe.get_site_path("private", "files", f"ai-generation-{ctx.workspace.page_id}.txt")
 	try:
 		with open(dump, "w") as f:  # nosemgrep
 			f.write(text)

@@ -1,8 +1,15 @@
-"""New pages. Bob only proposes one: the page is created when the user confirms
-the card at the end of the turn (agent/page_changes.py), and built the turn after."""
+"""Pages beyond the one a turn starts on.
+
+Bob only proposes a new page: it is created when the user confirms the card at the end of
+the turn (agent/page_changes.py), and built the turn after. A dashboard chat, which starts
+with no page, can take an existing one to work on.
+"""
 
 from typing import TYPE_CHECKING
 
+import frappe
+
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -24,6 +31,7 @@ create_page = Tool(
 	describe=describe_create_page,
 	label=("Proposing a new page", "Proposed a new page"),
 	side="server",
+	available=on_pages,
 	handler=run_create_page,
 	description=(
 		"Propose a NEW page for this site, only when the user asks for another page (an empty open "
@@ -48,4 +56,40 @@ create_page = Tool(
 	},
 )
 
-TOOLS = [create_page]
+
+def run_work_on_page(ctx: "AgentRunner", args: dict) -> str:
+	from builder.ai.agent.tools.query import resolve_page_reference
+
+	page_id, why = resolve_page_reference(str(args.get("page") or ""))
+	if not page_id:
+		return f"FAILED: {why}."
+	if not frappe.has_permission("Builder Page", "write", doc=page_id):
+		return "FAILED: this user cannot edit that page. Tell them, and do what you can without it."
+	return ctx.workspace.take(ctx, page_id)
+
+
+work_on_page = Tool(
+	name="work_on_page",
+	side="server",
+	handler=run_work_on_page,
+	available=lambda ctx: on_pages(ctx) and not ctx.workspace.open_page_id,
+	label=("Opening a page to work on", "Opened a page to work on"),
+	description=(
+		"Make an existing page this turn's working page, as if it were open in the editor. Every "
+		"page tool then works on it: edit_page, generate_page for an empty page, page scripts, page "
+		"settings, the page data script and preview_page. Its outline comes back. Edits apply at "
+		"once, and the user can revert the turn. A turn works on one page."
+	),
+	parameters={
+		"type": "object",
+		"properties": {
+			"page": {
+				"type": "string",
+				"description": "The page's id, route, title, or a URL of it on this site.",
+			},
+		},
+		"required": ["page"],
+	},
+)
+
+TOOLS = [create_page, work_on_page]

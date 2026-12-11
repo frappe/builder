@@ -432,7 +432,16 @@ import { confirm } from "@/utils/helpers";
 import { historyTimestamp } from "@/utils/historyTimestamp";
 import { tokenType, useBuilderToken } from "@/utils/useBuilderToken";
 import { Button, Dialog, TabButtons, toast, Tooltip } from "frappe-ui";
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type ComponentPublicInstance } from "vue";
+import {
+	computed,
+	nextTick,
+	onBeforeUnmount,
+	reactive,
+	ref,
+	toRaw,
+	watch,
+	type ComponentPublicInstance,
+} from "vue";
 
 const props = defineProps<{
 	modelValue: boolean;
@@ -453,7 +462,6 @@ const {
 	recordTokenChange,
 	forgetTokenHistory,
 	pendingEditFlushes,
-	tokenHistoryVersion,
 	variables,
 } = useBuilderToken();
 
@@ -541,9 +549,21 @@ const getRowObject = (variable: BuilderToken) => {
 	}
 	return row;
 };
-// drop local row state so fresh store values flow in (used after bulk external changes like CSV import)
-const resetRowObjects = () => rowObjects.clear();
-watch(tokenHistoryVersion, resetRowObjects);
+// tokens also change outside the table (generators, AI, undo, CSV import); the row being edited keeps its draft.
+// Read and write only these fields: a deep watch walks every token on each color picker step.
+const TOKEN_FIELDS = ["token_name", "value", "dark_value", "group", "type", "is_standard"] as const;
+watch(
+	() => variables.value.map((token) => TOKEN_FIELDS.map((field) => token[field])),
+	() => {
+		for (const token of variables.value) {
+			const row = rowObjects.get(token.name);
+			if (!row || editingCell.value?.rowId === row.id) continue;
+			for (const field of TOKEN_FIELDS) {
+				if (toRaw(row)[field] !== token[field]) Object.assign(row, { [field]: token[field] });
+			}
+		}
+	},
+);
 
 const tokenSnapshot = (row: Row) => ({
 	token_name: row.token_name || "",
@@ -1149,9 +1169,6 @@ const parseCSVAndAddVariables = async (csvText: string) => {
 			createErrors++;
 		}
 	}
-
-	// CSV import mutates variables outside the table; rebuild rows from fresh store data
-	resetRowObjects();
 
 	if (createdCount > 0)
 		toast.success(

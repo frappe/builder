@@ -7,12 +7,13 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent import loop, pending
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool, ToolRegistry
 from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 
 
 def user_with_role(role: str) -> str:
@@ -41,7 +42,9 @@ def drop_doctype(doctype: str) -> None:
 
 class TestRequestConfirmation(IntegrationTestCase):
 	def test_persists_the_turns_steps_and_trace_on_the_card(self):
-		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
+		session = frappe.get_doc(
+			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": "Administrator"}
+		).insert()
 		ctx = SimpleNamespace(
 			session_id=session.name,
 			events=SimpleNamespace(
@@ -117,7 +120,8 @@ class TestProposals(IntegrationTestCase):
 				request_create_doctype(None, {"name": "Bob Visit Log", "fields": [{"fieldname": "title"}]}),
 				request_seed_sample_data(None, {"doctype": "User", "rows": [{"email": "x@example.com"}]}),
 				forms.request_connect_form(
-					SimpleNamespace(page_id="page-x"), form_payload("Bob Visit Request")
+					SimpleNamespace(workspace=SimpleNamespace(page_id="page-x")),
+					form_payload("Bob Visit Request"),
 				),
 			]
 
@@ -130,7 +134,9 @@ class TestProposals(IntegrationTestCase):
 				None, {"name": "Builder Page", "fields": [{"fieldname": "title"}]}
 			)
 			with patch.object(forms, "connected_submission_doctype", return_value="Bob Visit Request"):
-				connected = forms.request_connect_form(SimpleNamespace(page_id="page-x"), {})
+				connected = forms.request_connect_form(
+					SimpleNamespace(workspace=SimpleNamespace(page_id="page-x")), {}
+				)
 			missing = forms.missing_create_permission("Builder Page")
 
 		self.assertIn("already EXISTS", reused)
@@ -141,7 +147,7 @@ class TestProposals(IntegrationTestCase):
 class TestChatPrivacy(IntegrationTestCase):
 	def chat(self, user, page):
 		with self.set_user(user):
-			session = AISession.create({"page": page})
+			session = AISession.create({"home": page_home(page)})
 			return session.name, session.append_message("user", "hi")
 
 	def test_a_website_manager_sees_only_their_own_chats(self):
@@ -159,14 +165,18 @@ class TestChatPrivacy(IntegrationTestCase):
 			listed = frappe.get_list(
 				"Builder AI Message", filters={"name": ["in", [mine, theirs]]}, pluck="name"
 			)
-			through_bob = run_python(SimpleNamespace(page_id=page), {"script": script})
+			through_bob = run_python(
+				SimpleNamespace(workspace=PageWorkspace(page_home(page))), {"script": script}
+			)
 
 		self.assertEqual(listed, [mine])
 		self.assertEqual(json.loads(through_bob), ["hi", None, None, 1])
 
 	def test_a_website_manager_cannot_write_into_a_chat(self):
 		user = user_with_role("Website Manager")
-		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": user}).insert()
+		session = frappe.get_doc(
+			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": user}
+		).insert()
 		message = {
 			"doctype": "Builder AI Message",
 			"session": session.name,

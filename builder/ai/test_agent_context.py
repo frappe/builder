@@ -5,8 +5,11 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.context import AgentContext, ContextProvider
 from builder.ai.agent.loop import AgentRunner
-from builder.ai.agent.page.context import HomePageContext
+from builder.ai.agent.page.context import PageContext
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
+from builder.ai.session import page_home
 
 
 def get_app_context(page_id):
@@ -25,14 +28,16 @@ def hooks(hook, *args, **kwargs):
 
 class TestAgentContext(UnitTestCase):
 	def test_apps_add_instructions_for_the_open_page(self):
-		runner = AgentRunner("hi", model="m", api_key="k", page_id="page-x")
+		workspace = PageWorkspace(page_home("page-x"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
+		provider = next(p for p in workspace.context_providers if isinstance(p, AgentContext))
 		with patch("frappe.get_hooks", side_effect=hooks):
-			self.assertEqual(AgentContext().text(runner), "Instructions for page-x")
+			self.assertEqual(provider.text(runner), "Instructions for page-x")
 
-	def test_no_open_page_means_no_app_instructions(self):
+	def test_a_dashboard_chat_asks_apps_with_no_page(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		with patch("frappe.get_hooks", side_effect=hooks):
-			self.assertEqual(AgentContext().text(runner), "")
+			self.assertEqual(AgentContext().text(runner), "Instructions for None")
 
 
 class Fixed(ContextProvider):
@@ -54,10 +59,6 @@ class TestContextProviders(UnitTestCase):
 		self.assertIn({"role": "user", "content": "first\n\nsecond"}, messages)
 
 
-def home_page_text(runner) -> str:
-	return HomePageContext(runner.workspace).text(runner)
-
-
 EMPTY = {"blockId": "root", "element": "div", "children": []}
 
 
@@ -69,35 +70,40 @@ class TestHomePageNudge(IntegrationTestCase):
 		frappe.db.set_single_value("Builder Settings", "home_page", "")
 		frappe.db.set_single_value("Website Settings", "home_page", "")
 
-	def runner_on(self, root=EMPTY):
-		runner = AgentRunner("Build my bakery's site", model="m", api_key="k", page_id="page-x")
+	def nudge(self, root=EMPTY, registry=None) -> str:
+		runner = AgentRunner(
+			"Build my bakery's site",
+			model="m",
+			api_key="k",
+			workspace=PageWorkspace(page_home("page-x")),
+			registry=registry,
+		)
 		runner.workspace.tree = WorkingTree(root)
-		return runner
+		return PageContext(runner.workspace).home_page_text(runner)
 
 	def test_the_first_page_of_a_site_without_a_home_page_gets_the_nudge(self):
-		out = home_page_text(self.runner_on())
-
-		self.assertIn("<next>Make this my home page</next>", out)
+		self.assertIn("<next>Make this my home page</next>", self.nudge())
 
 	def test_a_site_with_a_home_page_gets_none(self):
 		for settings in ("Builder Settings", "Website Settings"):
 			with self.subTest(settings):
 				frappe.db.set_single_value(settings, "home_page", "home")
-				self.assertEqual(home_page_text(self.runner_on()), "")
+				self.assertEqual(self.nudge(), "")
 				frappe.db.set_single_value(settings, "home_page", "")
 
 	def test_a_page_with_content_gets_none(self):
 		built = {**EMPTY, "children": [{"blockId": "h1abcdefg", "element": "h1", "innerHTML": "Hi"}]}
 
-		self.assertEqual(home_page_text(self.runner_on(built)), "")
+		self.assertEqual(self.nudge(built), "")
 
 	def test_a_second_page_gets_none(self):
 		frappe.get_doc({"doctype": "Builder Page", "page_title": "Older page", "blocks": "[]"}).insert()
 
-		self.assertEqual(home_page_text(self.runner_on()), "")
+		self.assertEqual(self.nudge(), "")
 
-	def test_a_host_without_set_home_page_gets_none(self):
-		runner = self.runner_on()
-		runner.registry.keep_only(set(runner.registry.names()) - {"set_home_page"})
+	def test_a_registry_without_set_home_page_gets_none(self):
+		default = build_default_registry()
+		registry = ToolRegistry()
+		registry.extend([default.get(name) for name in default.names() if name != "set_home_page"])
 
-		self.assertEqual(home_page_text(runner), "")
+		self.assertEqual(self.nudge(registry=registry), "")
