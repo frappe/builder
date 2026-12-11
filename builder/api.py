@@ -31,6 +31,17 @@ from builder.utils import (
 )
 
 
+# Guests only ever get the 401 whose WWW-Authenticate starts an MCP client's sign-in.
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST", "DELETE"])  # nosemgrep: guest-whitelisted-method
+def mcp() -> Response:
+	"""This site's MCP endpoint (builder.mcp): an MCP client such as Claude reads and edits its Builder pages. Guests
+	get in only to be told to sign in."""
+	from builder.mcp.hosts import LocalHost
+	from builder.mcp.server import handle
+
+	return handle(frappe.request, LocalHost())
+
+
 @frappe.whitelist()
 def get_versioned_doc(snapshot: str) -> dict:
 	return builder_snapshot.get_versioned_doc(snapshot).as_dict()

@@ -30,6 +30,9 @@ suffixed with the CHANNEL, the chat's home (Workspace.channel), such as
                            kinds. Confirm-gated actions add {pending_action}.
     ai_chat_complete       {message}
     ai_chat_error          {message}
+    ai_chat_agent          {seconds}   an agent working through the MCP connector wrote the
+                                       page: the editor stays read-only for `seconds`, and
+                                       0 ends that (builder/mcp/tools/pages.py)
 
 All events also carry {session_id} and the workspace's tags (Workspace.event_tags),
 such as {page_id} for a page chat. Clarify messages are persisted+committed
