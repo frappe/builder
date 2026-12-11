@@ -241,11 +241,13 @@ class ScenarioRun:
 		return result
 
 	def broke(self, result: dict) -> list[str]:
-		"""What fails a turn beyond its tools: a colour question, or the stock look where the
-		request left the look to Bob."""
+		"""What fails a turn beyond its tools: a colour question, a card longer than the
+		scenario allows, or the stock look where the request left the look to Bob."""
 		cards = [card for card in (result.get("card"), result.get("first_card")) if card]
 		page = result.get("page") or {}
 		reasons = ["colour_step"] if any(card["colour_steps"] for card in cards) else []
+		if self.scenario.max_asks and any(card.get("asks", 0) > self.scenario.max_asks for card in cards):
+			reasons.append("long_card")
 		if self.scenario.fresh_look and (page.get("cream_ground") or page.get("reflex_faces")):
 			reasons.append("stock_look")
 		return reasons

@@ -4,13 +4,13 @@
 		<!-- #t=0.1 makes Safari paint the first frame instead of an empty box -->
 		<video
 			v-if="media.kind === 'video'"
-			:src="`${media.url}#t=0.1`"
+			:src="`${siteFileURL(media.url)}#t=0.1`"
 			class="size-full object-cover"
 			muted
 			playsinline
 			preload="metadata"
 			:aria-label="media.name" />
-		<img v-else :src="media.url" class="size-full object-cover" :alt="media.name" />
+		<img v-else :src="siteFileURL(media.url)" class="size-full object-cover" :alt="media.name" />
 		<!-- a paused first frame reads as a photo; the badge says it moves -->
 		<span
 			v-if="media.kind === 'video'"
@@ -22,6 +22,7 @@
 </template>
 
 <script setup lang="ts">
+import { siteFileURL } from "@/utils/frappePage";
 import type { UploadedMedia } from "./cardMedia";
 
 /** A small preview of a file the user uploaded through a card: the image, or a

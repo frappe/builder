@@ -13,3 +13,12 @@ export type SlashCommand = RegistryItem & {
 
 /** Bob's "/" commands. Built-ins and plugins register through the same call. */
 export const slashCommands = createRegistry<SlashCommand>();
+
+export function commandToken(text: string): string {
+	const token = /^\/[\w-]+(?=\s|$)/.exec(text)?.[0];
+	if (!token) return "";
+	const name = token.slice(1).toLowerCase();
+	return slashCommands.visible.value.some((command) => command.name === name || command.aliases?.includes(name))
+		? token
+		: "";
+}

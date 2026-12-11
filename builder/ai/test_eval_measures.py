@@ -3,7 +3,7 @@ import json
 from frappe.tests import UnitTestCase
 
 from builder.ai.eval import ScenarioRun
-from builder.ai.eval.measures import PageMeasure, card_measures, is_reflex, reply_measures
+from builder.ai.eval.measures import PageMeasure, card_measures, is_reflex, question_count, reply_measures
 from builder.ai.eval.scenarios import Scenario
 
 LABEL = {
@@ -33,6 +33,28 @@ class TestPageMeasures(UnitTestCase):
 		)
 
 		self.assertEqual(PageMeasure(root).measures()["empty_sections"], 2)
+
+	def test_a_panel_a_link_opens_is_not_content_waiting_on_a_script(self):
+		panel = {"element": "div", "baseStyles": {"visibility": "hidden", "target:visibility": "visible"}}
+		sheet = {"element": "div", "baseStyles": {"display": "none", "target:display": "flex"}}
+		hamburger = {"element": "a", "baseStyles": {"display": "none"}, "mobileStyles": {"display": "flex"}}
+		caption = {"element": "p", "baseStyles": {"opacity": "0", "hover:opacity": "1"}}
+		reveal = {"element": "p", "baseStyles": {"opacity": "0", "transition": "opacity .6s ease"}}
+		unopened = {"element": "div", "baseStyles": {"display": "none", "position": "fixed"}}
+
+		root = page(section(panel, sheet, hamburger, caption, reveal, unopened))
+
+		self.assertEqual(PageMeasure(root).measures()["hidden_start"], 3)
+
+	def test_region_links_placed_in_percent_need_no_phone_fallback(self):
+		placed = {"position": "absolute", "left": "31%", "top": "42%", "width": "6%", "height": "9%"}
+		region = {"element": "a", "baseStyles": placed}
+		card = {"element": "div", "baseStyles": {**placed, "width": "40%", "height": "40%"}}
+		sticker = {"element": "p", "baseStyles": {"position": "absolute", "left": "55%", "top": "10%"}}
+
+		root = page(section(region, card, sticker, position="relative"))
+
+		self.assertEqual(PageMeasure(root).measures()["no_mobile_fallback"], 2)
 
 	def test_a_reflex_face_counts_in_any_of_its_cuts(self):
 		self.assertTrue(is_reflex("Cormorant Garamond"))
@@ -78,3 +100,19 @@ class TestScenarioGates(UnitTestCase):
 		result = {"card": None, "first_card": {"colour_steps": 1}}
 
 		self.assertEqual(self.broke(result), ["colour_step"])
+
+	def test_a_card_longer_than_the_scenario_allows_fails_it(self):
+		result = {"card": {"colour_steps": 0, "asks": 9}, "first_card": None}
+
+		self.assertEqual(self.broke(result, max_asks=3), ["long_card"])
+		self.assertEqual(self.broke(result), [])
+		self.assertEqual(self.broke({"card": {"colour_steps": 0, "asks": 3}}, max_asks=3), [])
+
+	def test_an_own_answer_box_after_a_question_is_part_of_it(self):
+		guesses = {"kind": "choices", "options": [{"label": "Every Sunday"}, {"label": "When it rains"}]}
+		own = {"kind": "input"}
+		named = {"kind": "input", "label": "Where do you keep them?"}
+
+		self.assertEqual(question_count([guesses, own, named, {"kind": "actions", "buttons": []}]), 2)
+		self.assertEqual(question_count([own]), 1)
+		self.assertEqual(question_count([guesses, {"kind": "text", "text": "And the notebooks?"}, own]), 2)

@@ -15,7 +15,7 @@ from builder.ai.attachments import AttachedImage
 from builder.ai.page_writer import load_page_root, persist_page
 from builder.ai.public_files import COPY_PREFIX, FOLDER, publish_attachments
 from builder.ai.session import AISession, page_home
-from builder.ai.test_attached_images import PNG_BYTES
+from builder.ai.test_attached_images import PNG_BYTES, make_user
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
 
@@ -32,14 +32,6 @@ def private_file(file_name: str, folder: str = FOLDER) -> str:
 	content = PNG_BYTES + frappe.generate_hash(length=8).encode()
 	doc = {"doctype": "File", "file_name": file_name, "is_private": 1, "folder": folder, "content": content}
 	return frappe.get_doc(doc).insert().file_url
-
-
-def make_user(email: str) -> str:
-	return frappe.db.get_value("User", {"email": email}) or (
-		frappe.get_doc({"doctype": "User", "email": email, "first_name": "Perm"})
-		.insert(ignore_permissions=True)
-		.name
-	)
 
 
 def public_copies() -> int:

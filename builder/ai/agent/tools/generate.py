@@ -34,8 +34,11 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> tuple[str, list[dict]]:
 	ctx.clock.start_generation()
 	entry = ctx.events.begin_activity("generate_page", *generate_page.step_labels(ctx, args))
 	ctx.workspace.ensure_revert_snapshot()  # generation replaces the block tree
-	ops = generate_page_markup(ctx, args, entry)
-	ctx.events.end_activity(entry)
+	try:
+		ops = generate_page_markup(ctx, args, entry)
+	finally:
+		# a generation the model refused ends the turn, and must not leave its step spinning
+		ctx.events.end_activity(entry)
 	cut_short = AISession.notes_wanted_now(ctx.session_id)
 	if not ops:
 		if cut_short:

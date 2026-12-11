@@ -183,11 +183,13 @@ class PageWorkspace(Workspace):
 			results[id(op)] = content
 			applied.extend(accepted)
 		if applied:
+			# Saved before it is mirrored: a draft the hosting app refuses raises here,
+			# and never reaches the canvas.
+			self.save_draft()
 			# after_commit: an op can reference a doc this round created (a component
 			# extract). Mirrored early, the canvas fetches it before the checkpoint
 			# commit lands and caches a Missing placeholder.
 			self.emit_to_canvas(turn, "tool_batch", operations=applied, after_commit=True)
-			self.save_draft()
 		return results, applied
 
 	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
@@ -222,8 +224,9 @@ class PageWorkspace(Workspace):
 				# (editor + published alike).
 				op["args"]["blocks"] = page_writer.normalize_component_instances(op["args"]["blocks"])
 				self.tree.root = op["args"]["blocks"]
-		self.emit_to_canvas(turn, "tool_batch", operations=ops)
+		# saved before it is mirrored: a draft the hosting app refuses raises here, and never reaches the canvas
 		self.save_draft()
+		self.emit_to_canvas(turn, "tool_batch", operations=ops)
 		return ops
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
@@ -262,7 +265,9 @@ class PageWorkspace(Workspace):
 		from builder.ai.api import queue_page_build
 
 		if self.next_builds and not self.page_changes:
-			queue_page_build(turn.session_id, self.next_builds, turn.user)
+			# the next build takes over this turn's slot, so a busy site can't break the chain
+			if queue_page_build(turn.session_id, self.next_builds, turn.user, turn.turn_ticket):
+				turn.turn_ticket = None
 
 	@property
 	def saved_mark(self) -> str:

@@ -177,6 +177,23 @@ class AISession:
 		return list(dict.fromkeys(written))
 
 	@classmethod
+	def skills_behind_open_card(cls, session_id: str | None) -> list[str]:
+		"""The skills in context when the conversation's latest reply, a card, was asked: a
+		flow that spans turns (the personal-site interview) needs its guide on the answer."""
+		if not session_id:
+			return []
+		row = frappe.db.get_value(
+			cls.MESSAGE_DOCTYPE,
+			{"session": session_id, "role": "assistant"},
+			["message_type", "metadata_json"],
+			order_by="creation desc",
+			as_dict=True,
+		)
+		if not row or row.message_type != "clarification":
+			return []
+		return cls.load_metadata(row.metadata_json).get("skills") or []
+
+	@classmethod
 	def page_mark(cls, session_id: str | None, page_id: str | None) -> str | None:
 		"""How this conversation last left the page (markup.page_mark), or None when it
 		never worked on it."""

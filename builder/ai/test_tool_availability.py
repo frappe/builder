@@ -62,8 +62,9 @@ class TestAppTools(UnitTestCase):
 		from builder.ai.agent import registry
 
 		tool = registry.Tool(name="app_tool", side="server", description="d", parameters={}, handler=print)
+		app_tools = {"builder_agent_tools": ["app.tools"]}
 		with (
-			patch.object(registry.frappe, "get_hooks", return_value=["app.tools"]),
+			patch.object(registry.frappe, "get_hooks", side_effect=lambda hook: app_tools.get(hook, [])),
 			patch.object(registry.frappe, "get_attr", return_value=lambda: [tool]),
 		):
 			built = registry.build_default_registry()

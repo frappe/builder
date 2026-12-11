@@ -22,6 +22,7 @@ import frappe
 
 from builder.ai import llm
 from builder.ai.agent import next_steps
+from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
 from builder.ai.agent.events import TurnEvents
@@ -31,10 +32,13 @@ from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspa
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.documents import TurnDocuments
+from builder.ai.host_policy import with_rules
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession, page_home
+from builder.ai.site_key import cache_write_tokens, redacted_traceback
 from builder.ai.skills import Skills
+from builder.ai.turns import TurnQueue
 
 logger = frappe.logger("builder.ai.agent.loop")
 logger.setLevel(logging.INFO)
@@ -71,6 +75,19 @@ STREAM_BACKOFF_BASE = 1.0
 # The server apply is atomic and verified; the canvas just mirrors the result.
 SCRIPT_TWIN_TOOLS = frozenset(
 	{"set_page_script", "attach_page_script", "update_script", "detach_page_script"}
+)
+# What WorkingTree.apply knows: the block ops an edit_page script compiles to, and the page script ops
+# it checks. A name outside these and the registry is a tool the model made up.
+TREE_OPS = frozenset(
+	{
+		"update_block",
+		"update_blocks",
+		"remove_block",
+		"move_block",
+		"add_block",
+		"set_page_script",
+		"update_script",
+	}
 )
 
 
@@ -160,8 +177,11 @@ class AgentRunner:
 		effort: str | None = None,
 		registry: ToolRegistry | None = None,
 		system_prompt: str | None = None,
+		turn_ticket: str | None = None,
 	):
 		self.prompt = prompt
+		# the site's slot for this turn (builder/ai/turns.py), until the job ends or hands it on
+		self.turn_ticket = turn_ticket
 		self.model = model
 		self.api_key = api_key
 		self.user = user or frappe.session.user
@@ -191,8 +211,10 @@ class AgentRunner:
 		self.unavailable_tools: frozenset[str] = frozenset()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
-		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
-			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
+		self.system_prompt = with_rules(
+			(system_prompt or Prompts.AGENT_SYSTEM).replace(
+				"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
+			)
 		)
 		# Images a server tool wants shown to the model (e.g. a preview_page screenshot).
 		# Drained after each round as a follow-up user message — OpenAI-shape tool
@@ -259,13 +281,15 @@ class AgentRunner:
 		# Per-turn token tally, summed across every LLM call this turn (the loop's
 		# tool-calling rounds + the generation stream). Surfaced in debug metadata and
 		# logged so the selector/tiered-context changes can be measured against baseline.
-		# `cached_tokens` is the cache-read slice of prompt_tokens; `per_call` keeps
-		# each call's split so a turn can be read round by round.
+		# `cached_tokens` is the cache-read slice of prompt_tokens, `cache_write_tokens`
+		# the slice written to the cache; `per_call` keeps each call's split so a turn
+		# can be read round by round.
 		self.usage = {
 			"prompt_tokens": 0,
 			"completion_tokens": 0,
 			"total_tokens": 0,
 			"cached_tokens": 0,
+			"cache_write_tokens": 0,
 			"calls": 0,
 			"per_call": [],
 		}
@@ -308,6 +332,11 @@ class AgentRunner:
 			time.sleep(step)
 			waited += step
 
+	@property
+	def page_id(self) -> str | None:
+		"""The page the turn works on, if any. The fork's tools and providers read it off the turn."""
+		return getattr(self.workspace, "page_id", None)
+
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
 		"""The cache-read slice of prompt tokens, across provider shapes: OpenAI/litellm
@@ -330,12 +359,16 @@ class AgentRunner:
 		completion = getattr(usage, "completion_tokens", 0) or 0
 		total = getattr(usage, "total_tokens", 0) or 0
 		cached = self.cached_prompt_tokens(usage)
+		written, _ = cache_write_tokens(usage)
 		self.usage["prompt_tokens"] += prompt
 		self.usage["completion_tokens"] += completion
 		self.usage["total_tokens"] += total
 		self.usage["cached_tokens"] += cached
+		self.usage["cache_write_tokens"] += written
 		self.usage["calls"] += 1
-		self.usage["per_call"].append({"prompt": prompt, "completion": completion, "cached": cached})
+		self.usage["per_call"].append(
+			{"prompt": prompt, "completion": completion, "cached": cached, "written": written}
+		)
 
 	def record_round(self, round_index: int, tool_operations: list[dict], text: str) -> None:
 		"""Append one round to the debug trace: which tools the model called (with
@@ -379,7 +412,8 @@ class AgentRunner:
 		if name in self.attached_skills:
 			return ""
 		self.attached_skills.add(name)
-		return f"{reason}, here is the {name} skill in full; no read_skill needed this turn:\n\n{Skills.read(name, self.session_id)}"
+		guide = Skills.read(name, self.session_id, may_reach_web(self))
+		return f"{reason}, here is the {name} skill in full; no read_skill needed this turn:\n\n{guide}"
 
 	def require_skill(self, name: str) -> str | None:
 		# A read alongside a write has not reached the model that authored that write.
@@ -667,9 +701,15 @@ class AgentRunner:
 		"terminal" (ends the turn), "server" (run the handler now), or "client"
 		(apply to the working tree + mirror to the canvas). A client tool with a
 		server twin (page scripts) always runs as a server op — see
-		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use."""
+		SCRIPT_TWIN_TOOLS. "withheld": a tool the hosting app took away, refused.
+		"unavailable": a tool this user or model can't use. "unknown": a name no tool
+		has, refused, so a made-up tool never reads as done."""
+		if op["tool_name"] in self.registry.withheld:
+			return "withheld"
 		if op["tool_name"] in self.unavailable_tools:
 			return "unavailable"
+		if not self.registry.get(op["tool_name"]) and op["tool_name"] not in TREE_OPS:
+			return "unknown"
 		tool = self.registry.get(op["tool_name"])
 		if tool and tool.artifact:
 			return "artifact"
@@ -728,10 +768,14 @@ class AgentRunner:
 		kind = self.op_kind(op)
 		if kind == "client":
 			return client_results[id(op)]
+		if kind == "withheld":
+			return f"FAILED: {op['tool_name']} is not available on this site. Use the tools you were given."
 		if kind == "unavailable":
 			return (
 				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
 			)
+		if kind == "unknown":
+			return f"FAILED: there is no tool named {op['tool_name']}. Use only the tools you were given."
 		tool = self.registry.get(op["tool_name"])
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
@@ -904,6 +948,9 @@ class AgentRunner:
 					self.read_notes(messages)
 					continue
 				self.record_round(round_index, tool_operations, summary_text)
+				if self.finish_reasons[-1:] == [llm.REFUSED]:
+					# a refusal can cut a reply off mid-call, so nothing of this round is applied
+					raise llm.Refused
 
 				if not tool_operations:
 					if self.ran_out_of_room(summary_text):
@@ -954,9 +1001,20 @@ class AgentRunner:
 		except OutOfTime:
 			logger.info("Agent turn out of time after %d rounds", len(self.trace))
 			self.stop_reason = "time_limit"
+		except llm.Refused:
+			# the model's safety checks declined to go on: what earlier rounds did stays, and the reply
+			# says why, as a reply rather than as an error
+			logger.info(f"Agent turn stopped by a refusal from {self.loop_model}")
+			self.stop_reason = "refused"
+			summary_text = llm.REFUSAL_NOTE
+		except llm.UsageLimitError as e:
+			# the site's allowance is spent: nothing failed, and the message says when it renews
+			logger.info(f"Agent turn stopped by the site key allowance: {e}")
+			self.fail_turn(llm.user_facing_error(e))
+			return
 		except Exception as e:
 			if not llm.is_job_timeout(e):
-				logger.error(f"Agent LLM call failed: {e!s}", exc_info=True)
+				logger.error(f"Agent LLM call failed: {redacted_traceback()}")
 				frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
 				# Never the raw provider/exception string: it can leak internals (keys, model
 				# ids, stack detail). Full error is logged above.
@@ -1187,6 +1245,7 @@ class AgentRunner:
 def run_agent_job(
 	prompt: str,
 	model: str,
+	turn_ticket: str | None = None,
 	*,
 	home: str | None = None,
 	context: dict | None = None,
@@ -1202,7 +1261,14 @@ def run_agent_job(
 	kwargs.pop("image_file_url", None)
 	# ...and jobs queued before chats had homes name the open page.
 	home = home or page_home(kwargs.pop("open_page_id", None) or page_id)
-	# The queue carries ids. The workspace reads the database, so the job builds it.
-	page_work = {"page_id": page_id, "next_builds": next_builds} if page_id else {}
-	workspace = get_workspace_class(home)(home, context=context, **page_work)
-	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()
+	runner = None
+	try:
+		# The queue carries ids. The workspace reads the database, so the job builds it.
+		page_work = {"page_id": page_id, "next_builds": next_builds} if page_id else {}
+		workspace = get_workspace_class(home)(home, context=context, **page_work)
+		runner = AgentRunner(
+			prompt, model, llm.resolve_api_key(model), workspace=workspace, turn_ticket=turn_ticket, **kwargs
+		)
+		runner.run()
+	finally:
+		TurnQueue.release(runner.turn_ticket if runner else turn_ticket)

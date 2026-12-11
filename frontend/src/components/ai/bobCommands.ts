@@ -45,7 +45,10 @@ export function registerBobCommands(ctx: BobContext): () => void {
 			description: "Build a tool for this editor",
 			icon: "lucide-plug",
 			run: (arg) => {
-				const build = (idea: string) => ctx.chat.selectOption(`Build an editor plugin: ${idea.trim()}`);
+				const build = async (idea: string): Promise<void> => {
+					const accepted = await ctx.chat.selectOption(`Build an editor plugin: ${idea.trim()}`, `/plugin ${idea.trim()}`);
+					if (!accepted) throw new Error("Bob couldn't start the plugin request. Please try again.");
+				};
 				if (arg.trim()) return build(arg);
 				return {
 					title: "New editor plugin",

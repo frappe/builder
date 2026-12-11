@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
 from builder.ai.session import AISession, page_home
+from builder.ai.test_turns import TurnsTestCase
 from builder.builder.tests.plugin_fixtures import make_installation
 from builder.utils import Block
 
@@ -55,7 +56,7 @@ class TestLazySessions(IntegrationTestCase):
 		self.assertEqual([(m["role"], m["content"]) for m in messages], [("user", "make it blue")])
 
 
-class TestChatHomes(IntegrationTestCase):
+class TestChatHomes(TurnsTestCase):
 	"""A chat lives at a home: its page, the dashboard, or a plugin's home. Every chat of the
 	user opens from any home."""
 

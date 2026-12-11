@@ -2,6 +2,8 @@ import { toast } from "frappe-ui";
 import { computed, ref } from "vue";
 
 import { AttachError, readAttachment } from "@/components/ai/attachmentReading";
+// one list of what Bob takes, for the server and the editor
+import fileKinds from "../../../../builder/ai/file_kinds.json";
 
 /** Per message. The server caps images at their sum with a video's frames: twelve and eight. */
 export const LIMITS = { image: 12, video: 1, document: 5 };
@@ -9,46 +11,33 @@ export const LIMITS = { image: 12, video: 1, document: 5 };
 // message's documents within the edge's request size.
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const MAX_DOCUMENTS_BYTES = 15 * 1024 * 1024;
-/** What Bob reads as text, by extension, and the extension a nameless file of each type gets.
- * Any model reads these. */
-const DOCUMENT_EXTENSIONS = ["pdf", "docx", "txt", "md", "markdown", "csv"];
-const DOCUMENT_TYPES: Record<string, string> = {
-	"application/pdf": "pdf",
-	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-	"text/plain": "txt",
-	"text/markdown": "md",
-	"text/csv": "csv",
+/** The kinds of file Bob takes besides images and video, as the server takes them: by extension, and
+ * by the type a browser gives a file. They all travel as documents. */
+interface FileKind {
+	what: string;
+	extensions: Record<string, string>;
+	types: Record<string, string>;
+}
+const FILE_KINDS: Record<string, FileKind> = fileKinds;
+/** What a kind's file tells about itself: the editor reads some before sending it, the server learns the
+ * rest (builder/ai/file_kinds.py). A font's are its `family`, and the `font_file` it is installed as. */
+export type Facts = Record<string, string>;
+/** How the chat shows a kind: its chip's icon (Tailwind only builds the icons it finds written out), and
+ * what the chip adds on hover from the file's facts. */
+const SHOWN: Record<string, { icon: string; detail?: (facts: Facts) => string | undefined }> = {
+	document: { icon: "lucide-file-text" },
+	model: { icon: "lucide-box" },
+	font: { icon: "lucide-type", detail: (facts) => facts.family },
 };
-/** 3D files Bob keeps and can link from a page, but can't look inside (MODEL_KINDS in
- * builder/ai/documents.py). They travel as documents. Browsers give most of them no type. */
-const MODEL_EXTENSIONS = [
-	"glb",
-	"gltf",
-	"fbx",
-	"usd",
-	"usda",
-	"usdc",
-	"usdz",
-	"blend",
-	"max",
-	"ma",
-	"mb",
-	"c4d",
-	"skp",
-	"ztl",
-];
-const MODEL_TYPES: Record<string, string> = {
-	"model/gltf-binary": "glb",
-	"model/gltf+json": "gltf",
-	"model/vnd.usdz+zip": "usdz",
-};
-const DOCUMENT_ACCEPT = [
-	...[...DOCUMENT_EXTENSIONS, ...MODEL_EXTENSIONS].map((ext) => `.${ext}`),
-	...Object.keys(DOCUMENT_TYPES),
-	...Object.keys(MODEL_TYPES),
-];
-const UNSUPPORTED = "Attach images, a video, documents (PDF, Word, text, Markdown, CSV) or 3D files";
-const OVER_LIMIT = `Attach up to ${LIMITS.image} images, ${LIMITS.video} video and ${LIMITS.document} documents per message`;
+const KIND_OF_EXTENSION = new Map(
+	Object.entries(FILE_KINDS).flatMap(([key, kind]) => Object.keys(kind.extensions).map((ext): [string, string] => [ext, key])),
+);
+const EXTENSION_OF_TYPE = new Map(Object.values(FILE_KINDS).flatMap((kind) => Object.entries(kind.types)));
+const FILE_ACCEPT = [...[...KIND_OF_EXTENSION.keys()].map((ext) => `.${ext}`), ...EXTENSION_OF_TYPE.keys()];
+/** "documents, 3D files or fonts" */
+export const ATTACHABLE_FILES = listed(Object.values(FILE_KINDS).map((kind) => kind.what));
+const UNSUPPORTED = `Attach images, a video, ${ATTACHABLE_FILES}`;
+const OVER_LIMIT = `Attach up to ${LIMITS.image} images, ${LIMITS.video} video and ${LIMITS.document} files per message`;
 
 export type Kind = keyof typeof LIMITS;
 
@@ -61,10 +50,12 @@ export interface AttachedImage {
 	svg?: string;
 }
 
-/** A document the model reads as text: the server extracts it from `data`, a data URL. */
+/** Any other file, as a data URL: the server reads a document's text from it, keeps a 3D file, installs
+ * a font, going by the facts the editor read from it. */
 export interface AttachedDocument {
 	name: string;
 	data: string;
+	facts?: Facts;
 }
 
 export interface Attachment {
@@ -86,6 +77,7 @@ interface SentImage {
 interface SentDocument {
 	name: string;
 	kind?: string;
+	facts?: Facts;
 	pages?: number;
 	chars?: number;
 	truncated?: boolean;
@@ -119,10 +111,20 @@ export class ChatAttachments {
 			else if (kind === "document" && file.size > MAX_DOCUMENT_BYTES)
 				refused.add(`${file.name} is over ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB`);
 			else if (kind === "document" && this.documentBytes() + file.size > MAX_DOCUMENTS_BYTES)
-				refused.add("These documents are too large to send together");
+				refused.add("These files are too large to send together");
 			else this.start(file, kind);
 		}
 		refused.forEach((message) => toast.error(message));
+	};
+
+	/** Images read elsewhere (frappe.page's start images), attached as if picked here; what is over the limit stays out. */
+	addImages = (images: AttachedImage[]) => {
+		for (const image of images) {
+			if (this.count("image") >= LIMITS.image) return;
+			const id = `${Date.now()}-${Math.random()}`;
+			const size = Math.floor((image.data.length * 3) / 4);
+			this.items.value.push({ id, kind: "image", name: "image", size, images: [image] });
+		}
 	};
 
 	remove = (id: string) => {
@@ -171,9 +173,10 @@ export function isRead(attachment: Attachment): boolean {
 	return attachment.kind === "document" ? !!attachment.document : attachment.images.length > 0;
 }
 
-/** What the file picker offers: documents for any model, images and video for one that sees. */
+/** What the file picker offers: documents, 3D files and fonts for any model, images and video for one that
+ * sees. */
 export function acceptFor(vision: boolean): string {
-	return [...(vision ? ["image/*", "video/*"] : []), ...DOCUMENT_ACCEPT].join(",");
+	return [...(vision ? ["image/*", "video/*"] : []), ...FILE_ACCEPT].join(",");
 }
 
 export function kindOf(file: Pick<File, "name" | "type">): Kind | null {
@@ -191,13 +194,17 @@ export function documentName(file: Pick<File, "name" | "type">): string {
 
 function documentExtension(file: Pick<File, "name" | "type">): string | null {
 	const ext = nameExtension(file.name);
-	if (DOCUMENT_EXTENSIONS.includes(ext) || MODEL_EXTENSIONS.includes(ext)) return ext;
-	return DOCUMENT_TYPES[file.type] ?? MODEL_TYPES[file.type] ?? null;
+	return KIND_OF_EXTENSION.has(ext) ? ext : (EXTENSION_OF_TYPE.get(file.type) ?? null);
 }
 
-/** Whether a document's name makes it a 3D file, which its chip shows with its own icon. */
-export function isModelName(name: string): boolean {
-	return MODEL_EXTENSIONS.includes(nameExtension(name));
+/** The kind of file a document's name makes it: "document" (one Bob reads), "model", "font". */
+export function fileKindOf(name: string): string | undefined {
+	return KIND_OF_EXTENSION.get(nameExtension(name));
+}
+
+/** The icon of a document's chip. */
+export function fileIcon(name: string): string {
+	return SHOWN[fileKindOf(name) ?? ""]?.icon ?? "lucide-file";
 }
 
 function nameExtension(name: string): string {
@@ -230,9 +237,14 @@ export function sentAttachmentChips(metadata?: Record<string, any>): AttachmentC
 	return chips;
 }
 
-/** What a document's chip says on hover: how much of it Bob read. */
+/** What a document's chip says on hover: how much of it Bob read, or what it is. */
 export function documentTitle(sent: SentDocument): string {
-	if (isModelName(sent.name)) return `${sent.name}: 3D file`;
+	const kind = fileKindOf(sent.name);
+	if (kind && kind !== "document") {
+		const what = FILE_KINDS[kind].extensions[nameExtension(sent.name)];
+		const detail = SHOWN[kind]?.detail?.(sent.facts ?? {});
+		return detail ? `${sent.name}: ${what}, ${detail}` : `${sent.name}: ${what}`;
+	}
 	if (sent.scanned) return `${sent.name}: scanned, sent as page images`;
 	const pages = sent.pages ? `${sent.pages} page${sent.pages === 1 ? "" : "s"}` : "";
 	const size = pages || (sent.chars !== undefined ? `${sent.chars.toLocaleString()} characters` : "");
@@ -246,5 +258,10 @@ export function sentImages(images: AttachedImage[]): SentImage[] {
 }
 
 export function sentDocuments(documents: AttachedDocument[]): SentDocument[] {
-	return documents.map(({ name }) => ({ name }));
+	return documents.map(({ name, facts }) => ({ name, ...(facts ? { facts } : {}) }));
+}
+
+/** "a, b or c" */
+function listed(items: string[]): string {
+	return items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}` : (items[0] ?? "");
 }

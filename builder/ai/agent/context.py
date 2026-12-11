@@ -24,6 +24,30 @@ class ContextProvider:
 		return ""
 
 
+class WithheldContext(ContextProvider):
+	def text(self, turn: "AgentRunner") -> str:
+		"""Bob's instructions name tools a hosting app may take away (builder_allowed_agent_tools), and his next
+		steps turn into buttons the user sends as they are: without this he plans and offers work only
+		the missing tools do, which then fails when the user takes him up on it."""
+		from builder.ai.agent.artifact import may_reach_web
+		from builder.ai.agent.reach import reach_context
+		from builder.ai.stock_look import LOCAL_FACES
+
+		if not (withheld := sorted(turn.registry.withheld)):
+			return ""
+		context = (
+			f"This site's host leaves you without these tools: {', '.join(withheld)}. Where your "
+			"instructions name one, skip that step, or say in a sentence that it can't be done here. "
+			"Never offer work only they can do, in a reply or as a next step."
+		)
+		# his asking rules count the pages an edit reaches, which only the withheld search tools can
+		root = turn.workspace.root if turn.workspace else None
+		reach = reach_context(turn.page_id, root, withheld)
+		context = "\n".join(part for part in (context, reach) if part)
+		# a font change needs no skill, and the faces his instructions name load from Google Fonts
+		return context if may_reach_web(turn) else f"{context}\n{LOCAL_FACES}"
+
+
 class AgentContext(ContextProvider):
 	"""Instructions installed apps give through the builder_agent_context hook: for the turn's
 	page, or with None for a chat with no page. The workspace gives the page."""
@@ -36,6 +60,18 @@ class AgentContext(ContextProvider):
 			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
 		)
 		return "\n\n".join(text for text in texts if text)
+
+
+class CarriedSkillContext(ContextProvider):
+	def text(self, turn: "AgentRunner") -> str:
+		"""The personal-site interview asks one card per turn and skills reset every turn,
+		so a turn answering its card gets the skill back."""
+		skills = AISession.skills_behind_open_card(turn.session_id)
+		if "personal-site" not in skills:
+			return ""
+		# with the skills it was asked under: on a page with content, new-page isn't attached
+		attached = (turn.attach_skill(name, "This turn answers a personal-site card") for name in skills)
+		return "\n\n".join(text for text in attached if text)
 
 
 class MemoryContext(ContextProvider):
@@ -69,4 +105,9 @@ class ScreenContext(ContextProvider):
 
 # Every turn has these. The turn's workspace puts its own (Workspace.context_providers) before
 # them, the apps' AgentContext included.
-CONTEXT_PROVIDERS = (MemoryContext(), PluginsContext())
+CONTEXT_PROVIDERS = (
+	WithheldContext(),
+	CarriedSkillContext(),
+	MemoryContext(),
+	PluginsContext(),
+)

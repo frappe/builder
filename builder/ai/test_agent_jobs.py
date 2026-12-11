@@ -8,6 +8,7 @@ from builder.ai.agent.loop import run_agent_job
 from builder.ai.models import ModelRegistry
 from builder.ai.session import page_home
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
+from builder.ai.turns import TurnQueue
 
 SECRET = "sk-or-secret"
 
@@ -21,6 +22,10 @@ def chat_session() -> tuple[str, str]:
 
 
 class TestAgentJobs(IntegrationTestCase):
+	def setUp(self):
+		# these queue more turns than a site may have in flight, and no job ever ends them
+		self.enterContext(patch.object(TurnQueue, "limit", return_value=1000))
+
 	def test_queued_jobs_never_carry_the_api_key(self):
 		page, session = chat_session()
 		for queue in (
@@ -82,6 +87,7 @@ class TestAgentJobs(IntegrationTestCase):
 				patch("builder.ai.agent.loop.get_workspace_class"),
 				patch("builder.ai.agent.loop.AgentRunner") as runner,
 			):
+				runner.return_value.turn_ticket = None
 				run_agent_job("hi", MODEL["name"], home="page:home", **queued)
 
 				self.assertEqual(runner.call_args.args, ("hi", MODEL["name"], SECRET))
@@ -93,6 +99,7 @@ class TestAgentJobs(IntegrationTestCase):
 			patch("builder.ai.agent.loop.get_workspace_class") as workspace_class,
 			patch("builder.ai.agent.loop.AgentRunner") as runner,
 		):
+			runner.return_value.turn_ticket = None
 			run_agent_job(
 				"hi",
 				MODEL["name"],
@@ -107,14 +114,17 @@ class TestAgentJobs(IntegrationTestCase):
 		build_workspace.assert_called_once_with(
 			"page:home", context={"tab": 1}, page_id="new-page", next_builds=[build]
 		)
-		runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=build_workspace.return_value)
+		runner.assert_called_once_with(
+			"hi", MODEL["name"], SECRET, workspace=build_workspace.return_value, turn_ticket=None
+		)
 
 	def test_a_job_queued_before_homes_gets_the_home_of_its_open_page(self):
 		with (
 			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
 			patch("builder.ai.agent.loop.get_workspace_class") as workspace_class,
-			patch("builder.ai.agent.loop.AgentRunner"),
+			patch("builder.ai.agent.loop.AgentRunner") as runner,
 		):
+			runner.return_value.turn_ticket = None
 			run_agent_job("hi", MODEL["name"], page_id="new-page", open_page_id="home")
 
 		workspace_class.return_value.assert_called_once_with(

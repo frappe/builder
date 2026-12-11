@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from builder.ai.agent.registry import Tool
+from builder.ai.agent.tools.sketches import Sketch
 from builder.ai.session import AISession
 from builder.ai.stock_look import unseen_creams
 
@@ -50,13 +51,16 @@ MAX_UI_JSON = 24000
 STOCK_TILES = (
 	"FAILED: {colours} on the direction tiles is a warm near-white, the ground of the stock "
 	"generated look under any name. Unless the user asked for it or their brand already uses it, "
-	"give those tiles pure white, near-black or a colour you'd name and call present_ui again. If "
+	"give those tiles (their colors, and their sketch's ground) pure white, near-black or a colour "
+	"you'd name and call present_ui again. If "
 	"they did, send the same card again and it shows."
 )
 
 
 def run_present_ui(ctx: "AgentRunner", args: dict) -> str | None:
 	text = (args.get("text") or "").strip()
+	# mockup markup comes off before the size cap and the checks; it renders last
+	sketches = Sketch.take(args.get("ui"))
 	ui = sanitize_ui(args.get("ui"))
 	# A choices group with zero usable options renders nothing tappable — the
 	# turn would end on a dead card (seen live: 'more options' answered with an
@@ -77,16 +81,22 @@ def run_present_ui(ctx: "AgentRunner", args: dict) -> str | None:
 			"[{'kind': 'choices', 'options': [...]}]. Call present_ui again with real elements."
 		)
 	tiles = [
-		colour for el in ui for option in el.get("options") or [] for colour in option.get("colors") or []
+		colour
+		for el in ui
+		for option in el.get("options") or []
+		for colour in [*(option.get("colors") or []), *((option.get("look") or {}).get("colors") or [])]
 	]
 	if creams := unseen_creams(ctx, tiles):
 		return STOCK_TILES.format(colours=", ".join(creams))
-	content = render_ui_text(text, ui)
+	Sketch.render_into(ui, sketches)
+	content = render_ui_text(text, ui) + Sketch.replay(ui, sketches)
 	metadata = {"status": "ui", "text": text, "ui": ui}
 	if timeline := ctx.events.timeline:
 		metadata["steps"] = timeline  # research done before asking survives a reload
 	if ctx.web_sources:
 		metadata["sources"] = ctx.web_sources
+	if skills := getattr(ctx, "attached_skills", None):
+		metadata["skills"] = sorted(skills)
 	# after_commit: the event triggers a session reload on the client, which must
 	# see this message already in the DB.
 	AISession.try_append_message(
@@ -153,6 +163,9 @@ def sanitize_option(option) -> dict | None:
 		return None
 	if option.get("colors") is not None and not isinstance(option["colors"], list):
 		option.pop("colors")
+	elif option.get("colors"):
+		# a tile shows each as a CSS colour, and the stock-look check reads them as text
+		option["colors"] = [colour for colour in option["colors"] if isinstance(colour, str)]
 	if option.get("image") is not None and not isinstance(option["image"], str):
 		option.pop("image")
 	return option
@@ -204,6 +217,12 @@ def option_text(option) -> str:
 	line = f"* {label} — {desc}" if desc else f"* {label}"
 	if option.get("image"):
 		line += f" [image: {option['image']}]"
+	if look := option.get("look"):
+		# the picture is gone on replay; its type and colours are what the build needs
+		fonts = ", ".join(look.get("fonts") or []) or "none named"
+		line += f" [mockup shown: fonts {fonts}; colours {', '.join(look.get('colors') or [])}]"
+	if screenshot := option.get("screenshot"):
+		line += f" [mockup screenshot: {screenshot}]"
 	return line
 
 
@@ -220,8 +239,9 @@ present_ui = Tool(
 		"order. A lone single-select 'choices' submits on tap; 'input' fields and "
 		"multi-select choices are collected and sent by an 'actions' button, so add one "
 		"when using them. Never ask for what you can read (an existing page, an image, the "
-		"user's current site). Ask what you need now in one card; when the answers raise new "
-		"questions, ask those in a follow-up card, never again for what was answered. A field left "
+		"user's current site). Ask what you need now in one card (a skill that asks in rounds sets "
+		"how much goes in each); when the answers raise new questions, ask those in a follow-up "
+		"card, never again for what was answered. A field left "
 		"blank comes back with your suggestion: go with it for a preference, but a fact about their "
 		"business left blank (a name, an address, prices, contact) gets a marked placeholder on "
 		"the page, never your guess. `text` is "
@@ -242,8 +262,10 @@ present_ui = Tool(
 					"UI elements, rendered in order. A card with more than ONE question renders "
 					"as a MULTI-STEP form — one question per step — so give EVERY question atom "
 					"(choices/input/upload) its own short `label`: it is that step's "
-					"question, and it is what names the answer in the user's reply. The one "
-					"exception is the FIRST question, which `text` already asks. Otherwise keep "
+					"question, and it is what names the answer in the user's reply. The "
+					"exceptions are the FIRST question, which `text` already asks, and an own-answer "
+					"box: an input with no label straight after a question shares that question's "
+					"step, as does an upload placed straight after one. Otherwise keep "
 					"the card COMPACT: `text` renders above it, so never repeat the question as "
 					"a heading. Kinds:\n"
 					"{kind:'heading', text} — bold card heading (for plan titles etc., NEVER a "
@@ -253,11 +275,20 @@ present_ui = Tool(
 					"{kind:'swatches', colors:['#hex'], label?} — colour palette row\n"
 					"{kind:'image', src, caption?} — an image (site file or https URL)\n"
 					"{kind:'choices', label?, multi?, options:[{label, description?, colors:['#hex']?, "
-					"image:'https://…'?}]} — tappable option cards; a lone single-select submits on tap, "
-					"multi shows checkboxes and collects any number. An option's `colors` renders as a "
-					"small palette strip. An option's `image` is a photo thumbnail URL (use the `thumb` "
-					"from search_images) — for letting the user pick a hero/section photo; the chosen "
-					"option's image URL comes back in their reply\n"
+					"image:'https://…'?, sketch:'<html…>'?}]} — tappable option cards; a lone single-select "
+					"submits on tap, multi shows checkboxes and collects any number. An option's "
+					"`colors` renders as a small "
+					"palette strip. An option's `image` is a photo thumbnail URL (use the `thumb` from "
+					"search_images) — for letting the user pick a hero/section photo; the chosen "
+					"option's image URL comes back in their reply. An option's `sketch` is a minimal "
+					"mockup of what picking it looks like: the first screen as one small HTML page in "
+					"plain HTML and inline CSS with literal values (no variables, scripts or "
+					"animations). Fonts by family name load from Google Fonts; images only from this "
+					"site's files or data: URLs, and nothing else loads. It's screenshotted at "
+					"1280×800 and the tile shows the picture instead of the strip, so a look is "
+					"chosen by seeing it. The card's history keeps each sketch's markup up to "
+					f"{Sketch.REPLAY_CHARS} characters, so a later card can vary the one they picked "
+					"(a longer sketch shows but can't be varied), and its screenshot url for the build\n"
 					"{kind:'input', label?, placeholder?} — one-line text field; the placeholder is your "
 					"suggested answer, written as one ('Slow flow for beginners'), never an instruction\n"
 					"{kind:'upload', label?} — upload field for one image or video of their own "

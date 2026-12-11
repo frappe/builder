@@ -85,9 +85,10 @@
 import { __ } from "@/translation";
 import { useDashboardState } from "@/composables/useDashboardState";
 import builderProjectFolder from "@/data/builderProjectFolder";
-import { notifyPagesChanged } from "@/utils/pageActions";
+import { existingFolder, notifyPagesChanged } from "@/utils/pageActions";
 import { templateGroups } from "@/data/webPage";
 import router from "@/router";
+import { isMounted as isFrappePage } from "@/utils/frappePage";
 import useBuilderStore from "@/stores/builderStore";
 import usePageStore from "@/stores/pageStore";
 import { TemplateGroup, TemplatePageSummary } from "@/types/template";
@@ -195,13 +196,13 @@ const creatingPage = ref(false);
 const useTemplate = (page: TemplatePageSummary) => {
 	if (creatingPage.value) return;
 	creatingPage.value = true;
-	const promise = createResource({
-		url: "builder.api.create_page_from_template",
-	})
-		.submit({
-			template_page: page.name,
-			project_folder: targetFolder() || undefined,
-		})
+	const promise = existingFolder(targetFolder())
+		.then((folder) =>
+			createResource({ url: "builder.api.create_page_from_template" }).submit({
+				template_page: page.name,
+				project_folder: folder || undefined,
+			}),
+		)
 		.then((newPageName: string) => {
 			capture("builder_page_template_used", {
 				page: newPageName,
@@ -241,7 +242,8 @@ const importAll = () => {
 			builderProjectFolder.reload();
 			notifyPagesChanged();
 			builderStore.activeFolder = folder;
-			builderStore.leftPanelActiveTab = "Layers";
+			builderStore.leftPanelActiveTab =
+				isFrappePage && router.currentRoute.value.name === "persona-survey" ? "Chat" : "Layers";
 			router.push({ name: "builder", params: { pageId: pages[0] }, force: true });
 			pageStore.setPage(pages[0]);
 		});

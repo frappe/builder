@@ -11,11 +11,14 @@ from builder.ai import api, document_text
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.documents import AttachedDocument, TurnDocuments
+from builder.ai.file_kinds import attachable
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession, page_home
+from builder.ai.site_key import CHARS_PER_TOKEN, DEFAULT_COMPLETION_TOKENS, IMAGE_TOKENS
 from builder.ai.test_agent_jobs import chat_session
 from builder.ai.test_attached_images import DATA_URL
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
+from builder.ai.test_turns import RoomMeter, TurnsTestCase
 
 MENU = "Fresh bread and pastries baked every morning"
 
@@ -62,6 +65,12 @@ def make_docx() -> bytes:
 
 def request(name: str, content: bytes, mime: str = "application/octet-stream") -> dict:
 	return {"name": name, "data": f"data:{mime};base64,{base64.b64encode(content).decode()}"}
+
+
+def font(family: str = "", name: str = "brand.woff2") -> dict:
+	"""A WOFF2 font as the editor sends it, with bytes of its own, and the name it read from inside it."""
+	sent = request(name, b"wOF2" + frappe.generate_hash().encode(), "font/woff2")
+	return {**sent, "facts": {"family": family}} if family else sent
 
 
 def read(name: str, content: bytes, vision: bool = False) -> AttachedDocument:
@@ -253,7 +262,7 @@ class Test3DFiles(IntegrationTestCase):
 		):  # fmt: skip
 			with self.subTest(name=name):
 				document = read(name, b"\x00\x01 not a document")
-				self.assertTrue(document.is_model)
+				self.assertEqual(document.file_kind.key, "model")
 				self.assertEqual(document.text, "")
 
 	def test_the_model_is_told_what_the_file_is_and_where_it_is(self):
@@ -268,6 +277,69 @@ class Test3DFiles(IntegrationTestCase):
 			part["text"].startswith(f"Attached file 1: chair.glb (glTF binary 3D model, saved at {url})")
 		)
 		self.assertIn("can't see inside it", part["text"])
+
+
+class TestFonts(IntegrationTestCase):
+	def attach(self, *fonts: dict) -> TurnDocuments:
+		turn = TurnDocuments.from_request(list(fonts), vision=False)
+		turn.save()
+		return turn
+
+	def family(self) -> str:
+		return f"Brand Serif {frappe.generate_hash(length=6)}"
+
+	def test_a_font_is_installed_under_the_name_it_gives_itself(self):
+		family = self.family()
+		turn = self.attach(font(family))
+		url = frappe.db.get_value("User Font", {"font_name": family}, "font_file")
+		self.assertRegex(url, r"^/files/ai-asset-\w+\.woff2$")  # visitors are guests
+		self.assertEqual(turn.fonts(), {family: url})
+		[part] = TurnDocuments.from_payload(turn.payload()).parts()
+		self.assertTrue(
+			part["text"].startswith("Attached file 1: brand.woff2 (WOFF2 font, saved at /private/")
+		)
+		self.assertIn(f'installed on this site as the font "{family}"', part["text"])
+
+	def test_the_site_s_font_of_that_name_is_the_one_used(self):
+		family = self.family()
+		first = self.attach(font(family)).fonts()[family]
+		self.assertEqual(self.attach(font(family)).fonts(), {family: first})
+		self.assertEqual(frappe.db.count("User Font", {"font_name": family}), 1)
+
+	def test_a_font_that_gives_no_name_is_named_after_its_file(self):
+		self.assertEqual(read("Brand-Bold.ttf", b"\x00\x01\x00\x00 glyphs").facts["family"], "Brand-Bold")
+
+	def test_a_font_s_name_cannot_break_out_of_the_page_s_css(self):
+		[document] = TurnDocuments.from_request([font('Evil"; } body { color: red')], vision=False).documents
+		self.assertEqual(document.facts["family"], "Evil body color red")
+
+	def test_a_stored_message_s_facts_are_cleaned_by_their_kind(self):
+		facts = {"family": 'Brand"', "font_file": "javascript:alert(1)", "other": 1}
+		font = AttachedDocument.from_dict({"name": "a.woff2", "kind": "woff2", "facts": facts})
+		self.assertEqual(font.facts, {"family": "Brand", "font_file": ""})
+		model = AttachedDocument.from_dict({"name": "a.glb", "kind": "glb", "facts": facts})
+		self.assertEqual(model.facts, {})
+		elsewhere = {"family": "Brand", "font_file": "//evil.example/a.woff2"}
+		font = AttachedDocument.from_dict({"name": "a.woff2", "kind": "woff2", "facts": elsewhere})
+		self.assertEqual(font.facts["font_file"], "")
+
+	def test_a_file_that_is_no_font_is_refused(self):
+		for name in ("a.woff2", "a.woff", "a.ttf", "a.otf"):
+			with self.subTest(name=name), self.assertRaises(frappe.ValidationError):
+				read(name, b"<html><script>alert(1)</script></html>")
+
+	def test_a_font_the_user_may_not_install_is_kept_and_the_model_told_so(self):
+		family = self.family()
+		with patch.object(frappe, "has_permission", return_value=False):
+			turn = self.attach(font(family))
+		self.assertFalse(frappe.db.exists("User Font", {"font_name": family}))
+		self.assertTrue(turn.documents[0].url)
+		self.assertEqual(turn.fonts(), {})
+		[part] = TurnDocuments.from_payload(turn.payload()).parts()
+		self.assertIn("couldn't be installed", part["text"])
+
+	def test_a_message_says_what_bob_takes(self):
+		self.assertEqual(attachable(), "documents, 3D files or fonts")
 
 
 class TestDocumentReplay(IntegrationTestCase):
@@ -299,7 +371,7 @@ class TestDocumentReplay(IntegrationTestCase):
 		self.assertIn(MENU, sent["content"][1]["text"])
 
 
-class TestSendingDocuments(IntegrationTestCase):
+class TestSendingDocuments(TurnsTestCase):
 	def setUp(self):
 		super().setUp()
 		self.page, self.session = chat_session()
@@ -326,3 +398,29 @@ class TestSendingDocuments(IntegrationTestCase):
 	def test_a_turn_without_documents_queues_none(self):
 		api.run("hi", page_home(self.page), model=MODEL["name"])
 		self.assertNotIn("documents", self.enqueue.call_args.kwargs)
+
+	def test_the_allowance_must_have_room_for_the_documents_text(self):
+		text = "a" * 30_000
+		meter = RoomMeter(left=10**6)
+		with (
+			patch("builder.ai.site_key.is_site_key", return_value=True),
+			patch("builder.ai.site_key.allowance", return_value=meter),
+		):
+			api.run(
+				"read this",
+				page_home(self.page),
+				model=MODEL["name"],
+				documents=[request("a.txt", text.encode())],
+			)
+		held = api.text_as_images(len(text))
+		self.assertGreaterEqual(held * IMAGE_TOKENS, len(text) / CHARS_PER_TOKEN)
+		self.assertEqual(meter.holds, [held * IMAGE_TOKENS + DEFAULT_COMPLETION_TOKENS])
+
+	def test_a_font_comes_back_for_the_editor_to_load_and_rides_to_the_turn(self):
+		family = f"Brand Serif {frappe.generate_hash(length=6)}"
+		home = page_home(self.page)
+		response = api.run("use my font", home, model=MODEL["name"], documents=[font(family)])
+		url = frappe.db.get_value("User Font", {"font_name": family}, "font_file")
+		self.assertEqual(response["fonts"], {family: url})
+		[document] = self.enqueue.call_args.kwargs["documents"]
+		self.assertEqual(document["facts"], {"family": family, "font_file": url})

@@ -52,7 +52,9 @@
 			</span>
 			<div class="flex flex-col items-center gap-1 text-center">
 				<p class="text-sm font-medium text-ink-gray-8">Build pages by describing them</p>
-				<p class="text-p-xs text-ink-gray-5">Sign in with ChatGPT, or paste an API key.</p>
+				<p class="text-p-xs text-ink-gray-5">
+					{{ isIsolated ? "Paste an API key." : "Sign in with ChatGPT, or paste an API key." }}
+				</p>
 			</div>
 			<Button variant="solid" size="sm" @click="menu.open(connectLevel(bob))">Connect a model</Button>
 		</div>
@@ -151,7 +153,7 @@
 							     the chat shows only the compact display line. -->
 							<div class="whitespace-pre-wrap">
 								<template
-									v-for="(part, i) in linkParts(message.metadata?.displayText || message.content)"
+									v-for="(part, i) in userMessageParts(message.metadata?.displayText || message.content)"
 									:key="i">
 									<a
 										v-if="part.href"
@@ -161,6 +163,7 @@
 										class="ai-link">
 										{{ part.text }}
 									</a>
+									<span v-else-if="part.command" class="text-ink-blue-7 underline underline-offset-2">{{ part.text }}</span>
 									<template v-else>{{ part.text }}</template>
 								</template>
 							</div>
@@ -295,11 +298,8 @@
 							:key="chip.key"
 							:title="chip.title"
 							class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-6">
-							<span
-								v-if="chip.kind === 'document'"
-								:class="isModelName(chip.label) ? 'lucide-box' : 'lucide-file-text'"
-								class="size-2.5" />
-							<img v-else :src="chip.thumb" class="h-3 w-3 rounded-4 object-cover" alt="" />
+							<span v-if="chip.kind === 'document'" :class="fileIcon(chip.label)" class="size-2.5" />
+							<img v-else :src="siteFileURL(chip.thumb)" class="h-3 w-3 rounded-4 object-cover" alt="" />
 							<span class="max-w-[140px] truncate">{{ chip.label }}</span>
 						</span>
 						<!-- block chips -->
@@ -370,12 +370,12 @@
 						<span v-if="!isRead(item)" class="lucide-loader-circle h-3 w-3 animate-spin" />
 						<span
 							v-else-if="item.kind === 'document'"
-							:class="isModelName(item.name) ? 'lucide-box' : 'lucide-file-text'"
+							:class="fileIcon(item.name)"
 							class="h-3 w-3 text-ink-gray-5" />
 						<img v-else :src="item.images[0].data" class="h-3 w-3 rounded-4 object-cover" alt="" />
 						<span v-if="item.kind === 'video'" class="lucide-film h-3 w-3 text-ink-gray-5" />
 						<span class="max-w-[120px] truncate">{{ item.name }}</span>
-						<Tooltip :text="`Remove ${item.kind}`">
+						<Tooltip :text="`Remove ${item.kind === 'document' ? 'file' : item.kind}`">
 							<button
 								type="button"
 								class="ml-0.5 flex items-center text-ink-gray-4 hover:text-ink-red-7"
@@ -437,13 +437,15 @@
 				@dragleave="isDragging = false"
 				@drop.prevent="handleDrop">
 				<!-- grows with the prompt (see autoGrow) up to max-h, then scrolls -->
+				<span v-if="activeCommand && !promptScroll" aria-hidden="true"
+					class="pointer-events-none absolute left-2.5 top-1.5 select-none rounded-2 bg-surface-blue-1 text-p-sm text-transparent underline decoration-ink-blue-7 underline-offset-2">{{ activeCommand }}</span>
 				<Textarea
 					ref="promptInput"
 					v-model="prompt"
 					variant="ghost"
 					size="md"
 					:rows="1"
-					class="no-scrollbar max-h-60 min-h-14 resize-none placeholder-ink-gray-4 disabled:border-0 disabled:bg-transparent"
+					class="no-scrollbar relative max-h-60 min-h-14 resize-none placeholder-ink-gray-4 disabled:border-0 disabled:bg-transparent"
 					:disabled="!isEditingPage"
 					:placeholder="composerPlaceholder"
 					@keydown="menu.onKeydown"
@@ -459,8 +461,8 @@
 						label="Attach files"
 						:tooltip="
 							isVisionModel
-								? 'Attach images, a video or documents'
-								: `Attach documents (${modelLabel} can't read images)`
+								? `Attach images, a video, ${ATTACHABLE_FILES}`
+								: `Attach ${ATTACHABLE_FILES} (${modelLabel} can't read images)`
 						"
 						:disabled="!isEditingPage"
 						@click="fileInput?.click()" />
@@ -520,7 +522,7 @@
 						<div class="flex items-center gap-1.5 text-xs font-medium text-ink-blue-4">
 							<span class="lucide-paperclip h-3.5 w-3.5" />
 							<template v-if="isVisionModel">
-								{{ __("Drop images, a video, documents or 3D files to attach") }}
+								{{ __("Drop images, a video, {0} to attach", [ATTACHABLE_FILES]) }}
 							</template>
 							<template v-else>{{ __("Drop files to attach") }}</template>
 						</div>
@@ -544,8 +546,15 @@ import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
 import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
-import { acceptFor, isModelName, isRead, sentAttachmentChips } from "@/components/ai/attachments";
+import {
+	ATTACHABLE_FILES,
+	acceptFor,
+	fileIcon,
+	isRead,
+	sentAttachmentChips,
+} from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
+import { commandToken } from "@/components/ai/slashCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
 import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
@@ -567,10 +576,11 @@ import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
 import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
+import { isIsolated, siteFileURL } from "@/utils/frappePage";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
-import { onClickOutside } from "@vueuse/core";
+import { onClickOutside, useScroll } from "@vueuse/core";
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 type Suggestion = { label: string; prompt: string };
@@ -937,6 +947,17 @@ watch(
 	{ immediate: true },
 );
 
+// a turn another screen asked for on the page it opened, like onboarding's "Describe your website"
+watch(
+	() => builderStore.aiTurnRequest,
+	(request) => {
+		if (!request) return;
+		builderStore.aiTurnRequest = null;
+		chat.startRequestedTurn(request);
+	},
+	{ immediate: true },
+);
+
 /** Size the box to its content. Reset to auto first — scrollHeight only ever
  * grows while an explicit height is set, so without it the box could never
  * shrink back after the prompt is sent or cleared. The min/max come from the
@@ -985,6 +1006,9 @@ const isOpen = () => !props.onPage || builderStore.leftPanelActiveTab === "Chat"
 // --- "/" commands ----------------------------------------------------------
 const menu = useCommandMenu(prompt);
 const { isOpen: menuOpen, level: menuLevel } = menu;
+const activeCommand = computed(() => menuOpen.value && !menuLevel.value && commandToken(prompt.value));
+const { y: promptScroll } = useScroll(() => promptInput.value?.inputElement);
+const userMessageParts = (text: string) => linkParts(text, commandToken(text));
 const bob: BobContext = {
 	chat,
 	menu,

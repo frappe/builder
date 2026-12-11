@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from builder.ai import markup
+from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
@@ -105,7 +106,8 @@ def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 	if root is None:
 		return f"{label} has no blocks yet."
 	components = render_components(root)
-	fonts_missing = font_warning(root)
+	# the check asks Google Fonts, an outside address, and off the web the host decides what loads anyway
+	fonts_missing = font_warning(root) if may_reach_web(ctx) else ""
 	digest = design_digest(root)
 	prefix = "abcdefgh"[(ctx.page_read_count - 1) % 8]
 	pending = " It includes the edits you prepared for it this turn." if held else ""

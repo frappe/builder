@@ -25,6 +25,7 @@ from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
 from builder.ai.public_files import publish_attachments
+from builder.utils import refuse_unsafe_write
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
@@ -121,6 +122,10 @@ def get_document(ctx: "AgentRunner", args: dict) -> str:
 			doc = frappe.get_doc(dt, name)
 	except Exception as e:
 		return json.dumps({"error": str(e)})
+	# the DocType check above passes on any one readable record; this one is the record's own
+	# (user permissions, owner-only rules, a controller's has_permission)
+	if not doc.has_permission("read"):
+		return json.dumps({"error": f"You don't have permission to read {dt} '{doc.name}'"})
 
 	data = doc.as_dict()
 	wanted = args.get("fields")
@@ -362,6 +367,9 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 		)
 	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
 	script = publish_attachments(script)
+	# set_value skips validate, so the hosting app is asked first (builder_content_problems),
+	# before the test run executes the script at all
+	refuse_unsafe_write("Builder Page", ctx.workspace.page_id, {"page_data_script": script})
 	trial = DataScriptTrial(ctx.workspace.page_id, script)
 	if trial.blocks_save:
 		return (
