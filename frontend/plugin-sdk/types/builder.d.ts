@@ -162,8 +162,8 @@ declare module "builder" {
 	/**
 	 * Bob's chat panel, for a plugin's own view, such as a dashboard item. It fills its container.
 	 *
-	 * The chat has no page: Bob works on the site, with the tools and the context that apps give
-	 * through `builder_agent_tools` and `builder_agent_context`, and on one page each turn through
+	 * The chat has no page: Bob works on the site, with the tools and the context of every app's
+	 * workspace (the `builder_agent_workspace` hook), and on one page each turn through
 	 * `work_on_page`. The user's chats are the same in every plugin. In the editor, open the Chat
 	 * tab instead: `useBuilderStore().leftPanelActiveTab = "Chat"`.
 	 */
@@ -174,7 +174,7 @@ declare module "builder" {
 			/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front: "blog" gives "<plugin>:blog". Defaults to the plugin's one home. */
 			home?: string;
 			/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
-			context?: () => Record<string, unknown>;
+			screenContext?: () => Record<string, unknown>;
 		},
 		{},
 		{},

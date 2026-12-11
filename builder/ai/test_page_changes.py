@@ -11,6 +11,7 @@ from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
+from builder.ai.agent.tools.blocks import hold_other_page_edit
 from builder.ai.agent.tools.settings import emit_refetch
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
@@ -295,14 +296,16 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			workspace=PageWorkspace("dashboard"),
 			session_id=AISession.create({"home": "dashboard"}).name,
 		)
+		runner.workspace.open(runner)
 		self.addCleanup(lambda: runner.workspace.close(runner))
+		self.assertIn("generate_page", runner.tool_context.held_back)
 
-		context = runner.workspace.take(runner, self.other)
-		second = runner.workspace.take(runner, self.open_page)
+		context = runner.workspace.take(runner.tool_context, self.other)
+		second = runner.workspace.take(runner.tool_context, self.open_page)
 
 		self.assertIn(f"id {self.other}", context)
 		self.assertIn("outside the editor", context)
-		self.assertNotIn("generate_page", runner.unavailable_tools)
+		self.assertNotIn("generate_page", runner.tool_context.held_back)
 		self.assertIn("FAILED", second)
 		self.assertEqual(runner.workspace.page_id, self.other)
 
@@ -350,11 +353,13 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		runner = AgentRunner(
 			"x", "m", "k", workspace=PageWorkspace(page_home(self.open_page)), session_id=self.session_id
 		)
-		runner.workspace.page_changes.edit(self.other, '@abouthead2 "Our story"', {})
+		hold_other_page_edit(runner.tool_context, {"page": self.other, "ops": '@abouthead2 "Our story"'})
 
-		declined = runner.handle_terminal({"tool_name": "present_ui", "args": {"text": "Which?"}})
+		declined = runner.run_op({"tool_name": "present_ui", "args": {"text": "Which?"}})
 
 		self.assertIn("FAILED: this turn prepared changes to other pages", declined)
+		# still offered: a schema that comes and goes mid-turn misses the prompt cache
+		self.assertNotIn("present_ui", runner.tool_context.unavailable_tools)
 
 	def test_confirming_the_card_applies_it_and_lists_each_page(self):
 		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
@@ -399,7 +404,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		job = enqueue.call_args.kwargs
 		self.assertTrue(result["resumed"])
 		self.assertEqual(
-			(job["page_id"], job["home"], job["next_builds"]), (created, page_home(self.open_page), [])
+			(job["workspace_args"], job["home"]),
+			({"page_id": created, "next_builds": []}, page_home(self.open_page)),
 		)
 		self.assertIn("Open roles", job["prompt"])
 
@@ -415,6 +421,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		with patch(
 			"frappe.publish_realtime", lambda event, message, **kw: self.events.append((event, message))
 		):
+			runner.workspace.open(runner)
+			self.addCleanup(runner.workspace.close, runner)
 			runner.workspace.emit_to_canvas(runner, "tool_batch", operations=[])
 			runner.events.emit("step", id=0)
 
@@ -475,6 +483,14 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 		with patch("builder.ai.api.queue_page_build") as queue:
 			self.run_turn("Built it.", next_builds=builds)
+
+		queue.assert_called_once_with(self.session_id, builds, "Administrator")
+
+	def test_a_build_turn_with_no_reply_still_hands_on_the_next_page(self):
+		builds = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]
+
+		with patch("builder.ai.api.queue_page_build") as queue:
+			self.run_turn("", next_builds=builds)
 
 		queue.assert_called_once_with(self.session_id, builds, "Administrator")
 

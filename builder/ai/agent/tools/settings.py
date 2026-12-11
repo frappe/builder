@@ -16,7 +16,6 @@ from urllib.parse import urlparse
 import frappe
 
 from builder.ai.agent import pending
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
@@ -24,7 +23,7 @@ from builder.ai.agent.tools.query import resolve_page_reference
 from builder.ai.stock_look import unseen_creams
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 PAGE_SETTING_FIELDS = {
 	"page_title",
@@ -41,7 +40,7 @@ PAGE_SETTING_FIELDS = {
 # --- page + theme (server, auto) ----------------------------------------
 
 
-def set_page_settings(ctx: "AgentRunner", args: dict) -> str:
+def set_page_settings(ctx: "ToolContext", args: dict) -> str:
 	if not ctx.workspace.page_id:
 		return "No page in context."
 	updates = {f: args[f] for f in PAGE_SETTING_FIELDS if f in args and args[f] is not None}
@@ -86,7 +85,7 @@ def dynamic_route_note(doc) -> str:
 	)
 
 
-def emit_refetch(ctx: "AgentRunner", *resources: str) -> None:
+def emit_refetch(ctx: "ToolContext", *resources: str) -> None:
 	"""Tell any open editor to refetch state this tool changed OUTSIDE the block
 	ops it mirrors (theme variables, evaluated page data, page doc fields) — the
 	canvas loads these once at editor start and would otherwise show stale state
@@ -114,7 +113,7 @@ STOCK_GROUND = (
 )
 
 
-def set_design_token(ctx: "AgentRunner", args: dict) -> str:
+def set_design_token(ctx: "ToolContext", args: dict) -> str:
 	"""Create or update a site theme token (Builder Token). The CSS handle is
 	var(--<doc name>); token_name is only the human label. An explicit `id`
 	becomes the doc name, so the caller knows the handle before creating it. The
@@ -173,12 +172,12 @@ def set_design_token(ctx: "AgentRunner", args: dict) -> str:
 # --- sensitive (terminal, confirm-gated) --------------------------------
 
 
-def request_set_home_page(ctx: "AgentRunner", args: dict) -> PendingAction:
+def request_set_home_page(ctx: "ToolContext", args: dict) -> PendingAction:
 	route = (args.get("route") or "").strip()
 	return PendingAction(f"Set the site home page to '{route}'?", {"route": route})
 
 
-def publish_pages(ctx: "AgentRunner", args: dict) -> str:
+def publish_pages(ctx: "ToolContext", args: dict) -> str:
 	staged = getattr(ctx.workspace, "page_changes", None)
 	held = {edit.page["page_id"] for edit in staged.staged()} if staged else set()
 	results = [publish_one(ref, held) for ref in args.get("pages") or [ctx.workspace.page_id or ""]]
@@ -228,7 +227,7 @@ def pages_sharing(ref: str, page_id: str) -> str:
 	return ", ".join(f"{r.name}: {r.page_title}, {'live' if r.published else 'draft'}" for r in rows)
 
 
-def request_edit_global_settings(ctx: "AgentRunner", args: dict) -> PendingAction:
+def request_edit_global_settings(ctx: "ToolContext", args: dict) -> PendingAction:
 	payload = {f: args[f] for f in pending.GLOBAL_SETTING_FIELDS if f in args and args[f] is not None}
 	summary = f"Update site-wide settings ({', '.join(payload) or 'none'})? These load on EVERY page."
 	return PendingAction(summary, payload)
@@ -238,7 +237,6 @@ set_page_settings_tool = Tool(
 	name="set_page_settings",
 	label=("Updating page settings", "Updated page settings"),
 	side="server",
-	available=on_pages,
 	description="Update the current page's SEO/meta and page-level settings (title, URL route, meta description, meta image, canonical URL, language, custom head/body HTML, disable indexing). Applies immediately.",
 	parameters={
 		"type": "object",
@@ -316,7 +314,6 @@ set_home_page_tool = Tool(
 	name="set_home_page",
 	label=("Setting the home page", "Set the home page"),
 	side="terminal",
-	available=on_pages,
 	description="Propose making a route the site's home page (served at /). SENSITIVE — ends your turn and asks the user to confirm before changing the global setting.",
 	parameters={
 		"type": "object",
@@ -338,7 +335,6 @@ publish_page_tool = Tool(
 	name="publish_page",
 	describe=describe_publish_page,
 	side="server",
-	available=on_pages,
 	description=(
 		"Publish pages, as the editor's Publish button does: each page's current draft goes live at its "
 		"route for every visitor. Only when the user asks to publish or go live, never on your own "
@@ -398,3 +394,4 @@ TOOLS = [
 	publish_page_tool,
 	edit_global_settings_tool,
 ]
+PAGE_TOOLS = [set_page_settings_tool, set_home_page_tool, publish_page_tool]

@@ -1,11 +1,13 @@
-"""What a turn works on and changes. A turn has at most one workspace: the runner opens
-it before the turn, sends it the client ops of each round, and closes it when the turn
-ends, however the turn ends.
+"""What a turn works on and changes. A turn has one workspace: the runner opens it before
+the turn and closes it when the turn ends, however the turn ends.
 
-A chat's home decides its workspace. Builder's own kinds map to their Workspace class. Any
-other kind is the name of an enabled plugin, and its homes work as the dashboard does."""
+Each installed app may give one workspace through the builder_agent_workspace hook. Every
+turn gets the tools and the context of every installed workspace, whichever one is open.
 
-import json
+A chat's home decides the open workspace. Builder's own kinds map to their Workspace class.
+Any other kind is the name of an enabled plugin: the workspace of the app that ships it, or a
+PageWorkspace, so its homes work as the dashboard does."""
+
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -14,11 +16,12 @@ from frappe import _
 
 from builder.ai.session import PAGE_KIND, home_kind
 from builder.plugins.access import find_installation
+from builder.plugins.app_plugins import get_plugin_app
 
 if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.registry import Tool
+	from builder.ai.agent.registry import Tool, ToolRegistry
 
 
 class TurnBlocked(Exception):
@@ -42,61 +45,80 @@ PLUGIN_WORKSPACE = PAGE_WORKSPACE
 def get_workspace_class(home: str) -> type["Workspace"]:
 	kind = home_kind(home)
 	path = WORKSPACES.get(kind)
-	if not path and find_installation(kind, enabled_only=True):
-		path = PLUGIN_WORKSPACE
+	# a dev server loads its plugin only while the installation is disabled (plugins/development.py)
+	if not path and find_installation(kind, enabled_only=not frappe.conf.get("developer_mode")):
+		path = get_plugin_workspace_path(kind)
 	if not path:
 		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
-	return frappe.get_attr(path)
+	return load_workspace_class(path)
+
+
+def get_plugin_workspace_path(plugin: str) -> str:
+	app = get_plugin_app(plugin)
+	paths = frappe.get_hooks("builder_agent_workspace", app_name=app) if app else []
+	return (paths or [PLUGIN_WORKSPACE])[-1]
+
+
+def get_installed_workspaces() -> list[type["Workspace"]]:
+	"""The workspace of each installed app, in the order of the installed apps. Their tools open
+	the prompt the provider caches, so the order must stay fixed."""
+	return [
+		load_workspace_class(paths[-1])
+		for app in frappe.get_installed_apps()
+		if (paths := frappe.get_hooks("builder_agent_workspace", app_name=app))
+	]
+
+
+def load_workspace_class(path: str) -> type["Workspace"]:
+	workspace_class = frappe.get_attr(path)
+	if not issubclass(workspace_class, Workspace):
+		frappe.throw(_("{0} is not a Bob workspace").format(path))
+	return workspace_class
 
 
 class Workspace:
-	def __init__(self, home: str, context: dict | None = None):
+	@classmethod
+	def get_app_tools(cls) -> list["Tool"]:
+		"""The tools this app gives Bob in every turn, whichever workspace is open."""
+		return []
+
+	@classmethod
+	def get_app_context(cls, page_id: str | None) -> str | None:
+		"""What Bob reads in every turn about this app: what it is for and how to use its tools,
+		and the turn's page if it is one of the app's. None for nothing."""
+		return None
+
+	def __init__(self, home: str, screen_context: dict | None = None):
 		self.home = home
 		# What the user's screen shows, as the chat panel sent it with the message.
-		self.context = context or {}
-
-	@property
-	def channel(self) -> str:
-		"""Where the turn's events go: the screens that show the home's chats listen there."""
-		return self.home
+		self.screen_context = screen_context or {}
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
-		"""What the model reads about this place, before the context every turn has. An
-		override keeps super()'s, or the apps' builder_agent_context text goes."""
+		"""What the model reads while this workspace is open, such as the page tree or the
+		screen in words, before the context every turn has. An override starts from super(),
+		which holds the screen and every installed workspace's context."""
 		from builder.ai.agent.context import AgentContext, ScreenContext
 
-		return (ScreenContext(self), AgentContext())
-
-	def screen_text(self) -> str:
-		"""The user's screen, from self.context. Override it to tell Bob in words."""
-		if not self.context:
-			return ""
-		return f"The chat panel describes the user's screen:\n{json.dumps(self.context, indent=1)}"
-
-	def is_available(self, tool: "Tool") -> bool:
-		"""Whether the model gets the tool in this place. A client tool needs apply_ops."""
-		return tool.side != "client"
+		return (ScreenContext(self.screen_context), AgentContext())
 
 	@property
-	def event_tags(self) -> dict:
-		"""Fields every event of the turn carries."""
-		return {}
+	def prompt(self) -> str:
+		"""Bob's system prompt at this home: who Bob is, how Bob works, what the home is for."""
+		from builder.ai.prompts import Prompts
+
+		return Prompts.AGENT_CORE
+
+	@property
+	def tools(self) -> "ToolRegistry":
+		"""The tools Bob may call at this home."""
+		from builder.ai.agent.registry import build_default_registry
+
+		return build_default_registry()
 
 	def open(self, turn: "AgentRunner") -> None:
-		"""Take what the turn needs, such as a lock and a working copy."""
-
-	def apply_ops(self, turn: "AgentRunner", ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
-		"""Apply a round's client ops. Returns (tool result per op, accepted ops)."""
-		raise NotImplementedError
-
-	def before_tool(self, turn: "AgentRunner", tool: "Tool") -> str | None:
-		"""Runs before a server or terminal tool's handler, for example to snapshot what it
-		may change. Returns why the tool must not run now, or None."""
-
-	def after_tool(self, turn: "AgentRunner", tool_name: str) -> list[dict]:
-		"""Runs after a server tool's handler. Returns the client ops it applied."""
-		return []
+		"""Take what the turn needs, such as a lock and a working copy. Raise TurnBlocked
+		when the turn can't start."""
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""The turn's reply as the workspace tells it: the text, what to add to its metadata,
@@ -104,8 +126,5 @@ class Workspace:
 		"cancelled" or "error"."""
 		return text, {}, None
 
-	def after_reply(self, turn: "AgentRunner") -> None:
-		"""Runs after the reply of a turn that completed."""
-
 	def close(self, turn: "AgentRunner") -> None:
-		"""Free what open took."""
+		"""Free what open took. Runs however the turn ended."""

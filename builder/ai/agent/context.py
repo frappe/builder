@@ -1,6 +1,7 @@
 """The context a turn starts with. Each provider gives one part of the context message,
 or "" when it has nothing for this turn."""
 
+import json
 from typing import TYPE_CHECKING
 
 import frappe
@@ -9,7 +10,6 @@ from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.workspace import Workspace
 
 
 class ContextProvider:
@@ -25,17 +25,22 @@ class ContextProvider:
 
 
 class AgentContext(ContextProvider):
-	"""Instructions installed apps give through the builder_agent_context hook: for the turn's
-	page, or with None for a chat with no page. The workspace gives the page."""
+	"""The context of every installed app's workspace (Workspace.get_app_context): about the
+	app, and about the turn's page, or with None for a chat with no page. The open workspace
+	gives the page."""
 
 	def __init__(self, page_id: str | None = None):
 		self.page_id = page_id
 
 	def text(self, turn: "AgentRunner") -> str:
-		texts = (
+		from builder.ai.agent.workspace import get_installed_workspaces
+
+		# deprecated: builder_agent_context. Phase it out once apps moved to their workspace.
+		legacy = [
 			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
-		)
-		return "\n\n".join(text for text in texts if text)
+		]
+		contexts = [workspace.get_app_context(self.page_id) for workspace in get_installed_workspaces()]
+		return "\n\n".join(text for text in (*legacy, *contexts) if text)
 
 
 class MemoryContext(ContextProvider):
@@ -60,11 +65,15 @@ class PluginsContext(ContextProvider):
 
 
 class ScreenContext(ContextProvider):
-	def __init__(self, workspace: "Workspace"):
-		self.workspace = workspace
+	"""What the user's screen shows, as the chat panel sent it with the message."""
+
+	def __init__(self, screen: dict):
+		self.screen = screen
 
 	def text(self, turn: "AgentRunner") -> str:
-		return self.workspace.screen_text()
+		if not self.screen:
+			return ""
+		return f"The chat panel describes the user's screen:\n{json.dumps(self.screen, indent=1)}"
 
 
 # Every turn has these. The turn's workspace puts its own (Workspace.context_providers) before

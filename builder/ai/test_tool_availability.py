@@ -4,8 +4,8 @@ from unittest.mock import patch
 from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
-from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
+from builder.ai.agent.workspace import Workspace
 from builder.ai.session import page_home
 
 
@@ -16,7 +16,7 @@ def turn(model="openrouter/test-model", page_id="page-x"):
 
 
 def offered(ctx, skills=("forms-and-data",)):
-	registry = build_default_registry()
+	registry = build_page_registry()
 	return {s["function"]["name"] for s in registry.schemas(set(skills), registry.unavailable(ctx))}
 
 
@@ -33,30 +33,94 @@ class TestToolAvailability(UnitTestCase):
 		self.assertNotIn("connect_form", tools)
 		self.assertIn("write_page_data_script", tools)
 
-	def test_a_chat_with_no_page_gets_no_canvas_tools(self):
-		tools = offered(turn(page_id=None))
+	def test_a_chat_with_no_page_holds_back_the_canvas_tools_but_keeps_their_schemas(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner.workspace.open(runner)
 
-		self.assertIn("generate_page", offered(turn()))
-		self.assertNotIn("generate_page", tools)
-		self.assertNotIn("edit_page", tools)
-		self.assertIn("create_page", tools)
-		self.assertIn("edit_other_page", tools)
+		self.assertEqual(offered(turn(page_id=None)), offered(turn()) | {"work_on_page"})
+		out = runner.run_op({"tool_name": "edit_page", "args": {"ops": "@a {color:red}"}})
+		self.assertTrue(out.startswith("FAILED: this turn has no working page yet"), out)
 
 	def test_only_a_dashboard_chat_takes_a_working_page(self):
 		self.assertIn("work_on_page", offered(turn(page_id=None)))
 		self.assertNotIn("work_on_page", offered(turn()))
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
-		runner = AgentRunner("hi", model="m", api_key="k")
-		runner.unavailable_tools = frozenset({"research"})
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
+		runner.tool_context.unavailable_tools = frozenset({"research"})
 
-		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}}, {})
+		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}})
 
 		self.assertTrue(out.startswith("FAILED: research isn't available"), out)
 
 
+class TestCachedToolOrder(UnitTestCase):
+	def test_a_page_turn_offers_the_tools_in_the_order_the_cache_holds(self):
+		# the schemas open the prompt the provider caches, so a new order misses it
+		with patch("frappe.get_hooks", return_value=[]):
+			names = build_page_registry().names()
+
+		self.assertEqual(names, CACHED_ORDER)
+
+
+CACHED_ORDER = [
+	"generate_page",
+	"edit_page",
+	"edit_other_page",
+	"create_page",
+	"work_on_page",
+	"read_page",
+	"set_page_script",
+	"attach_page_script",
+	"update_script",
+	"detach_page_script",
+	"get_page_scripts",
+	"present_ui",
+	"remember",
+	"list_doctypes",
+	"get_doctype_schema",
+	"query_records",
+	"get_document",
+	"write_page_data_script",
+	"create_doctype",
+	"seed_sample_data",
+	"run_python",
+	"connect_form",
+	"set_page_settings",
+	"set_design_token",
+	"set_home_page",
+	"publish_page",
+	"edit_global_settings",
+	"search_images",
+	"read_url",
+	"research",
+	"preview_page",
+	"extract_component",
+	"edit_component",
+	"read_skill",
+	"write_plugin",
+	"read_plugin",
+	"read_editor_source",
+]
+
+
 class TestAppTools(UnitTestCase):
-	"""An app gives Bob its own tools through the builder_agent_tools hook."""
+	"""An app gives Bob its own tools through its workspace, or the deprecated builder_agent_tools hook."""
+
+	def test_an_installed_workspace_gives_bob_its_tools(self):
+		from builder.ai.agent import registry
+		from builder.ai.agent.workspace import Workspace
+
+		tool = registry.Tool(name="app_tool", side="server", description="d", parameters={}, handler=print)
+
+		class AppWorkspace(Workspace):
+			get_app_tools = staticmethod(lambda: [tool])
+
+		with patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=[AppWorkspace]):
+			built = registry.build_default_registry()
+
+		self.assertIs(built.get("app_tool"), tool)
+		self.assertEqual(built.names()[-1], "app_tool")
 
 	def test_an_app_gives_bob_tools_through_the_hook(self):
 		from builder.ai.agent import registry
@@ -65,6 +129,7 @@ class TestAppTools(UnitTestCase):
 		with (
 			patch.object(registry.frappe, "get_hooks", return_value=["app.tools"]),
 			patch.object(registry.frappe, "get_attr", return_value=lambda: [tool]),
+			patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=[]),
 		):
 			built = registry.build_default_registry()
 

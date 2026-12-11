@@ -26,13 +26,12 @@ from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
-from builder.ai.agent.registry import ToolRegistry, build_default_registry
+from builder.ai.agent.registry import ToolContext, ToolRegistry
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
 from builder.ai.attachments import TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.models import ModelRegistry
-from builder.ai.prompts import Prompts
-from builder.ai.session import AISession, page_home
+from builder.ai.session import AISession
 from builder.ai.skills import Skills
 
 logger = frappe.logger("builder.ai.agent.loop")
@@ -63,16 +62,6 @@ OUT_OF_ROOM_NUDGE = (
 STREAM_MAX_ATTEMPTS = 3
 STREAM_BACKOFF_BASE = 1.0
 
-# Script tools ALWAYS apply through their server handlers, editor sessions included.
-# Applying them in the browser (frappe.client.insert from toolDispatch) lost scripts
-# silently — two parallel attaches in one round raced and .catch(() => null) ate the
-# failure; a page then published with its reveal CSS but not the JS that fires it.
-# The server apply is atomic and verified; the canvas just mirrors the result.
-SCRIPT_TWIN_TOOLS = frozenset(
-	{"set_page_script", "attach_page_script", "update_script", "detach_page_script"}
-)
-
-
 # name, = or :, an opening quote (JSON-escaped in dumped args), then the value
 SECRET_RE = re.compile(
 	r"""(?i)\b(api[_-]?key|api[_-]?secret|client[_-]?secret|secret|password|passwd|"""
@@ -92,28 +81,6 @@ class NotesSentNow(Exception):
 	"""Raised inside a model step when the user sends their notes now: the step is
 	dropped and run again with the notes read in."""
 
-
-# Server tools that only READ. Everything else that runs server-side (settings, theme,
-# data scripts, page creation, generation…) mutates real state — the no-op-claim guards
-# must count that as backing for an action claim, or a purely-server-tool turn (the
-# dashboard's normal mode) gets its truthful summary replaced with "I didn't apply it".
-READ_ONLY_SERVER_TOOLS = frozenset(
-	{
-		"read_page",
-		"run_python",
-		"read_url",
-		"research",
-		"get_document",
-		"query_records",
-		"list_doctypes",
-		"get_doctype_schema",
-		"get_page_scripts",
-		"preview_page",
-		"read_plugin",
-		"read_editor_source",
-		"read_skill",
-	}
-)
 
 # --- prompt-cache breakpoints (Claude via OpenRouter; stripped elsewhere) ------
 # Ported from the agent-v2 rewrite, where this scheme measured ~90% cache reads
@@ -150,13 +117,11 @@ class AgentRunner:
 		api_key: str,
 		*,
 		user: str | None = None,
-		workspace: Workspace | None = None,
+		workspace: Workspace,
 		session_id: str | None = None,
-		selected_block_ids: list[str] | None = None,
 		images: list[dict] | None = None,
-		canvas_theme: str | None = None,
 		effort: str | None = None,
-		registry: ToolRegistry | None = None,
+		tools: ToolRegistry | None = None,
 		system_prompt: str | None = None,
 	):
 		self.prompt = prompt
@@ -165,67 +130,24 @@ class AgentRunner:
 		self.user = user or frappe.session.user
 		self.workspace = workspace
 		self.session_id = session_id
-		self.events = TurnEvents(
-			self.user,
-			session_id,
-			workspace.channel if workspace else None,
-			workspace.event_tags if workspace else None,
-		)
-		self.context_providers = (
-			(*workspace.context_providers, *CONTEXT_PROVIDERS) if workspace else CONTEXT_PROVIDERS
-		)
-		self.selected_block_ids = selected_block_ids or []
+		self.events = TurnEvents(self.user, session_id, workspace.home)
+		self.context_providers = (*workspace.context_providers, *CONTEXT_PROVIDERS)
 		self.images = TurnImages.from_payload(images)
-		self.canvas_theme = canvas_theme
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
 		self.clock = TurnClock(self.effort.turn_budget)
-		self.registry = registry or build_default_registry()
+		self.tools = tools or workspace.tools
 		# Skills in context, including read_skill results; reset on every turn.
 		self.attached_skills: set[str] = set()
 		self.round_skills: set[str] = set()
-		# Tools that can't work for this user or model, set once the turn's model is known.
-		self.unavailable_tools: frozenset[str] = frozenset()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
-		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
+		self.system_prompt = (system_prompt or workspace.prompt).replace(
 			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 		)
-		# Images a server tool wants shown to the model (e.g. a preview_page screenshot).
-		# Drained after each round as a follow-up user message — OpenAI-shape tool
-		# results can't reliably carry image parts through OpenRouter.
-		self.pending_images: list[dict] = []
-		# Every photo search_images turned up this turn, handed to the generation step
-		# so the page can use any of them without the model retyping urls into a brief.
-		self.found_images: list[dict] = []
-		# Page-level geometry of every reference page read this turn (read_page stashes
-		# it), handed to the generation step — a brief's prose loses the root layout.
-		self.reference_reads: list[str] = []
-		# preview_page calls this turn — hard-capped so a screenshot loop can't run up cost.
-		self.preview_count = 0
-		self.image_views = 0
-		# Cream grounds set_design_token turned back this turn; the same value again is deliberate.
-		self.stock_grounds: set[str] = set()
-		# read_page calls this turn — same idea, a reference sweep can't run up context.
-		self.page_read_count = 0
-		# A page generated this turn that no preview has looked at yet: a closing
-		# `reply` waits until it has been (the self-review catches empty rows and
-		# fonts that never loaded). generation_errors: lines the generator wrote that
-		# did not parse.
-		self.unreviewed_build = False
-		self.generation_errors: list[str] = []
-		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
-		# references), so an edit script can spread them by name.
-		self.style_sets: dict[str, dict] = {}
-		# Web tools this turn — bounded like every other read that costs context/latency.
-		self.web_read_count = 0
-		self.research_count = 0
-		self.web_sources: list[dict] = []
 		# Successful WRITE-side server-tool calls this turn (settings, scripts, data,
 		# page creation…) — counts as real work for the no-op-claim guards.
 		self.server_mutations = 0
-		# Every client op the tree accepted this turn (block edits, scripts, generation).
-		self.applied_operations: list[dict] = []
 		# Per-turn debug trace (one entry per round) + why the turn ended. Persisted on
 		# the assistant message so the agent debugger can explain what the model did and
 		# why it stopped (e.g. "model_finished after 1 round, 2 tool calls").
@@ -236,17 +158,13 @@ class AgentRunner:
 		self.args_repaired = 0
 		self.finish_reasons: list[str | None] = []
 		self.out_of_room_nudges = 0
-		# Client ops the WorkingTree rejected (bad ref, wrong parent, partial bulk miss).
-		# Each is fed back to the model to self-correct; also logged and surfaced here so a
-		# "why didn't my edit land" is traceable in the agent debugger, not just live logs.
-		self.tool_failures: list[str] = []
 		# How many streaming rounds had to be retried after a transient failure this turn.
 		# Surfaced like args_repaired so a flaky provider shows up in the data, not as a
 		# silent turn failure.
 		self.stream_retries = 0
-		# The plugins write_plugin saved this turn, for the chat's plugin cards.
-		self.plugins_written: list[str] = []
-		# Tiered model selection: resolved in run() once we know the scenario.
+		# Every turn runs on the model the user picked: edit taste matters as much as
+		# generation taste, and silently swapping a deliberately-picked model is the
+		# surest way to degrade output.
 		self.loop_model = self.model
 		# Cache-breakpoint anchors, set by build_messages (see refresh_cache_markers).
 		self.history_end_index = 0
@@ -266,6 +184,26 @@ class AgentRunner:
 			"calls": 0,
 			"per_call": [],
 		}
+		# What tools get of this turn, and own: the runner reads back what they leave on it.
+		self.tool_context = ToolContext(
+			workspace=workspace,
+			events=self.events,
+			tools=self.tools,
+			user=self.user,
+			session_id=session_id,
+			model=model,
+			loop_model=self.loop_model,
+			api_key=api_key,
+			effort=self.effort,
+			clock=self.clock,
+			images=self.images,
+			attached_skills=self.attached_skills,
+			attach_skill=self.attach_skill,
+			require_skill=self.require_skill,
+			record_usage=self.record_usage,
+			stop_requested=self.stop_requested,
+			interruptible_sleep=self.interruptible_sleep,
+		)
 
 	# --- cancellation -----------------------------------------------------
 
@@ -355,10 +293,6 @@ class AgentRunner:
 		)
 
 	# --- message construction --------------------------------------------
-
-	def workspace_reply(self, text: str, status: str) -> tuple[str, dict, Card | None]:
-		"""The reply's text, what to add to its metadata, and a card to post after it."""
-		return self.workspace.reply(self, text, status) if self.workspace else (text, {}, None)
 
 	def post_card(self, card: Card | None) -> None:
 		if card:
@@ -497,7 +431,7 @@ class AgentRunner:
 		stream = llm.complete_with_tools(
 			self.loop_model,
 			messages,
-			self.registry.schemas(self.round_skills, self.unavailable_tools),
+			self.tools.schemas(self.round_skills, self.tool_context.unavailable_tools),
 			self.effort.params("agent"),
 			api_key=self.api_key,
 			stream=True,
@@ -617,74 +551,18 @@ class AgentRunner:
 		)
 		return tool_operations, content, raw_tool_calls
 
-	@staticmethod
-	def describe_operations(operations: list[dict]) -> str:
-		"""A deterministic one-line summary of applied ops — used when the model
-		didn't return its own summary text, so we avoid a second LLM round trip."""
-		from collections import Counter
-
-		counts = Counter(op.get("tool_name") for op in operations)
-
-		def blk(n: int) -> str:
-			return "block" if n == 1 else "blocks"
-
-		parts: list[str] = []
-		if n := counts.get("add_block"):
-			parts.append(f"added {n} {blk(n)}")
-		if n := counts.get("update_block"):
-			parts.append(f"updated {n} {blk(n)}")
-		if n := counts.get("remove_block"):
-			parts.append(f"removed {n} {blk(n)}")
-		if n := counts.get("move_block"):
-			parts.append(f"moved {n} {blk(n)}")
-		if counts.get("set_page_blocks"):
-			parts.append("updated the page")
-		if counts.get("set_page_script"):
-			parts.append("added a script")
-		if counts.get("update_script"):
-			parts.append("updated a script")
-		if counts.get("detach_page_script"):
-			parts.append("removed a script")
-
-		if not parts:
-			n = len(operations)
-			return f"Applied {n} change{'s' if n != 1 else ''} to the page"
-		sentence = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
-		# No trailing period: these render as timeline rows beside "Checked how it
-		# looks" and friends, which carry none.
-		return sentence[0].upper() + sentence[1:]
-
 	# --- round execution ----------------------------------------------------
 
 	def op_kind(self, op: dict) -> str:
 		"""How the loop must handle one tool call: "artifact" (streamed generation),
-		"terminal" (ends the turn), "server" (run the handler now), or "client"
-		(apply to the working tree + mirror to the canvas). A client tool with a
-		server twin (page scripts) always runs as a server op — see
-		SCRIPT_TWIN_TOOLS. "unavailable": a tool this user or model can't use."""
-		if op["tool_name"] in self.unavailable_tools:
+		"terminal" (ends the turn), or "server" (run the handler now). "unavailable": a
+		tool this user or model can't use, "unknown": no tool of that name."""
+		if op["tool_name"] in self.tool_context.unavailable_tools:
 			return "unavailable"
-		tool = self.registry.get(op["tool_name"])
+		tool = self.tools.get(op["tool_name"])
 		if tool and tool.artifact:
 			return "artifact"
-		side = tool.side if tool else "client"
-		if side == "client" and tool and tool.handler and op["tool_name"] in SCRIPT_TWIN_TOOLS:
-			return "server"
-		return side
-
-	def apply_client_ops(self, ops: list[dict]) -> tuple[dict[int, str], list[dict]]:
-		"""Apply this round's client ops to the page, and record what it accepted and
-		refused. Returns (tool result per op, accepted ops)."""
-		if not self.workspace:
-			return {id(op): "FAILED: no page is open." for op in ops}, []
-		results, applied = self.workspace.apply_ops(self, ops)
-		for op in ops:
-			# A correction the model is now being asked to make: record + log it.
-			if "FAILED" in (content := results[id(op)]) or "NOT FOUND" in content:
-				self.tool_failures.append(f"{op['tool_name']}: {content}")
-				logger.warning("Client op rejected — %s: %s", op["tool_name"], content)
-		self.applied_operations.extend(applied)
-		return results, applied
+		return tool.side if tool else "unknown"
 
 	def skill_missing(self, tool) -> str | None:
 		"""A skill-bound tool called before its skill reached the model (it named one
@@ -705,7 +583,7 @@ class AgentRunner:
 		savepoint = f"tool_{self.server_mutations}"
 		frappe.db.savepoint(savepoint)
 		try:
-			return tool.handler(self, op["args"])
+			return tool.handler(self.tool_context, op["args"])
 		except CancelledError:
 			raise
 		except Exception as e:
@@ -715,18 +593,30 @@ class AgentRunner:
 			logger.warning(f"tool {op['tool_name']} raised: {e}", exc_info=True)
 			return f"FAILED: {op['tool_name']} errored ({type(e).__name__}: {e}). Adjust and try again."
 
-	def run_op(self, op: dict, client_results: dict[int, str]) -> str | None:
-		"""Produce one tool call's result string. Client ops were already applied by
-		apply_client_ops; server ops run their handler here. Returns None when a
-		terminal tool ended the turn (its handler emitted the card and persisted it)."""
+	def run_round(self, ops: list[dict]) -> list[str] | None:
+		"""Each call's result, in call order. A terminal tool runs last, so a card can't
+		discard the round's other work. None when a terminal tool ended the turn."""
+		results: dict[int, str] = {}
+		terminal_last = sorted(range(len(ops)), key=lambda i: self.op_kind(ops[i]) == "terminal")
+		for index in terminal_last:
+			if (content := self.run_op(ops[index])) is None:
+				return None
+			results[index] = content
+		return [results[index] for index in range(len(ops))]
+
+	def run_op(self, op: dict) -> str | None:
+		"""Produce one tool call's result string. Returns None when a terminal tool ended
+		the turn (its handler emitted the card and persisted it)."""
 		kind = self.op_kind(op)
-		if kind == "client":
-			return client_results[id(op)]
+		if kind == "unknown":
+			return f"FAILED: there is no tool named {op['tool_name']}. Use the tools you were given."
 		if kind == "unavailable":
 			return (
 				f"FAILED: {op['tool_name']} isn't available to this user on this site. Use the other tools."
 			)
-		tool = self.registry.get(op["tool_name"])
+		if held := self.tool_context.held_back.get(op["tool_name"]):
+			return held
+		tool = self.tools.get(op["tool_name"])
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
 			# already exists") — the reason goes back as a tool result and the loop
@@ -736,47 +626,25 @@ class AgentRunner:
 			# Generation is a STEP of the turn: the generator streams the page live (the
 			# canvas preview), persists the page, and the loop continues — so the model
 			# can add scripts, verify, and refine in the same turn.
-			content, ops = tool.generator(self, op["args"])
-			self.unreviewed_build = self.unreviewed_build or bool(ops)
-			self.applied_operations.extend(ops)
-			if ops:
-				# The authoritative op replaces the throwaway streamed preview with
-				# the server's block tree (shared ids).
-				self.workspace.emit_to_canvas(self, "tool_batch", operations=ops)
-			return content
-		entry = self.events.begin_activity(tool.name, *tool.step_labels(self, op["args"]))
-		refusal = self.workspace and self.workspace.before_tool(self, tool)
-		content = refusal or self.run_handler(tool, op)
-		if op["tool_name"] == "preview_page" and not str(content).startswith("FAILED"):
-			self.unreviewed_build = False
+			return tool.generator(self.tool_context, op["args"])
+		entry = self.events.begin_activity(tool.name, *tool.step_labels(self.tool_context, op["args"]))
+		content = self.run_handler(tool, op)
 		self.events.end_activity(entry)
-		if self.workspace:
-			self.applied_operations.extend(self.workspace.after_tool(self, op["tool_name"]))
-		if op["tool_name"] not in READ_ONLY_SERVER_TOOLS and not str(content).startswith("FAILED"):
+		if not tool.reads_only and not str(content).startswith("FAILED"):
 			self.server_mutations += 1
-			if op["tool_name"] in SCRIPT_TWIN_TOOLS:
-				# Mirror the server-applied script op so the open editor updates its
-				# script list / undo tracking — flagged so the canvas does NO DB work.
-				op["args"]["server_applied"] = True
-				self.applied_operations.append(op)
-				self.workspace.emit_to_canvas(self, "tool_batch", operations=[op])
 		return content
 
-	def commit_round_text(self, text: str, applied: list[dict]) -> None:
+	def commit_round_text(self, text: str) -> None:
 		"""Close off a tool-calling round's narration. The words were already streamed
 		as they were written; this fixes them in the timeline so the next round starts
-		with a clean slate, and stands in with a description of the ops when the model
-		called tools without saying anything."""
-		note = next_steps.split(text or "")[0].strip()
-		if not note and applied:
-			note = self.describe_operations(applied)
-		self.events.add_narration(note)
+		with a clean slate. A silent round's tool steps speak for it."""
+		self.events.add_narration(next_steps.split(text or "")[0].strip())
 
 	def flush_pending_images(self, messages: list[dict]) -> None:
 		"""Images a tool captured this round (preview_page screenshots) ride a
 		follow-up user message — appended only after every role:"tool" result,
 		as the OpenAI message shape requires."""
-		for img in self.pending_images:
+		for img in self.tool_context.pending_images:
 			messages.append(
 				{
 					"role": "user",
@@ -786,7 +654,7 @@ class AgentRunner:
 					],
 				}
 			)
-		self.pending_images.clear()
+		self.tool_context.pending_images.clear()
 
 	def read_notes(self, messages: list[dict]) -> None:
 		"""Messages the user sent while this turn ran, read in between rounds. Each is
@@ -798,7 +666,7 @@ class AgentRunner:
 				note,
 				message_type="chat",
 				task_type="agent",
-				metadata={"canvasTheme": self.canvas_theme, "effort": self.effort.level},
+				metadata={"screen_context": self.workspace.screen_context, "effort": self.effort.level},
 			)
 			messages.append({"role": "user", "content": f"(Sent while you were working.)\n{note}"})
 			self.events.emit("note", text=note)
@@ -806,8 +674,7 @@ class AgentRunner:
 	# --- orchestration ----------------------------------------------------
 
 	def emit_cancelled(self) -> None:
-		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
-		msg, metadata, card = self.workspace_reply(msg, "cancelled")
+		msg, metadata, card = self.workspace.reply(self, "Cancelled.", "cancelled")
 		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
@@ -821,7 +688,7 @@ class AgentRunner:
 
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
-		message, metadata, card = self.workspace_reply(message, "error")
+		message, metadata, card = self.workspace.reply(self, message, "error")
 		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
@@ -839,7 +706,7 @@ class AgentRunner:
 		AISession.clear_notes(self.session_id)
 		started = time.monotonic()
 		logger.info(
-			f"AgentRunner.run: home={self.workspace and self.workspace.home}, model={self.model}, "
+			f"AgentRunner.run: home={self.workspace.home}, model={self.model}, "
 			f"session_id={self.session_id}, user={self.user}"
 		)
 
@@ -860,24 +727,18 @@ class AgentRunner:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
 			AISession.clear_notes(self.session_id)
-			if self.workspace:
-				self.workspace.close(self)
+			self.workspace.close(self)
 			if self.session_id:
 				AISession.end_run(self.session_id, self.run_token)
 
 	def run_turn(self, started: float):
 		try:
-			if self.workspace:
-				self.workspace.open(self)
+			self.workspace.open(self)
 		except TurnBlocked as blocked:
 			self.fail_turn(str(blocked))
 			return
 
-		# Every turn runs on the model the user picked: edit taste matters as much as
-		# generation taste, and silently swapping a deliberately-picked model is the
-		# surest way to degrade output.
-		self.loop_model = self.model
-		self.unavailable_tools = self.registry.unavailable(self)
+		self.tool_context.unavailable_tools = self.tools.unavailable(self.tool_context)
 		label = ModelRegistry.get_label(self.loop_model)
 		self.events.emit("progress", message=f"Thinking with {label}" if label else "Thinking…")
 
@@ -906,30 +767,22 @@ class AgentRunner:
 					self.stop_reason = "model_finished"
 					break
 
-				# Apply block/script ops FIRST — the canvas updates live, and a terminal
-				# tool in the same round can no longer silently discard them.
-				client_ops = [op for op in tool_operations if self.op_kind(op) == "client"]
-				client_results, applied = self.apply_client_ops(client_ops)
-
 				# Committed for a terminal round too: the sentence the model writes
 				# before a card ("I'll settle the direction first…") is part of the
 				# conversation, and present_ui persists the timeline with the card.
-				self.commit_round_text(summary_text, applied)
+				self.commit_round_text(summary_text)
 
 				messages.append(
 					{"role": "assistant", "content": summary_text or None, "tool_calls": raw_tool_calls}
 				)
-				turn_over = False
-				for tc, op in zip(raw_tool_calls, tool_operations, strict=True):
-					content = self.run_op(op, client_results)
-					if content is None:
-						turn_over = True  # terminal card emitted + persisted
-						break
-					messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
-				if turn_over:
-					return
-				results = [m["content"] for m in messages[-len(raw_tool_calls) :]]
-				if reply := self.turn_reply(tool_operations, results):
+				results = self.run_round(tool_operations)
+				if results is None:
+					return  # terminal card emitted + persisted
+				messages.extend(
+					{"role": "tool", "tool_call_id": tc["id"], "content": content}
+					for tc, content in zip(raw_tool_calls, results, strict=True)
+				)
+				if reply := self.closing_reply(tool_operations, results):
 					summary_text = reply
 					self.stop_reason = "model_finished"
 					self.checkpoint()
@@ -970,24 +823,14 @@ class AgentRunner:
 		self.out_of_room_nudges += 1
 		return True
 
-	def turn_reply(self, ops: list[dict], results: list[str]) -> str:
-		"""The reply that ends the turn now, if any: never while a page generated this
-		turn is still unreviewed."""
-		return "" if self.unreviewed_build else self.closing_reply(ops, results)
-
-	@staticmethod
-	def closing_reply(ops: list[dict], results: list[str]) -> str:
-		"""An edit_page `reply` ends the turn without another round when nothing in the
-		round still needs a look: every call landed, and none was a read (a preview, a
-		page) whose result the model has yet to see."""
-		replies = [
-			reply
-			for op in ops
-			if op["tool_name"] == "edit_page" and (reply := str(op["args"].get("reply") or "").strip())
-		]
-		if not replies or any(op["tool_name"] in READ_ONLY_SERVER_TOOLS for op in ops):
+	def closing_reply(self, ops: list[dict], results: list[str]) -> str:
+		"""The reply a tool proposed this round ends the turn without another round when
+		nothing in the round still needs a look: every call landed, and none was a read
+		whose result the model has yet to see."""
+		reply, self.tool_context.proposed_reply = self.tool_context.proposed_reply, ""
+		if any((tool := self.tools.get(op["tool_name"])) and tool.reads_only for op in ops):
 			return ""
-		return "" if any("FAILED" in str(result) for result in results) else replies[-1]
+		return "" if any("FAILED" in str(result) for result in results) else reply
 
 	def checkpoint(self) -> None:
 		"""Make this round's work durable. A turn runs as a background job, and a job
@@ -1001,9 +844,9 @@ class AgentRunner:
 	def finish_turn(self, summary_text: str, started: float):
 		"""Wrap up a completed loop: pick/emit the final summary and persist the turn."""
 		summary_text, suggestions = next_steps.split(summary_text)
-		summary_text, reply_metadata, card = self.workspace_reply(summary_text, "complete")
+		summary_text, reply_metadata, card = self.workspace.reply(self, summary_text, "complete")
 		unfinished = UNFINISHED_NOTES.get(self.stop_reason)
-		if not self.applied_operations and not summary_text and not unfinished:
+		if not summary_text and not unfinished:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
 			# and just failed to write its reply. Warn — and persist, so the turn doesn't
 			# vanish on reload.
@@ -1025,19 +868,6 @@ class AgentRunner:
 			self.events.emit("error", message=note, warning=True, after_commit=True)
 			return
 
-		# Block/script edits and generation ops were already emitted incrementally inside
-		# the loop (live canvas progress); nothing more to emit here.
-		generated = any(op["tool_name"] == "generate_page" for op in self.applied_operations)
-		if not summary_text and (self.applied_operations or not unfinished):
-			if generated and not unfinished:
-				# Skip a summary call after generation (the page arg would bloat its
-				# context); send a fixed nudge instead.
-				summary_text = "Created the page. Ask me to refine it — adjust styles, add sections, or change the layout."
-			else:
-				# Block/script edits with no model text: synthesise the summary from
-				# the ops rather than making a second LLM call. The canvas already
-				# updated from the tool_batch above; this just ends the turn sooner.
-				summary_text = self.describe_operations(self.applied_operations)
 		# The final round's words already reached the chat as they were written. Only
 		# say it again when it is NOT what the user is looking at — a synthesised
 		# summary, or one of the guards above having replaced what the model wrote.
@@ -1058,14 +888,14 @@ class AgentRunner:
 			"AI turn done | home=%s rounds=%d llm_calls=%d prompt_tokens=%d "
 			"cached_tokens=%d completion_tokens=%d total_tokens=%d tool_failures=%d "
 			"stream_retries=%d elapsed_ms=%d stop=%s",
-			self.workspace and self.workspace.home,
+			self.workspace.home,
 			len(self.trace),
 			self.usage["calls"],
 			self.usage["prompt_tokens"],
 			self.usage["cached_tokens"],
 			self.usage["completion_tokens"],
 			self.usage["total_tokens"],
-			len(self.tool_failures),
+			len(self.tool_context.tool_failures),
 			self.stream_retries,
 			elapsed_ms,
 			self.stop_reason or "model_finished",
@@ -1074,7 +904,6 @@ class AgentRunner:
 			"status": "complete",
 			"model": self.model,
 			**reply_metadata,
-			"operations": len(self.applied_operations),
 			# Trace for the agent debugger: why the turn ended + what the model did each
 			# round. Explains cases like "only 2 blocks updated" at a glance.
 			"debug": {
@@ -1084,7 +913,7 @@ class AgentRunner:
 				"rounds": len(self.trace),
 				"argsRepaired": self.args_repaired,
 				"finishReasons": self.finish_reasons,
-				"toolFailures": self.tool_failures,
+				"toolFailures": self.tool_context.tool_failures,
 				"streamRetries": self.stream_retries,
 				"tokens": self.usage,
 				# How much room the conversation has: the loop model's window; the
@@ -1094,10 +923,10 @@ class AgentRunner:
 				"trace": self.trace,
 			},
 		}
-		if self.plugins_written:
-			final_metadata["plugins"] = self.plugins_written
-		if self.web_sources:
-			final_metadata["sources"] = self.web_sources
+		if self.tool_context.plugins_written:
+			final_metadata["plugins"] = self.tool_context.plugins_written
+		if self.tool_context.web_sources:
+			final_metadata["sources"] = self.tool_context.web_sources
 		if suggestions:
 			final_metadata["suggestions"] = suggestions
 		if timeline := self.events.timeline:
@@ -1107,14 +936,12 @@ class AgentRunner:
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
-			summary_text or f"Applying {len(self.applied_operations)} change(s).",
+			summary_text,
 			message_type="chat",
 			task_type="agent",
 			metadata=final_metadata,
 		)
 		self.post_card(card)
-		if self.workspace:
-			self.workspace.after_reply(self)
 		self.maybe_name_session()
 		self.events.emit("complete", message=summary_text or "Done", after_commit=True)
 
@@ -1160,43 +987,32 @@ class AgentRunner:
 		persists the message). Returns the handler's return value: None = the turn
 		is over (question/plan/confirm card emitted); a string = the handler DECLINED
 		(invalid proposal) and the loop should continue with that as the tool result."""
-		tool = self.registry.get(op["tool_name"])
+		tool = self.tools.get(op["tool_name"])
 		if missing := self.skill_missing(tool):
 			return missing
-		if self.workspace and (refusal := self.workspace.before_tool(self, tool)):
-			return refusal
 		if not (tool and tool.handler):
 			return None
 		if tool.needs_approval:
-			asked = tool.needs_approval(self, op["args"])
+			asked = tool.needs_approval(self.tool_context, op["args"])
 			if isinstance(asked, PendingAction):
 				# the handler waits for the user, and runs only on Apply
 				request_confirmation(self, tool.name, asked.summary, asked.args)
 				return None
 			if asked is not None:
 				return asked
-		return tool.handler(self, op["args"])
+		return tool.handler(self.tool_context, op["args"])
 
 
 def run_agent_job(
 	prompt: str,
 	model: str,
 	*,
-	home: str | None = None,
-	context: dict | None = None,
-	page_id: str | None = None,
-	next_builds: list[dict] | None = None,
+	home: str,
+	screen_context: dict | None = None,
+	workspace_args: dict | None = None,
 	**kwargs,
 ):
-	# Resolved here so the key never sits in Redis; jobs queued by older code still pass one.
-	kwargs.pop("api_key", None)
-	# ...and jobs queued before a turn could carry several images pass one, by its old names.
-	if image := kwargs.pop("image_url", None):
-		kwargs["images"] = [{"data": image, "url": kwargs.get("image_file_url") or ""}]
-	kwargs.pop("image_file_url", None)
-	# ...and jobs queued before chats had homes name the open page.
-	home = home or page_home(kwargs.pop("open_page_id", None) or page_id)
-	# The queue carries ids. The workspace reads the database, so the job builds it.
-	page_work = {"page_id": page_id, "next_builds": next_builds} if page_id else {}
-	workspace = get_workspace_class(home)(home, context=context, **page_work)
+	# The queue carries ids, and no API key, so the key never sits in Redis. The workspace
+	# reads the database, so the job builds it.
+	workspace = get_workspace_class(home)(home, screen_context=screen_context, **(workspace_args or {}))
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

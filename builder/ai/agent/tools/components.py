@@ -11,22 +11,21 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 from builder.utils import compact_json
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def run_extract_component(ctx: "AgentRunner", args: dict) -> str:
+def run_extract_component(ctx: "ToolContext", args: dict) -> str:
 	from builder.ai.agent.tree import WorkingTree
 
 	block_id = (args.get("block_id") or "").strip()
 	name = (args.get("component_name") or "").strip()
 	if not block_id or not name:
 		return "FAILED: pass block_id (the block's ref) and component_name."
-	root = ctx.workspace.root if ctx.workspace else None
+	root = ctx.workspace.root
 	if not isinstance(root, dict):
 		return "FAILED: no page is open."
 	tree = copy.deepcopy(root)
@@ -63,7 +62,7 @@ def run_extract_component(ctx: "AgentRunner", args: dict) -> str:
 	# instance, and keeps "Component Missing" for good if the row isn't committed yet.
 	# Nothing after this may raise: the loop's savepoint is gone.
 	frappe.db.commit()  # nosemgrep
-	ctx.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": tree}})
+	ctx.workspace.replace_blocks(ctx, tree)
 	return (
 		f"Extracted '{name}' as Builder Component {component_id}; the block is now an instance of it. "
 		f"Embed it on any page as a block `div use({component_id})`; its inner blocks are no longer "
@@ -92,7 +91,7 @@ def create_component_doc(name: str, block: dict) -> str:
 	return component_id
 
 
-def run_edit_component(ctx: "AgentRunner", args: dict) -> str:
+def run_edit_component(ctx: "ToolContext", args: dict) -> str:
 	"""Apply a markup edit script to a Builder Component's own definition, save it and
 	sync every page that embeds it."""
 	from builder.ai.agent.edits import EditScript
@@ -120,13 +119,13 @@ def run_edit_component(ctx: "AgentRunner", args: dict) -> str:
 	return f"Saved component {component_id} and synced {len(pages)} page(s) that embed it, published ones included.\n{report}"
 
 
-def refresh_open_page(ctx: "AgentRunner", synced_pages: list[str]) -> None:
+def refresh_open_page(ctx: "ToolContext", synced_pages: list[str]) -> None:
 	"""The sync rewrote the open page in the database; point the working tree and canvas at it."""
 	from builder.ai.page_writer import load_page_root
 
 	page_id = ctx.workspace.page_id
 	if page_id in synced_pages and (root := load_page_root(page_id)):
-		ctx.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
+		ctx.workspace.replace_blocks(ctx, root)
 
 
 edit_component_tool = Tool(
@@ -134,7 +133,6 @@ edit_component_tool = Tool(
 	label=("Updating a shared component", "Updated a shared component"),
 	skill="components",
 	side="server",
-	available=on_pages,
 	description=(
 		"Change a Builder Component's OWN definition and sync it to every page that embeds it. This "
 		"is how shared chrome changes site-wide: rename or add a nav link, restyle the footer, declare "
@@ -159,7 +157,6 @@ extract_component_tool = Tool(
 	name="extract_component",
 	label=("Making a reusable component", "Made a reusable component"),
 	side="server",
-	available=on_pages,
 	description=(
 		"Promote an already-built block (with all its children) into a reusable Builder Component — "
 		"a pixel-exact copy, no regeneration. The original block becomes an instance of it. Use it when "
@@ -186,3 +183,4 @@ extract_component_tool = Tool(
 )
 
 TOOLS = [extract_component_tool, edit_component_tool]
+PAGE_TOOLS = TOOLS

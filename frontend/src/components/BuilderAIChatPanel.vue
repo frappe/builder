@@ -278,7 +278,7 @@
 						v-if="
 							message.role === 'user' &&
 							(sentFrom(message) ||
-								message.metadata?.selectedBlockContext?.length ||
+								sentBlocks(message).length ||
 								sentAttachmentChips(message.metadata).length)
 						"
 						class="mt-1 flex max-w-[88%] flex-wrap items-center gap-1">
@@ -306,13 +306,13 @@
 							{{ block.label }}
 						</button>
 						<button
-							v-if="(message.metadata?.selectedBlockContext?.length ?? 0) > MAX_VISIBLE_CHIPS"
+							v-if="sentBlocks(message).length > MAX_VISIBLE_CHIPS"
 							class="inline-flex items-center rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-5 transition-colors hover:bg-surface-gray-3"
 							@click="toggleChips(message.id)">
 							{{
 								expandedMessages.has(message.id)
 									? "Show less"
-									: `+${(message.metadata?.selectedBlockContext?.length ?? 0) - MAX_VISIBLE_CHIPS} more`
+									: `+${sentBlocks(message).length - MAX_VISIBLE_CHIPS} more`
 							}}
 						</button>
 					</div>
@@ -568,7 +568,7 @@ const props = defineProps<{
 	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
 	home?: string;
 	/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
-	context?: () => Record<string, unknown>;
+	screenContext?: () => Record<string, unknown>;
 }>();
 
 // the plugin whose view shows the panel, from the registry that rendered the view
@@ -582,7 +582,7 @@ const panelHome = () => {
 	return props.home ? `${plugin}:${props.home}` : plugin;
 };
 
-const chat = new AIChatController(props.onPage, panelHome, () => props.context?.());
+const chat = new AIChatController(props.onPage, panelHome, () => props.screenContext?.());
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
@@ -1099,8 +1099,13 @@ function handleDrop(event: DragEvent) {
 const MAX_VISIBLE_CHIPS = 3;
 const expandedMessages = ref(new Set<string>());
 
+// Messages sent before the blocks moved into the screen context keep them in selectedBlockContext.
+function sentBlocks(message: ChatMessage): { id: string; label: string }[] {
+	return message.metadata?.screen_context?.selected_blocks || message.metadata?.selectedBlockContext || [];
+}
+
 function getVisibleChips(message: ChatMessage) {
-	const blocks: { id: string; label: string }[] = message.metadata?.selectedBlockContext || [];
+	const blocks = sentBlocks(message);
 	if (expandedMessages.value.has(message.id)) return blocks;
 	return blocks.slice(0, MAX_VISIBLE_CHIPS);
 }

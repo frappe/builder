@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.page.workspace import build_page_registry
 from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
 @dataclass
@@ -32,7 +33,7 @@ class PendingAction:
 GLOBAL_SETTING_FIELDS = {"script", "style", "head_html", "body_html"}
 
 
-def can_create_doctypes(ctx: "AgentRunner | None" = None) -> bool:
+def can_create_doctypes(ctx: "ToolContext | None" = None) -> bool:
 	"""Whether this user may create DocTypes, which a new data model and a saving form both need."""
 	return bool(frappe.has_permission("DocType", "create"))
 
@@ -80,20 +81,20 @@ def apply_pending_action(kind: str, payload: dict) -> str:
 	endpoint (user-triggered), with the confirming user's own permissions, since the
 	model wrote the payload. Returns a short human summary of what happened."""
 	# the kind is the name of the tool that asked, and only a tool that needs approval has cards
-	tool = build_default_registry().get(kind)
+	tool = build_page_registry().get(kind)
 	if not (tool and tool.needs_approval):
 		frappe.throw(frappe._("Unknown pending action: {0}").format(kind))
 	# there is no turn by then: the card's args hold all the handler needs
 	return tool.handler(None, payload or {})
 
 
-def apply_home_page(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_home_page(ctx: "ToolContext | None", payload: dict) -> str:
 	route = (payload.get("route") or "").strip().lstrip("/")
 	frappe.db.set_single_value("Builder Settings", "home_page", route)
 	return frappe._("Home page set to /{0}").format(route)
 
 
-def apply_global_settings(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_global_settings(ctx: "ToolContext | None", payload: dict) -> str:
 	settings = frappe.get_single("Builder Settings")
 	changed = []
 	for field in GLOBAL_SETTING_FIELDS:
@@ -105,7 +106,7 @@ def apply_global_settings(ctx: "AgentRunner | None", payload: dict) -> str:
 	return frappe._("Updated global settings: {0}").format(", ".join(changed) or "nothing")
 
 
-def apply_create_doctype(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_create_doctype(ctx: "ToolContext | None", payload: dict) -> str:
 	"""Create a Custom DocType (custom=1, no code files or migration). No Guest read:
 	it would publish every field over the REST API; public pages use a data script."""
 	name = (payload.get("name") or "").strip()
@@ -147,7 +148,7 @@ def apply_create_doctype(ctx: "AgentRunner | None", payload: dict) -> str:
 	return frappe._("Created DocType {0} with {1} field(s)").format(name, len(fields))
 
 
-def apply_seed_sample_data(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_seed_sample_data(ctx: "ToolContext | None", payload: dict) -> str:
 	doctype = (payload.get("doctype") or "").strip()
 	rows = payload.get("rows") or []
 	if not doctype or not frappe.db.exists("DocType", doctype):
@@ -161,7 +162,7 @@ def apply_seed_sample_data(ctx: "AgentRunner | None", payload: dict) -> str:
 	return frappe._("Seeded {0} sample record(s) into {1}").format(created, doctype)
 
 
-def apply_connect_form(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_connect_form(ctx: "ToolContext | None", payload: dict) -> str:
 	"""Wire a page form to real data: a private submission DocType + a guest-safe
 	Web Form (the trusted, rate-limited, field-whitelisted boundary) + a client
 	script that POSTs the form's fields to the Web Form's accept endpoint. Reused

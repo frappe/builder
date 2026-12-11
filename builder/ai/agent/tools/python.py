@@ -13,11 +13,10 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 RESULT_LIMIT = 6000
 SAVEPOINT = "builder_ai_run_python"
@@ -132,7 +131,7 @@ def read_guarded(fn):
 	return checked
 
 
-def run_python(ctx: "AgentRunner", args: dict) -> str:
+def run_python(ctx: "ToolContext", args: dict) -> str:
 	from frappe.utils.safe_exec import is_safe_exec_enabled, safe_exec
 
 	script = (args.get("script") or "").strip()
@@ -140,7 +139,7 @@ def run_python(ctx: "AgentRunner", args: dict) -> str:
 		return "FAILED: pass `script` — Python that assigns the answer to `result`."
 	if not is_safe_exec_enabled():
 		return "FAILED: the script sandbox is disabled on this bench — use the other read tools."
-	_locals = {"page_id": ctx.workspace.page_id if on_pages(ctx) else None, "result": None}
+	_locals = {"page_id": getattr(ctx.workspace, "page_id", None), "result": None}
 	frappe.db.savepoint(SAVEPOINT)
 	try:
 		# Audited dynamic execution, the point of this tool. Read-only namespace
@@ -163,6 +162,7 @@ def run_python(ctx: "AgentRunner", args: dict) -> str:
 
 run_python_tool = Tool(
 	name="run_python",
+	reads_only=True,
 	label=("Looking up site data", "Looked up site data"),
 	side="server",
 	handler=run_python,

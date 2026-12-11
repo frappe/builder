@@ -12,7 +12,7 @@ import frappe
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 DOCTYPE = "Builder AI Memory"
 MAX_MEMORIES = 50
@@ -32,7 +32,7 @@ def memory_context() -> str:
 	)
 
 
-def run_remember(ctx: "AgentRunner", args: dict) -> str:
+def run_remember(ctx: "ToolContext", args: dict) -> str:
 	fact = (args.get("fact") or "").strip()
 	forget = (args.get("forget") or "").strip()
 	if not fact and not forget:

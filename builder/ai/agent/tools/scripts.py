@@ -14,11 +14,10 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 logger = frappe.logger("builder.ai.agent.scripts")
 logger.setLevel(logging.INFO)
@@ -50,7 +49,7 @@ def page_scripts(page_id: str, script_type: str | None = None) -> list[dict]:
 	return [{"script_name": s.name, "script_type": s.script_type, "script": s.script} for s in scripts]
 
 
-def fetch_page_scripts(ctx: "AgentRunner", args: dict) -> str:
+def fetch_page_scripts(ctx: "ToolContext", args: dict) -> str:
 	"""Return the scripts attached to ctx.workspace.page_id as a JSON string."""
 	if not ctx.workspace.page_id:
 		return json.dumps([])
@@ -61,7 +60,7 @@ def fetch_page_scripts(ctx: "AgentRunner", args: dict) -> str:
 		return json.dumps([])
 
 
-def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
+def apply_set_page_script(ctx: "ToolContext", args: dict) -> str:
 	"""Headless twin of the editor's set_page_script apply (toolDispatch.ts): create
 	the Builder Client Script (model's descriptive name when free) and attach it."""
 	from builder.ai.agent.tree import validate_script
@@ -79,17 +78,17 @@ def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 	}
 	if name and frappe.db.exists("Builder Client Script", name):
 		name = f"{name}-{frappe.generate_hash(length=5)}"
+	ctx.workspace.ensure_revert_snapshot()
 	doc = frappe.get_doc({**doc_fields, **({"name": name} if name else {})}).insert(ignore_permissions=True)
 	page = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 	page.append("client_scripts", {"builder_script": doc.name})
 	page.save(ignore_permissions=True)
-	# The created name rides the op back to the canvas (see SCRIPT_TWIN_TOOLS
-	# mirroring in the loop) so its script list / undo tracking pick it up.
-	args["script_name"] = doc.name
+	# the created name rides the op to the canvas, so its script list and undo follow
+	ctx.workspace.mirror(ctx, "set_page_script", {**args, "script_name": doc.name})
 	return f"Created {script_type} script '{doc.name}' and attached it to the page.{LIVE_NOTE}"
 
 
-def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
+def apply_attach_page_script(ctx: "ToolContext", args: dict) -> str:
 	"""Headless twin of the editor's attach_page_script apply: link an EXISTING
 	Builder Client Script doc to this page. Shared on purpose — one doc drives
 	every page attached to it, so the site's behaviour stays editable in one place."""
@@ -108,8 +107,10 @@ def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	args["script"] = doc.script
 	if any(row.builder_script == name for row in page.get("client_scripts") or []):
 		return f"Script '{name}' is already attached to this page."
+	ctx.workspace.ensure_revert_snapshot()
 	page.append("client_scripts", {"builder_script": name})
 	page.save(ignore_permissions=True)
+	ctx.workspace.mirror(ctx, "attach_page_script", args)
 	return (
 		f"Attached shared {doc.script_type} script '{name}'. It is the SAME doc the other page "
 		"uses — editing it changes every page it is attached to; to diverge later, create a "
@@ -117,7 +118,7 @@ def apply_attach_page_script(ctx: "AgentRunner", args: dict) -> str:
 	)
 
 
-def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
+def apply_update_script(ctx: "ToolContext", args: dict) -> str:
 	"""Headless twin of the editor's update_script apply. Only a script attached to
 	the open page: the turn's revert snapshot covers no other."""
 	from builder.ai.agent.tree import validate_script
@@ -131,6 +132,7 @@ def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 		)
 	if (verdict := validate_script(args)) != "Applied.":
 		return verdict
+	ctx.workspace.ensure_revert_snapshot()
 	doc = frappe.get_doc("Builder Client Script", name)
 	doc.script = args.get("script") or ""
 	if args.get("script_type"):
@@ -139,10 +141,11 @@ def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 	# the published page serves and bumps its cache-busting URL — a bare column
 	# write leaves every published page running the OLD script.
 	doc.save(ignore_permissions=True)
+	ctx.workspace.mirror(ctx, "update_script", args)
 	return f"Updated script '{name}'.{LIVE_NOTE}"
 
 
-def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
+def apply_detach_page_script(ctx: "ToolContext", args: dict) -> str:
 	"""Unlink a script from the open page, like the editor's Remove: the doc stays, so
 	other pages using it keep working and the turn's revert can link it back."""
 	name = (args.get("script_name") or "").strip()
@@ -153,9 +156,11 @@ def apply_detach_page_script(ctx: "AgentRunner", args: dict) -> str:
 			f"FAILED: script '{name}' is not attached to this page. Call get_page_scripts and use "
 			"its exact script_name."
 		)
+	ctx.workspace.ensure_revert_snapshot()
 	for row in rows:
 		page.remove(row)
 	page.save(ignore_permissions=True)
+	ctx.workspace.mirror(ctx, "detach_page_script", args)
 	return f"Removed script '{name}' from this page; the script itself is kept.{LIVE_NOTE}"
 
 
@@ -167,9 +172,8 @@ def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
 set_page_script = Tool(
 	name="set_page_script",
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
-	side="client",
-	available=on_pages,
-	handler=apply_set_page_script,  # used by HEADLESS turns only; the editor applies client-side
+	side="server",
+	handler=apply_set_page_script,
 	description=(
 		"Create a JavaScript or CSS script and attach it to the page, for page-level behaviour "
 		"block styles can't express. CSS and JS are SEPARATE scripts: stylesheet content "
@@ -205,9 +209,8 @@ set_page_script = Tool(
 attach_page_script = Tool(
 	name="attach_page_script",
 	label=("Attaching a shared script", "Attached a shared script"),
-	side="client",
-	available=on_pages,
-	handler=apply_attach_page_script,  # the loop applies script ops server-side
+	side="server",
+	handler=apply_attach_page_script,
 	description=(
 		"Attach an EXISTING client script doc (one another page of this site already uses) to "
 		"this page — the right way to reuse a reference page's motion/behaviour. The script "
@@ -235,9 +238,8 @@ attach_page_script = Tool(
 update_script = Tool(
 	name="update_script",
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
-	side="client",
-	available=on_pages,
-	handler=apply_update_script,  # the loop applies script ops server-side
+	side="server",
+	handler=apply_update_script,
 	description=(
 		"Replace the source code of an existing page script. "
 		"You MUST call get_page_scripts first and copy the exact 'script_name' value "
@@ -270,9 +272,8 @@ update_script = Tool(
 detach_page_script = Tool(
 	name="detach_page_script",
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
-	side="client",
-	available=on_pages,
-	handler=apply_detach_page_script,  # the loop applies script ops server-side
+	side="server",
+	handler=apply_detach_page_script,
 	description=(
 		"Remove a script from this page, like the editor's Remove action: it stops running here "
 		"and the script doc is kept for any other page using it. This is how a script comes off "
@@ -293,9 +294,9 @@ detach_page_script = Tool(
 
 get_page_scripts = Tool(
 	name="get_page_scripts",
+	reads_only=True,
 	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",
-	available=on_pages,
 	description=(
 		"Fetch the JavaScript and/or CSS scripts attached to this page. "
 		"Call this before using update_script so you can read the existing code. "
@@ -316,3 +317,4 @@ get_page_scripts = Tool(
 )
 
 TOOLS = [set_page_script, attach_page_script, update_script, detach_page_script, get_page_scripts]
+PAGE_TOOLS = TOOLS

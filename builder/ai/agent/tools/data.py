@@ -20,13 +20,12 @@ import frappe
 from frappe.utils.safe_exec import SERVER_SCRIPT_FILE_PREFIX
 
 from builder.ai.agent import pending
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 logger = frappe.logger("builder.ai.agent.data")
 logger.setLevel(logging.INFO)
@@ -37,7 +36,7 @@ STRUCTURAL_FIELDTYPES = {"Section Break", "Column Break", "Tab Break", "HTML"}
 # --- reads (server, auto) -----------------------------------------------
 
 
-def list_doctypes(ctx: "AgentRunner", args: dict) -> str:
+def list_doctypes(ctx: "ToolContext", args: dict) -> str:
 	filters: dict = {"istable": 0}
 	if args.get("module"):
 		filters["module"] = args["module"]
@@ -56,7 +55,7 @@ def list_doctypes(ctx: "AgentRunner", args: dict) -> str:
 	return json.dumps([dict(r) for r in rows])
 
 
-def get_doctype_schema(ctx: "AgentRunner", args: dict) -> str:
+def get_doctype_schema(ctx: "ToolContext", args: dict) -> str:
 	dt = (args.get("doctype") or "").strip()
 	if not dt or not frappe.db.exists("DocType", dt):
 		return json.dumps({"error": f"DocType '{dt}' not found"})
@@ -69,7 +68,7 @@ def get_doctype_schema(ctx: "AgentRunner", args: dict) -> str:
 	return json.dumps({"doctype": dt, "fields": fields})
 
 
-def query_records(ctx: "AgentRunner", args: dict) -> str:
+def query_records(ctx: "ToolContext", args: dict) -> str:
 	dt = (args.get("doctype") or "").strip()
 	if not dt or not frappe.db.exists("DocType", dt):
 		return json.dumps({"error": f"DocType '{dt}' not found"})
@@ -96,7 +95,7 @@ def query_records(ctx: "AgentRunner", args: dict) -> str:
 	)
 
 
-def get_document(ctx: "AgentRunner", args: dict) -> str:
+def get_document(ctx: "ToolContext", args: dict) -> str:
 	"""Read one document's current field values — including SINGLE settings doctypes
 	(Website Settings, Builder Settings) where no name is needed. The generic reader:
 	answer 'what is X' about any setting/record with this instead of a getter-per-field."""
@@ -324,7 +323,7 @@ class DataScriptTrial:
 		)
 
 
-def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
+def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
 	"""Save the server-side Python that populates `data` for the current page (e.g.
 	`data.events = frappe.db.get_all("Event", ...)`). Runs sandboxed at render time;
 	bind blocks/repeaters to the keys it sets."""
@@ -365,6 +364,7 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 			"FAILED: a test run of this data script raised the error below. Nothing was saved, so "
 			f"the page keeps its previous script.\n{ScriptError(trial.error, script)}"
 		)
+	ctx.workspace.ensure_revert_snapshot()
 	frappe.db.set_value("Builder Page", ctx.workspace.page_id, "page_data_script", script)
 	from builder.ai.agent.tools.settings import emit_refetch
 
@@ -375,7 +375,7 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 # --- writes (terminal, confirm-gated) -----------------------------------
 
 
-def request_create_doctype(ctx: "AgentRunner", args: dict) -> str | PendingAction:
+def request_create_doctype(ctx: "ToolContext", args: dict) -> str | PendingAction:
 	"""Returning a string DECLINES the proposal (no confirm card) and feeds the
 	reason back to the model — e.g. proposing 'Event', a built-in Frappe doctype."""
 	name = (args.get("name") or "").strip()
@@ -394,7 +394,7 @@ def request_create_doctype(ctx: "AgentRunner", args: dict) -> str | PendingActio
 	return PendingAction(summary, {"name": name, "fields": fields})
 
 
-def request_seed_sample_data(ctx: "AgentRunner", args: dict) -> str | PendingAction:
+def request_seed_sample_data(ctx: "ToolContext", args: dict) -> str | PendingAction:
 	doctype = (args.get("doctype") or "").strip()
 	rows = [r for r in (args.get("rows") or []) if isinstance(r, dict)]
 	if not doctype or not frappe.db.exists("DocType", doctype):
@@ -437,6 +437,7 @@ FIELD_SCHEMA = {
 
 list_doctypes_tool = Tool(
 	name="list_doctypes",
+	reads_only=True,
 	label=("Looking for existing data", "Looked for existing data"),
 	skill="forms-and-data",
 	side="server",
@@ -462,6 +463,7 @@ def describe_get_doctype_schema(ctx, args: dict) -> tuple[str, str]:
 
 get_doctype_schema_tool = Tool(
 	name="get_doctype_schema",
+	reads_only=True,
 	describe=describe_get_doctype_schema,
 	skill="forms-and-data",
 	side="server",
@@ -500,6 +502,7 @@ def describe_record_read(ctx, args: dict) -> tuple[str, str]:
 
 query_records_tool = Tool(
 	name="query_records",
+	reads_only=True,
 	describe=describe_record_read,
 	side="server",
 	description=(
@@ -532,6 +535,7 @@ query_records_tool = Tool(
 
 get_document_tool = Tool(
 	name="get_document",
+	reads_only=True,
 	describe=describe_record_read,
 	side="server",
 	description=(
@@ -564,7 +568,6 @@ write_page_data_script_tool = Tool(
 	label=("Connecting the page to data", "Connected the page to data"),
 	skill="forms-and-data",
 	side="server",
-	available=on_pages,
 	description=(
 		"Set the current page's server-side data script (Python). Use it to populate `data` "
 		"for data-driven pages, e.g. `data.events = frappe.db.get_all('Event', "
@@ -645,3 +648,4 @@ TOOLS = [
 	create_doctype_tool,
 	seed_sample_data_tool,
 ]
+PAGE_TOOLS = [write_page_data_script_tool]
