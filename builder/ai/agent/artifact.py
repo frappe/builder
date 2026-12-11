@@ -287,15 +287,16 @@ def generate_page_markup(ctx: "AgentRunner", args: dict, step: dict) -> list[dic
 		messages.append({"role": "user", "content": geometry})
 	if brief:
 		build_text = f"Build this page now:\n{brief}"
-		# Vision models get the reference/hero images themselves, not just their
-		# URLs: the user's attached image for THIS turn, plus the brief's marker
-		# images. Text-only models keep working from the marker URLs.
-		image_parts: list[dict] = []
+		# The documents attached THIS turn are what the page is often made of (a menu, a CV),
+		# and every model reads their text. Vision models also get the reference/hero images
+		# themselves, not just their URLs: the user's attached image for THIS turn, plus the
+		# brief's marker images. Text-only models keep working from the marker URLs.
+		parts: list[dict] = ctx.documents.parts()
 		if ModelRegistry.supports_vision(ctx.model):
-			image_parts.extend(ctx.images.parts())
-			image_parts.extend(brief_image_parts(brief, skip=ctx.images.file_urls()))
-		if image_parts:
-			messages.append({"role": "user", "content": [{"type": "text", "text": build_text}, *image_parts]})
+			parts.extend(ctx.images.parts())
+			parts.extend(brief_image_parts(brief, skip=ctx.images.file_urls()))
+		if parts:
+			messages.append({"role": "user", "content": [{"type": "text", "text": build_text}, *parts]})
 		else:
 			messages.append({"role": "user", "content": build_text})
 

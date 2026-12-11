@@ -16,6 +16,7 @@ import frappe
 
 from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
+from builder.ai.public_files import publish_attachments
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
@@ -70,6 +71,8 @@ def apply_set_page_script(ctx: "AgentRunner", args: dict) -> str:
 		return "FAILED: no page is open."
 	if (verdict := validate_script(args)) != "Applied.":
 		return verdict
+	# in place: the loop mirrors these args to the canvas
+	publish_attachments(args)
 	script_type = args.get("script_type") or "JavaScript"
 	name = (args.get("name") or "").strip()[:120]
 	doc_fields = {
@@ -131,6 +134,7 @@ def apply_update_script(ctx: "AgentRunner", args: dict) -> str:
 		)
 	if (verdict := validate_script(args)) != "Applied.":
 		return verdict
+	publish_attachments(args)
 	doc = frappe.get_doc("Builder Client Script", name)
 	doc.script = args.get("script") or ""
 	if args.get("script_type"):
