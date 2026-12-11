@@ -64,7 +64,9 @@ class PageWorkspace(Workspace):
 	):
 		super().__init__(home, screen_context)
 		# The editor's part of the screen, which the page context tells in its own words.
-		self.selected_block_ids: list[str] = [block["id"] for block in self.screen_context.get("selected_blocks") or []]
+		self.selected_block_ids: list[str] = [
+			block["id"] for block in self.screen_context.get("selected_blocks") or []
+		]
 		theme = self.screen_context.get("canvas_theme")
 		self.canvas_theme = theme if theme in ("light", "dark") else None
 		# Style sets the model was shown this turn ($s1 on the open page, $a1… on

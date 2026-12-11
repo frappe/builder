@@ -43,16 +43,30 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 	def test_a_plugin_in_development_is_found_in_the_apps_manifests(self):
 		with (
-			patch("builder.plugins.app_plugins.frappe.get_installed_apps", return_value=["frappe", "acme_app"]),
-			patch("builder.plugins.app_plugins.find_app_plugin", side_effect=lambda app, plugin: app == "acme_app"),
+			patch(
+				"builder.plugins.app_plugins.frappe.get_installed_apps", return_value=["frappe", "acme_app"]
+			),
+			patch(
+				"builder.plugins.app_plugins.find_app_plugin",
+				side_effect=lambda app, plugin: app == "acme_app",
+			),
 		):
 			self.assertEqual(get_plugin_app(PLUGIN), "acme_app")
 
 	def test_installed_workspaces_come_in_the_order_of_the_installed_apps(self):
-		paths = {"b_app": ["builder.ai.agent.page.workspace.PageWorkspace"], "a_app": ["builder.ai.agent.workspace.Workspace"]}
+		paths = {
+			"b_app": ["builder.ai.agent.page.workspace.PageWorkspace"],
+			"a_app": ["builder.ai.agent.workspace.Workspace"],
+		}
 		with (
-			patch("builder.ai.agent.workspace.frappe.get_installed_apps", return_value=["b_app", "builder", "a_app"]),
-			patch("builder.ai.agent.workspace.frappe.get_hooks", side_effect=lambda hook, app_name: paths.get(app_name, [])),
+			patch(
+				"builder.ai.agent.workspace.frappe.get_installed_apps",
+				return_value=["b_app", "builder", "a_app"],
+			),
+			patch(
+				"builder.ai.agent.workspace.frappe.get_hooks",
+				side_effect=lambda hook, app_name: paths.get(app_name, []),
+			),
 		):
 			self.assertEqual(get_installed_workspaces(), [PageWorkspace, Workspace])
 

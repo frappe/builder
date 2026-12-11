@@ -35,7 +35,9 @@ class AgentContext(ContextProvider):
 		from builder.ai.agent.workspace import get_installed_workspaces
 
 		# deprecated: builder_agent_context. Phase it out once apps moved to their workspace.
-		legacy = [frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")]
+		legacy = [
+			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
+		]
 		guides = [workspace.get_guide(self.page_id) for workspace in get_installed_workspaces()]
 		return "\n\n".join(text for text in (*legacy, *guides) if text)
 

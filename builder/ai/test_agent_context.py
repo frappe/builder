@@ -38,9 +38,13 @@ class TestAgentContext(UnitTestCase):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("dashboard"))
 		with (
 			patch("frappe.get_hooks", side_effect=hooks),
-			patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=[AppWorkspace, Workspace]),
+			patch(
+				"builder.ai.agent.workspace.get_installed_workspaces", return_value=[AppWorkspace, Workspace]
+			),
 		):
-			self.assertEqual(AgentContext("page-x").text(runner), "Instructions for page-x\n\nGuide for page-x")
+			self.assertEqual(
+				AgentContext("page-x").text(runner), "Instructions for page-x\n\nGuide for page-x"
+			)
 
 	def test_apps_add_instructions_for_the_open_page(self):
 		workspace = PageWorkspace(page_home("page-x"))
