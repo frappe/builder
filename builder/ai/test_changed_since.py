@@ -90,7 +90,7 @@ class TestChangedSince(IntegrationTestCase):
 
 		saved = AISession.get(self.session_id).get_messages()[-1]
 		self.assertEqual((saved["content"], saved["metadata"]["status"]), ("Done.", "complete"))
-		self.assertIn(f"ai_chat_complete_{self.page}", events)
+		self.assertIn(f"ai_chat_complete_{page_home(self.page)}", events)
 		self.assertIsNone(load_page_root(self.page))
 		for end in (runner.emit_cancelled, lambda: runner.fail_turn("Something broke.")):
 			end()
