@@ -19,6 +19,8 @@ from builder.builder.page_versions import (
 	restore_scripts,
 )
 
+RESTORED_TOKEN_GROUP = "Restored"
+
 
 class PageVersionRestore:
 	def __init__(self, page_name: str, data: dict):
@@ -92,6 +94,63 @@ class PageVersionRestore:
 		restore = {"token": restore_token, "script": restore_script}
 		for change in self.changes:
 			restore[change["type"]](change["name"], change["version"])
+
+	def restore_for_this_page(self, blocks: str) -> str:
+		"""Point the page at a copy of each changed token that other pages use. Other pages keep the live token.
+
+		A changed token that no other page uses, or that was deleted, is restored in place."""
+		for change in self.changes:
+			if change["type"] != "token":
+				continue
+			if change["live"] is None or not change["other_pages"]:
+				restore_token(change["name"], change["version"])
+			else:
+				copy = get_token_copy(change["name"], change["version"])
+				blocks = relink_token(blocks, change["name"], copy)
+		return blocks
+
+
+def get_token_copy(original: str, token: dict) -> str:
+	"""A token with the version's state of `original`, in the Restored group. Reuses a copy with the same values."""
+	values = {"copy_of": original, "type": token["type"], "value": token["value"]}
+	values["dark_value"] = token["dark_value"] or ["is", "not set"]
+	if existing := frappe.db.get_value("Builder Token", values, "name"):
+		return existing
+	copy = frappe.get_doc(
+		{
+			"doctype": "Builder Token",
+			**token,
+			"copy_of": original,
+			"group": RESTORED_TOKEN_GROUP,
+			"token_name": f"{token['token_name']}-restored-{frappe.generate_hash(length=4)}",
+		}
+	)
+	return copy.insert(ignore_permissions=True).name
+
+
+def relink_token(blocks: str, old_name: str, new_name: str) -> str:
+	# token names are UUIDs, so the text replace cannot match anything else
+	return blocks.replace(f"--{old_name}", f"--{new_name}")
+
+
+def link_original_tokens(blocks: str) -> tuple[str, list[str]]:
+	"""Use the shared tokens again in place of the copies that `blocks` use. Returns the blocks and the copies."""
+	copies = [
+		copy
+		for copy in frappe.get_all("Builder Token", {"copy_of": ["is", "set"]}, ["name", "copy_of"])
+		if f"--{copy.name}" in blocks
+	]
+	for copy in copies:
+		if frappe.db.exists("Builder Token", copy.copy_of):
+			blocks = relink_token(blocks, copy.name, copy.copy_of)
+	return blocks, [copy.name for copy in copies]
+
+
+def delete_unused_token_copies(names: list[str]) -> None:
+	for name in names:
+		token = frappe.get_doc("Builder Token", name)
+		if not token.get_referencing_pages():
+			token.delete(ignore_permissions=True)
 
 
 def restore_token(name: str, token: dict) -> None:

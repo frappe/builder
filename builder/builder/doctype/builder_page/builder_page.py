@@ -30,7 +30,11 @@ from builder.builder.component_versions import (
 from builder.builder.doctype.builder_project_folder.builder_project_folder import is_system_activity
 from builder.builder.doctype.builder_snapshot.builder_snapshot import prune_snapshots
 from builder.builder.doctype.user_font.user_font import get_all_user_fonts
-from builder.builder.page_version_restore import PageVersionRestore
+from builder.builder.page_version_restore import (
+	PageVersionRestore,
+	delete_unused_token_copies,
+	link_original_tokens,
+)
 from builder.builder.page_versions import (
 	PAGE_VERSION_FIELDS,
 	get_pinned_scripts,
@@ -68,7 +72,7 @@ KEEP_PUBLISH_SNAPSHOTS = 25
 # A restore auto-saves the draft that it replaces, so the restore can be undone
 AUTO_SNAPSHOT_TYPE = "Auto"
 KEEP_AUTO_SNAPSHOTS = 25
-SHARED_RESTORE_OPTIONS = ("none", "all_pages")
+SHARED_RESTORE_OPTIONS = ("none", "all_pages", "this_page")
 
 # live and staging pages both render at their route (use as or_filters)
 SERVED_PAGE_FILTERS = {"published": 1, "staging": 1}
@@ -493,7 +497,8 @@ class BuilderPage(WebsiteGenerator):
 		"""Restore a version into the draft for review. The user publishes to go live.
 
 		`shared` says what happens to the shared documents the version pins: "none" leaves
-		them as they are, "all_pages" restores them for every page that uses them."""
+		them as they are, "all_pages" restores them for every page that uses them, and
+		"this_page" points only this page at copies of the version's tokens."""
 		if shared not in SHARED_RESTORE_OPTIONS:
 			frappe.throw(frappe._("Unknown restore option: {0}").format(shared))
 		snap = self.get_own_snapshot(snapshot)
@@ -508,6 +513,8 @@ class BuilderPage(WebsiteGenerator):
 		# re-compact: older snapshots may hold pretty-printed blocks
 		if blocks:
 			blocks = compact_json(frappe.parse_json(blocks))
+		if blocks and shared == "this_page":
+			blocks = PageVersionRestore(self.name, data).restore_for_this_page(blocks)
 		self.draft_blocks = blocks
 		for field in PAGE_VERSION_FIELDS:
 			if field in data:
@@ -524,6 +531,14 @@ class BuilderPage(WebsiteGenerator):
 			# an AI revert also undoes the turn's edits to the content of shared scripts
 			restore_scripts(get_pinned_scripts(data))
 		return {"draft_blocks": blocks, "warnings": collect_restore_warnings(blocks)}
+
+	@frappe.whitelist()
+	def remove_page_overrides(self):
+		"""Use the shared tokens again, in place of the copies that a page-only restore linked."""
+		self.draft_blocks, copies = link_original_tokens(self.draft_blocks or self.blocks)
+		self.save()
+		delete_unused_token_copies(copies)
+		return self.draft_blocks
 
 	@frappe.whitelist()
 	def get_current_component_version(self, component_id: str):
