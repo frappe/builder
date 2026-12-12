@@ -36,6 +36,24 @@ class TestPageVersionRestore(PageVersionTestCase):
 			}
 		).insert()
 
+	def make_other_page(self):
+		return frappe.get_doc(
+			{
+				"doctype": "Builder Page",
+				"page_title": "Other",
+				"client_scripts": [{"builder_script": self.script.name}],
+			}
+		).insert()
+
+	def restore_script_for_this_page(self) -> str:
+		"""Restore the script's version for this page only, and give the script it links."""
+		version = self.page.create_manual_snapshot()
+		self.set_script(".hero { opacity: 0; }")
+		self.page.reload()
+		self.page.restore_snapshot(version, shared="this_page")
+		self.page.reload()
+		return self.page.client_scripts[0].builder_script
+
 	def set_script(self, content: str):
 		self.script.script = content
 		self.script.save()
@@ -66,13 +84,7 @@ class TestPageVersionRestore(PageVersionTestCase):
 		self.assertNotIn(unused.name, self.get_changes(version))
 
 	def test_the_plan_counts_the_other_pages_that_use_a_script(self):
-		frappe.get_doc(
-			{
-				"doctype": "Builder Page",
-				"page_title": "Other",
-				"client_scripts": [{"builder_script": self.script.name}],
-			}
-		).insert()
+		self.make_other_page()
 		version = self.page.create_manual_snapshot()
 		self.set_script(".hero { opacity: 0; }")
 
@@ -200,3 +212,69 @@ class TestPageVersionRestore(PageVersionTestCase):
 
 		self.assertEqual(self.get_linked_token(), self.token.name)
 		self.assertFalse(frappe.db.exists("Builder Token", copy))
+
+	def test_a_shared_script_restored_for_this_page_becomes_a_hidden_copy(self):
+		self.make_other_page()
+
+		linked = self.restore_script_for_this_page()
+
+		copy = frappe.db.get_value(
+			"Builder Client Script", linked, ["script", "owner_page", "copy_of"], as_dict=True
+		)
+		self.assertEqual(
+			copy,
+			{"script": ".hero { opacity: 1; }", "owner_page": self.page.name, "copy_of": self.script.name},
+		)
+		self.assertEqual(get_script(self.script.name), ".hero { opacity: 0; }")
+
+	def test_restoring_the_same_version_twice_reuses_the_copy(self):
+		self.make_other_page()
+		version = self.page.create_manual_snapshot()
+		self.set_script(".hero { opacity: 0; }")
+		links = []
+		for _ in range(2):
+			self.page.reload()
+			self.page.restore_snapshot(version, shared="this_page")
+			self.page.reload()
+			links.append(self.page.client_scripts[0].builder_script)
+
+		self.assertEqual(links[0], links[1])
+		self.assertNotEqual(links[0], self.script.name)
+
+	def test_a_script_only_this_page_uses_is_restored_in_place(self):
+		self.assertEqual(self.restore_script_for_this_page(), self.script.name)
+		self.assertEqual(get_script(self.script.name), ".hero { opacity: 1; }")
+
+	def test_removing_page_overrides_links_the_shared_script_and_deletes_the_copy(self):
+		self.make_other_page()
+		copy = self.restore_script_for_this_page()
+
+		self.page.remove_page_overrides()
+
+		self.page.reload()
+		self.assertEqual([row.builder_script for row in self.page.client_scripts], [self.script.name])
+		self.assertFalse(frappe.db.exists("Builder Client Script", copy))
+
+	def test_a_restore_unlinks_a_deleted_script_with_a_warning(self):
+		version = self.page.create_manual_snapshot()
+		self.change_page(client_scripts=[])
+		self.script.delete()
+
+		self.page.reload()
+		result = self.page.restore_snapshot(version)
+
+		self.page.reload()
+		self.assertEqual(self.page.client_scripts, [])
+		self.assertTrue(any(self.script.name in warning for warning in result["warnings"]))
+
+	def test_restore_for_all_pages_brings_back_a_deleted_script_and_links_it(self):
+		version = self.page.create_manual_snapshot()
+		self.change_page(client_scripts=[])
+		self.script.delete()
+
+		self.page.reload()
+		self.page.restore_snapshot(version, shared="all_pages")
+
+		self.page.reload()
+		self.assertEqual([row.builder_script for row in self.page.client_scripts], [self.script.name])
+		self.assertEqual(get_script(self.script.name), ".hero { opacity: 1; }")

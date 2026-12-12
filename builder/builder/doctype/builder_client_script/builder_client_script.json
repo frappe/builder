@@ -8,7 +8,9 @@
  "field_order": [
   "script_type",
   "script",
-  "public_url"
+  "public_url",
+  "owner_page",
+  "copy_of"
  ],
  "fields": [
   {
@@ -30,6 +32,22 @@
    "fieldtype": "Read Only",
    "label": "Public URL",
    "no_copy": 1
+  },
+  {
+   "description": "Set on a copy that a page-only restore made. The script list hides such copies.",
+   "fieldname": "owner_page",
+   "fieldtype": "Link",
+   "label": "Owner Page",
+   "options": "Builder Page",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "copy_of",
+   "fieldtype": "Link",
+   "label": "Copy Of",
+   "options": "Builder Client Script",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
@@ -40,7 +58,7 @@
    "table_fieldname": "client_scripts"
   }
  ],
- "modified": "2026-10-05 13:10:00.000000",
+ "modified": "2026-12-10 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Builder",
  "name": "Builder Client Script",

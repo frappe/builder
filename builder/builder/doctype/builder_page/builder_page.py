@@ -32,7 +32,9 @@ from builder.builder.doctype.builder_snapshot.builder_snapshot import prune_snap
 from builder.builder.doctype.user_font.user_font import get_all_user_fonts
 from builder.builder.page_version_restore import (
 	PageVersionRestore,
+	delete_unlinked_copies,
 	delete_unused_token_copies,
+	link_original_scripts,
 	link_original_tokens,
 )
 from builder.builder.page_versions import (
@@ -498,7 +500,7 @@ class BuilderPage(WebsiteGenerator):
 
 		`shared` says what happens to the shared documents the version pins: "none" leaves
 		them as they are, "all_pages" restores them for every page that uses them, and
-		"this_page" points only this page at copies of the version's tokens."""
+		"this_page" gives only this page the version's tokens and scripts."""
 		if shared not in SHARED_RESTORE_OPTIONS:
 			frappe.throw(frappe._("Unknown restore option: {0}").format(shared))
 		snap = self.get_own_snapshot(snapshot)
@@ -508,36 +510,59 @@ class BuilderPage(WebsiteGenerator):
 				"Builder Page", self.name, keep=KEEP_AUTO_SNAPSHOTS, snapshot_type=AUTO_SNAPSHOT_TYPE
 			)
 		data = frappe.parse_json(snap.data)
+		restore = PageVersionRestore(self.name, data)
+		# shared documents first, so a deleted script that comes back can be linked again
+		if shared == "all_pages":
+			restore.restore_for_all_pages()
+		elif snap.snapshot_type == "AI":
+			# an AI revert also undoes the turn's edits to the content of shared scripts
+			restore_scripts(get_pinned_scripts(data))
+		self.set_version_fields(data)
+		if shared == "this_page":
+			restore.restore_for_this_page(self)
+		warnings = self.unlink_deleted_scripts()
+		self.save()
+		return {
+			"draft_blocks": self.draft_blocks,
+			"warnings": collect_restore_warnings(self.draft_blocks) + warnings,
+		}
+
+	def set_version_fields(self, data: dict) -> None:
 		# stored blocks already carry pinned component versions; key depends on capture-time state
 		blocks = data.get("draft_blocks") or data.get("blocks")
 		# re-compact: older snapshots may hold pretty-printed blocks
-		if blocks:
-			blocks = compact_json(frappe.parse_json(blocks))
-		if blocks and shared == "this_page":
-			blocks = PageVersionRestore(self.name, data).restore_for_this_page(blocks)
-		self.draft_blocks = blocks
+		self.draft_blocks = compact_json(frappe.parse_json(blocks)) if blocks else blocks
 		for field in PAGE_VERSION_FIELDS:
 			if field in data:
 				self.set(field, data[field])
 		if "client_scripts" in data:
 			self.set(
 				"client_scripts",
-				[{"builder_script": s.get("builder_script")} for s in (data.get("client_scripts") or [])],
+				[{"builder_script": s.get("builder_script")} for s in data["client_scripts"]],
 			)
-		self.save()
-		if shared == "all_pages":
-			PageVersionRestore(self.name, data).restore_for_all_pages()
-		elif snap.snapshot_type == "AI":
-			# an AI revert also undoes the turn's edits to the content of shared scripts
-			restore_scripts(get_pinned_scripts(data))
-		return {"draft_blocks": blocks, "warnings": collect_restore_warnings(blocks)}
+
+	def unlink_deleted_scripts(self) -> list[str]:
+		names = [row.builder_script for row in self.client_scripts]
+		existing = (
+			set(frappe.get_all("Builder Client Script", {"name": ["in", names]}, pluck="name"))
+			if names
+			else set()
+		)
+		self.set("client_scripts", [{"builder_script": name} for name in names if name in existing])
+		return [
+			frappe._("Script {0} was deleted, so the page no longer uses it").format(name)
+			for name in names
+			if name not in existing
+		]
 
 	@frappe.whitelist()
 	def remove_page_overrides(self):
-		"""Use the shared tokens again, in place of the copies that a page-only restore linked."""
-		self.draft_blocks, copies = link_original_tokens(self.draft_blocks or self.blocks)
+		"""Use the shared tokens and scripts again, in place of the copies that a page-only restore linked."""
+		self.draft_blocks, token_copies = link_original_tokens(self.draft_blocks or self.blocks)
+		script_copies = link_original_scripts(self)
 		self.save()
-		delete_unused_token_copies(copies)
+		delete_unused_token_copies(token_copies)
+		delete_unlinked_copies(script_copies)
 		return self.draft_blocks
 
 	@frappe.whitelist()

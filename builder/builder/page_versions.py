@@ -40,7 +40,8 @@ PAGE_VERSION_FIELDS = [
 	"body_html",
 ]
 TOKEN_VERSION_FIELDS = ["token_name", "type", "value", "dark_value", "group"]
-SCRIPT_VERSION_FIELDS = ["script", "script_type"]
+# owner_page and copy_of keep a page-only copy hidden when a restore brings it back
+SCRIPT_VERSION_FIELDS = ["script", "script_type", "owner_page", "copy_of"]
 # Tokens that only a component uses are in its blocks, not the page's: a page restore cannot change them
 TOKEN_REFERENCE = re.compile(r"var\(--([\w-]+)")
 # Only page versions pin token and script versions
