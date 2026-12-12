@@ -1,6 +1,6 @@
 ---
 name: frappe-builder
-description: Manage a website built with Frappe Builder on a Frappe site from outside the editor. Use to create or edit Builder pages, build or change Builder components (props, scripts, data), retheme a site, build data-driven or dynamic-route pages from the site's DocTypes, make forms that save, add page scripts, or publish, when the site runs the Builder app.
+description: Manage a Frappe Builder website from outside the editor when the site runs the Builder app. Use to create, edit or publish Builder pages and components, retheme, add data-driven or dynamic-route pages, forms and page scripts.
 ---
 
 # Frappe Builder
