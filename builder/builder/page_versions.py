@@ -18,6 +18,7 @@ import frappe
 from builder.builder.component_versions import pin_components_in_page_data
 from builder.builder.doctype.builder_snapshot.builder_snapshot import (
 	ensure_snapshot,
+	get_pinned_snapshots,
 	get_snapshot_data,
 	take_snapshot,
 )
@@ -42,6 +43,8 @@ TOKEN_VERSION_FIELDS = ["token_name", "type", "value", "dark_value", "group"]
 SCRIPT_VERSION_FIELDS = ["script", "script_type"]
 # Tokens that only a component uses are in its blocks, not the page's: a page restore cannot change them
 TOKEN_REFERENCE = re.compile(r"var\(--([\w-]+)")
+# Only page versions pin token and script versions
+DEPENDENCY_VERSION_PINNED_IN = (("Builder Snapshot", "data"),)
 
 
 def save_page_version(page_name: str, snapshot_type: str, label=None) -> str | None:
@@ -105,6 +108,31 @@ def pin_page_version_data(data: dict) -> dict:
 
 def pin_versions(doctype: str, documents: dict, snapshot_type: str) -> dict:
 	return {name: ensure_snapshot(doctype, name, values, snapshot_type) for name, values in documents.items()}
+
+
+def delete_unpinned_versions(data: dict) -> None:
+	"""After a page version is deleted, delete each dependency version that no page version pins.
+
+	The latest version of each document stays, because the next page version reuses it."""
+	pins = data.get("_dependencies") or {}
+	names = [*(pins.get("tokens") or {}).values(), *(pins.get("scripts") or {}).values()]
+	if not names:
+		return
+	names = frappe.get_all("Builder Snapshot", filters={"name": ["in", names]}, pluck="name")
+	pinned = get_pinned_snapshots(names, DEPENDENCY_VERSION_PINNED_IN)
+	for name in names:
+		if name not in pinned and not is_latest_snapshot(name):
+			frappe.delete_doc("Builder Snapshot", name, ignore_permissions=True)
+
+
+def is_latest_snapshot(name: str) -> bool:
+	snapshot = frappe.db.get_value(
+		"Builder Snapshot", name, ["reference_doctype", "reference_name", "snapshot_type"], as_dict=True
+	)
+	latest = frappe.get_all(
+		"Builder Snapshot", filters=snapshot, order_by="creation desc", limit=1, pluck="name"
+	)
+	return latest == [name]
 
 
 def get_pinned_scripts(data: dict) -> dict:
