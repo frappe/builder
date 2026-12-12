@@ -10,6 +10,7 @@ from builder.ai.llm import (
 	Effort,
 	complete_with_tools,
 	is_retryable,
+	litellm_model,
 	loads_tolerant,
 	patch_messages_for_provider,
 	patch_params_for_provider,
@@ -172,6 +173,24 @@ class TestProviderTuning(UnitTestCase):
 
 	def test_leaves_other_temperatures_alone(self):
 		self.assertEqual(patch_params_for_provider(GPT, {"temperature": 0.7})["temperature"], 0.7)
+
+	def test_drops_temperature_on_openais_own_api(self):
+		params = patch_params_for_provider(
+			"openai/responses/gpt-6-luna", {"temperature": 0.7, "max_tokens": 9}
+		)
+		self.assertEqual(params, {"max_tokens": 9})
+
+	def test_hands_openai_the_effort_where_litellm_keeps_it(self):
+		params = patch_params_for_provider("openai/responses/gpt-6-luna", {"reasoning_effort": "high"})
+		self.assertEqual(params, {"extra_body": {"reasoning_effort": "high"}})
+
+	def test_sends_openais_own_models_through_responses(self):
+		self.assertEqual(litellm_model("openai", "gpt-6-luna", {}), "openai/responses/gpt-6-luna")
+
+	def test_leaves_gateways_and_openrouter_on_chat_completions(self):
+		gateway = {"api_base": "https://gateway.example.com/v1"}
+		self.assertEqual(litellm_model("openai", "llama-4", gateway), "openai/llama-4")
+		self.assertEqual(litellm_model("openrouter", "openai/gpt-6-luna", {}), "openrouter/openai/gpt-6-luna")
 
 	def test_asks_adaptive_claude_for_a_thinking_summary(self):
 		params = patch_params_for_provider("anthropic/claude-opus-4-6", {"reasoning_effort": "high"})

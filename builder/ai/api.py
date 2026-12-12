@@ -708,7 +708,8 @@ def test_api_key(provider: str | None = None, api_key: str | None = None):
 			model=call_model,
 			**overrides,
 			messages=[{"role": "user", "content": "Say 'OK' if you can read this"}],
-			max_tokens=10,
+			# the Responses API, which OpenAI's own models go through, refuses fewer than 16
+			max_tokens=16,
 			api_key=typed_key or routed_key,
 			drop_params=True,
 		)
