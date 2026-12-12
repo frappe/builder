@@ -128,11 +128,15 @@ export function useCommandMenu(prompt: Ref<string>) {
 
 	async function enter() {
 		stopLevel?.();
-		prompt.value = level.value?.query ?? "";
+		const entered = level.value;
+		prompt.value = entered?.query ?? "";
 		activeIndex.value = 0;
-		setNote(level.value?.note ?? "");
-		stopLevel = level.value?.start?.(menu);
+		setNote(entered?.note ?? "");
+		stopLevel = entered?.start?.(menu);
 		await reload();
+		// a list opens on its current choice, like the model in use
+		const current = visibleItems.value.findIndex((item) => item.selected);
+		if (level.value === entered && current > 0) activeIndex.value = current;
 	}
 
 	async function reload() {
