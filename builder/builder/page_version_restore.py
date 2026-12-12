@@ -12,12 +12,14 @@ from functools import cached_property
 import frappe
 
 from builder.builder.doctype.builder_snapshot.builder_snapshot import get_snapshot_data
+from builder.builder.doctype.builder_token.builder_token import get_token_css_value
 from builder.builder.page_versions import (
 	SCRIPT_VERSION_FIELDS,
 	get_script_data,
 	get_tokens_data,
 	restore_scripts,
 )
+from builder.utils import compact_json
 
 RESTORED_TOKEN_GROUP = "Restored"
 
@@ -35,14 +37,32 @@ class PageVersionRestore:
 		return [*self.get_token_changes(), *self.get_script_changes()]
 
 	def get_token_changes(self) -> list[dict]:
-		live = get_tokens_data(list(self.tokens))
 		return [
 			self.make_change(
-				"token", name, token["token_name"], live.get(name), token, self.count_pages(f"--{name}")
+				"token",
+				name,
+				token["token_name"],
+				self.live_tokens.get(name),
+				token,
+				self.count_pages(f"--{name}"),
 			)
-			for name, token in self.tokens.items()
-			if live.get(name) != token
+			for name, token in self.changed_tokens.items()
 		]
+
+	@cached_property
+	def changed_tokens(self) -> dict:
+		"""The version's state of each pinned token whose live state differs."""
+		if not self.pins:
+			return {}
+		return {name: token for name, token in self.tokens.items() if self.live_tokens.get(name) != token}
+
+	@property
+	def token_overrides(self) -> dict:
+		"""Root block styles that give the page the version's value of each changed token."""
+		return {
+			f"--{name}": get_token_css_value(token["value"], token["dark_value"])
+			for name, token in self.changed_tokens.items()
+		}
 
 	def get_script_changes(self) -> list[dict]:
 		changes = []
@@ -86,6 +106,10 @@ class PageVersionRestore:
 		return {name: get_snapshot_data(version) for name, version in self.pins["tokens"].items()}
 
 	@cached_property
+	def live_tokens(self) -> dict:
+		return get_tokens_data(list(self.tokens))
+
+	@cached_property
 	def scripts(self) -> dict:
 		return {name: get_snapshot_data(version) for name, version in self.pins["scripts"].items()}
 
@@ -112,6 +136,11 @@ class PageVersionRestore:
 		elif page.draft_blocks:
 			copy = get_token_copy(change["name"], change["version"])
 			page.draft_blocks = relink_token(page.draft_blocks, change["name"], copy)
+
+	def add_token_overrides(self, blocks: str) -> str:
+		"""Set the version's value of each changed token on the root block, for a preview that writes nothing."""
+		overrides = self.token_overrides
+		return update_root_styles(blocks, lambda styles: styles.update(overrides))
 
 	def restore_script_for_this_page(self, change: dict) -> str:
 		if change["live"] is None or not change["other_pages"]:
@@ -162,6 +191,12 @@ def delete_unlinked_copies(names: list[str]) -> None:
 	for name in names:
 		if not frappe.db.exists("Builder Page Client Script", {"builder_script": name}):
 			frappe.delete_doc("Builder Client Script", name, ignore_permissions=True)
+
+
+def update_root_styles(blocks: str, update) -> str:
+	parsed = frappe.parse_json(blocks)
+	update(parsed[0].setdefault("baseStyles", {}))
+	return compact_json(parsed)
 
 
 def get_token_copy(original: str, token: dict) -> str:

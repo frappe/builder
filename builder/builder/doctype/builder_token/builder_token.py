@@ -99,6 +99,12 @@ def get_css_variables():
 	return css_variables, dark_mode_css_variables
 
 
+def get_token_css_value(value: str, dark_value: str | None) -> str:
+	if dark_value and dark_value != value:
+		return f"light-dark({value}, {dark_value})"
+	return value
+
+
 def get_variables_css() -> str:
 	"""Render the CSS variables as an inline `:root {...}` rule.
 
@@ -110,13 +116,10 @@ def get_variables_css() -> str:
 	if not css_variables:
 		return ""
 
-	declarations = []
-	for key, value in css_variables.items():
-		dark_value = (dark_mode_css_variables or {}).get(key)
-		if dark_value is not None and dark_value != value:
-			declarations.append(f"{key}: light-dark({value}, {dark_value});")
-		else:
-			declarations.append(f"{key}: {value};")
+	declarations = [
+		f"{key}: {get_token_css_value(value, (dark_mode_css_variables or {}).get(key))};"
+		for key, value in css_variables.items()
+	]
 
 	return ":root {\n" + "\n".join(declarations) + "\n}"
 
