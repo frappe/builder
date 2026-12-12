@@ -5,18 +5,41 @@ from frappe import _
 
 from builder.ai import locks
 from builder.ai.attachments import TurnImages
+from builder.ai.documents import TurnDocuments
 
 # How far back to look for a session worth reopening. Deep enough to see past a
 # run of empty "New chat" sessions, shallow enough to stay one small query.
 RECENT_SESSION_SCAN = 20
 
+# A chat's home is the place it lives, as "<kind>:<name>" or a bare "<kind>". Builder has
+# the "page" and "dashboard" kinds. A plugin's kind is its name, as "<publisher>/<plugin>".
+PAGE_KIND = "page"
+
+
+def home_kind(home: str) -> str:
+	return home.partition(":")[0]
+
+
+def page_home(page_id: str) -> str:
+	return f"{PAGE_KIND}:{page_id}"
+
+
+def page_of(home: str | None) -> str | None:
+	"""The page a home is on, or None for a home of another kind."""
+	kind, _, name = (home or "").partition(":")
+	return name if kind == PAGE_KIND else None
+
 
 class AISession:
 	DOCTYPE = "Builder AI Session"
 	MESSAGE_DOCTYPE = "Builder AI Message"
-	PAGE_DOCTYPE = "Builder AI Session Page"
 	CONTEXT_WINDOW = 10  # how many prior turns to feed back to the model
-	IMAGE_REPLAY_LIMIT = 8  # newest attached images re-shown to a vision model
+	# Newest attached images re-shown to a vision model: a message's twelve images, so "like the tenth
+	# one" still works on the next turn.
+	IMAGE_REPLAY_LIMIT = 12
+	# Characters of the newest attached documents' text re-shown to every model: one or two documents
+	# whole (about 10k tokens), the rest by their label alone.
+	DOCUMENT_REPLAY_CHARS = 40_000
 
 	def __init__(self, doc):
 		self._doc = doc
@@ -48,20 +71,16 @@ class AISession:
 		return next((name for name in recent if name in spoken), recent[0])
 
 	@classmethod
-	def on_page(cls, page_id: str, user: str | None = None) -> dict:
-		"""Filters for a user's chats on a page: one is on every page it was used on
-		or changed, not only the one it started on."""
-		user = user or frappe.session.user
-		listed = frappe.get_all(
-			cls.PAGE_DOCTYPE, {"page": page_id, "parenttype": cls.DOCTYPE}, pluck="parent"
-		)
-		started = frappe.get_all(cls.DOCTYPE, {"page": page_id, "session_user": user}, pluck="name")
-		return {"name": ["in", list({*listed, *started}) or [""]], "session_user": user}
+	def can_open(cls, session_id: str) -> bool:
+		"""A user's chats are global: each one opens from any home."""
+		return frappe.db.get_value(cls.DOCTYPE, session_id, "session_user") == frappe.session.user
 
 	@classmethod
-	def can_open(cls, session_id: str, page_id: str) -> bool:
-		doc = frappe.db.exists(cls.DOCTYPE, session_id) and frappe.get_doc(cls.DOCTYPE, session_id)
-		return bool(doc) and doc.session_user == frappe.session.user and cls(doc).touches(page_id)
+	def delete_home(cls, home: str) -> None:
+		"""Every user's chats that live at the home go. A chat that went on elsewhere lives
+		there now, and stays."""
+		for session in frappe.get_all(cls.DOCTYPE, {"home": home}, pluck="name"):
+			frappe.delete_doc(cls.DOCTYPE, session, ignore_missing=True, ignore_permissions=True)
 
 	@classmethod
 	def create(cls, values: dict, model: str | None = None):
@@ -79,17 +98,14 @@ class AISession:
 		return cls(doc)
 
 	@classmethod
-	def get(cls, session_id: str, page_id: str | None = None, user: str | None = None):
+	def get(cls, session_id: str, user: str | None = None):
 		user = user or frappe.session.user
 		if not frappe.db.exists(cls.DOCTYPE, session_id):
 			frappe.throw(_("AI session not found"))
 		doc = frappe.get_doc(cls.DOCTYPE, session_id)
 		if doc.session_user != user:
 			frappe.throw(_("You do not have access to this AI session"))
-		session = cls(doc)
-		if page_id and not session.touches(page_id):
-			frappe.throw(_("AI session does not belong to this page"))
-		return session
+		return cls(doc)
 
 	@classmethod
 	def try_append_message(cls, session_id: str | None, role: str, content: str, **kwargs) -> str | None:
@@ -112,29 +128,20 @@ class AISession:
 		return self._doc.name
 
 	@property
-	def page(self):
-		return self._doc.page
+	def home(self) -> str:
+		return self._doc.home
 
-	def touches(self, page_id: str) -> bool:
-		return self._doc.page == page_id or self.lists(page_id)
+	@property
+	def page(self) -> str | None:
+		return page_of(self._doc.home)
 
-	def lists(self, page_id: str) -> bool:
-		return any(row.page == page_id for row in self._doc.pages)
-
-	def add_pages(self, *page_ids: str) -> None:
-		"""Record pages this chat changed or was used on, so each of them lists it."""
-		for page_id in dict.fromkeys(page for page in page_ids if page):
-			if not self.lists(page_id):
-				self._doc.append("pages", {"page": page_id}).db_insert()
-
-	def move_to(self, page_id: str) -> None:
-		"""The chat goes on from another page: it lives there now, and both pages list it.
-		Its page is where the server's own turns (a build, a resume) report back."""
-		if not page_id or self._doc.page == page_id:
+	def move_to(self, home: str) -> None:
+		"""The chat goes on from another place, and lives there now. Its home is where the
+		server's own turns (a build, a resume) report, and which screen opens it first."""
+		if self._doc.home == home:
 			return
-		self.add_pages(self._doc.page, page_id)
-		self._doc.page = page_id
-		frappe.db.set_value(self.DOCTYPE, self._doc.name, "page", page_id, update_modified=False)
+		self._doc.home = home
+		frappe.db.set_value(self.DOCTYPE, self._doc.name, "home", home, update_modified=False)
 
 	@property
 	def selected_model(self):
@@ -196,11 +203,28 @@ class AISession:
 		)
 		return cls.load_metadata(metadata_json)
 
+	@classmethod
+	def last_working_page(cls, session_id: str | None) -> dict | None:
+		"""The page the latest reply of a dashboard chat worked on, if any."""
+		if not session_id:
+			return None
+		metadata_json = frappe.db.get_value(
+			cls.MESSAGE_DOCTYPE,
+			{"session": session_id, "role": "assistant"},
+			"metadata_json",
+			order_by="creation desc",
+		)
+		return cls.load_metadata(metadata_json).get("workingPage")
+
 	@staticmethod
 	def row_to_message(row: dict) -> dict:
 		"""Reshape a Builder AI Message DB row into the ChatMessage dict shape
 		the frontend renders."""
 		metadata = AISession.load_metadata(row.get("metadata_json"))
+		# a document's text is for the model's replay; the chat shows its chip
+		for document in metadata.get("attachedDocuments") or []:
+			if isinstance(document, dict):
+				document.pop("text", None)
 		# `status` lives in its own column for queryability; surface it in the
 		# returned metadata dict so callers see the same shape as before.
 		if row.get("status"):
@@ -250,7 +274,8 @@ class AISession:
 
 		With include_images (vision consumers only), the newest attached images
 		ride their user turns again: a reference design pasted turns ago must
-		stay visible to the model — the message text alone loses it."""
+		stay visible to the model — the message text alone loses it. Attached
+		documents ride theirs for every model, within a budget of their own."""
 		# Fetch one extra (the current user message) and drop it.
 		rows = frappe.db.get_all(
 			self.MESSAGE_DOCTYPE,
@@ -262,6 +287,7 @@ class AISession:
 		# Skip the most recent row (current user msg) and reverse to chrono order.
 		history = list(reversed(rows[1:])) if rows else []
 		replay_images = self.images_to_replay(history) if include_images else {}
+		replay_documents = self.documents_to_replay(history)
 		out: list[dict] = []
 		for i, r in enumerate(history):
 			content = (r.get("content") or "").strip()
@@ -282,7 +308,8 @@ class AISession:
 				content = self.sources_context_content(content, r.get("metadata_json"))
 			if role == "user":
 				content = self.sent_from(content, r.get("metadata_json"))
-			if i in replay_images and (parts := replay_images[i].parts()):
+			parts = replay_documents.get(i, []) + (replay_images[i].parts() if i in replay_images else [])
+			if parts:
 				out.append({"role": role, "content": [{"type": "text", "text": content}, *parts]})
 				continue
 			out.append({"role": role, "content": content})
@@ -303,10 +330,24 @@ class AISession:
 				budget -= len(picked[i])
 		return picked
 
+	def documents_to_replay(self, history: list[dict]) -> dict[int, list[dict]]:
+		"""The newest user turns' documents as content parts, by row index: their text while
+		DOCUMENT_REPLAY_CHARS lasts, newest first, and past it their labels, so the model still
+		knows they were sent and where they are saved."""
+		picked: dict[int, list[dict]] = {}
+		budget = self.DOCUMENT_REPLAY_CHARS
+		for i in range(len(history) - 1, -1, -1):
+			if history[i].get("role") != "user":
+				continue
+			if documents := TurnDocuments.from_metadata(self.load_metadata(history[i].get("metadata_json"))):
+				picked[i] = documents.parts(budget)
+				budget -= min(budget, documents.chars())
+		return picked
+
 	def sent_from(self, content: str, metadata_json: str | None) -> str:
 		"""A message sent from another page says so: its "this page" meant that one."""
 		page = self.load_metadata(metadata_json).get("page") or {}
-		if not page.get("page_id") or page["page_id"] == self._doc.page:
+		if not page.get("page_id") or page["page_id"] == self.page:
 			return content
 		return f"[Sent from the page '{page.get('title')}' ({page.get('route')}), id {page['page_id']}]\n{content}"
 
@@ -422,9 +463,26 @@ class AISession:
 		when another turn is still running."""
 		return locks.acquire(locks.session_key(session_id), ttl)
 
-	@staticmethod
-	def end_run(session_id: str, token: str | None) -> None:
+	@classmethod
+	def end_run(cls, session_id: str, token: str | None) -> None:
+		frappe.cache.delete_value(cls.live_turn_key(session_id))
 		locks.release(locks.session_key(session_id), token)
+
+	# --- the live turn (the running turn so far, for a chat that reloads) ---
+
+	@staticmethod
+	def live_turn_key(session_id: str) -> str:
+		return f"builder_ai_live_turn:{session_id}"
+
+	@classmethod
+	def save_live_turn(cls, session_id: str, turn: dict) -> None:
+		frappe.cache.set_value(cls.live_turn_key(session_id), turn, expires_in_sec=locks.SESSION_LOCK_TTL)
+
+	@classmethod
+	def live_turn(cls, session_id: str) -> dict:
+		"""The running turn so far: {"steps": [...], "text": "..."}. Written by the job and
+		read by a web request, so skip the per-request local cache."""
+		return frappe.cache.get_value(cls.live_turn_key(session_id), use_local_cache=False) or {}
 
 	@classmethod
 	def is_session_running(cls, session_id: str) -> bool:

@@ -17,6 +17,7 @@ from builder.ai import locks
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.selectors import walk_blocks
 from builder.ai.agent.tree import WorkingTree, insert_child
+from builder.ai.public_files import publish_attachments
 
 # Change lines a page shows on the card before the rest fold into "+N more".
 MAX_CHANGE_LINES = 6
@@ -97,7 +98,8 @@ class OtherPageEdit:
 		from builder.ai.page_writer import load_page_root
 
 		self.page = page_row(page_id)
-		self.tree = WorkingTree(load_page_root(page_id))
+		# Nothing is published for an edit the user may still turn down; replay publishes on their OK.
+		self.tree = WorkingTree(load_page_root(page_id), publishes=False)
 		self.ops: list[dict] = []
 		self.changes: list[str] = []
 
@@ -228,9 +230,9 @@ def replay(tree: WorkingTree, ops: list[dict]) -> str:
 			parent = tree.resolve(args.get("parent_block_id"))
 			if parent is None:
 				return "the block it adds into is gone"
-			insert_child(
-				parent, copy.deepcopy(args["block_json"]), args.get("after_block_id"), args.get("index")
-			)
+			# goes in as it was expanded, past tree.apply, so its attachments are published here
+			block = publish_attachments(copy.deepcopy(args["block_json"]))
+			insert_child(parent, block, args.get("after_block_id"), args.get("index"))
 			continue
 		result = tree.apply(op["tool_name"], copy.deepcopy(args))
 		if result.startswith("FAILED") or "NOT FOUND" in result:
@@ -336,9 +338,10 @@ def sync_open_editors(page_id: str, root: dict) -> None:
 	"""An editor with this page open mirrors it, so its autosave can't write its
 	older copy back over the change."""
 	from builder.ai.agent.events import EVENT_PREFIX
+	from builder.ai.session import page_home
 
 	frappe.publish_realtime(
-		f"{EVENT_PREFIX}_tool_batch_{page_id}",
+		f"{EVENT_PREFIX}_tool_batch_{page_home(page_id)}",
 		{"page_id": page_id, "operations": [{"tool_name": "set_page_blocks", "args": {"blocks": root}}]},
 		user=frappe.session.user,
 		after_commit=True,

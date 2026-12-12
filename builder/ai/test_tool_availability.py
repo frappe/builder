@@ -1,14 +1,18 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
+from builder.ai.session import page_home
 
 
-def turn(model="openrouter/test-model"):
-	return SimpleNamespace(loop_model=model, model=model, api_key="key")
+def turn(model="openrouter/test-model", page_id="page-x"):
+	"""A turn on a page, or with no page, a dashboard turn."""
+	workspace = PageWorkspace(page_home(page_id) if page_id else "dashboard")
+	return SimpleNamespace(loop_model=model, model=model, api_key="key", workspace=workspace)
 
 
 def offered(ctx, skills=("forms-and-data",)):
@@ -16,7 +20,7 @@ def offered(ctx, skills=("forms-and-data",)):
 	return {s["function"]["name"] for s in registry.schemas(set(skills), registry.unavailable(ctx))}
 
 
-class TestToolAvailability(FrappeTestCase):
+class TestToolAvailability(UnitTestCase):
 	def test_research_needs_an_openrouter_model(self):
 		self.assertIn("research", offered(turn()))
 		self.assertNotIn("research", offered(turn("codex/gpt-x")))
@@ -29,6 +33,19 @@ class TestToolAvailability(FrappeTestCase):
 		self.assertNotIn("connect_form", tools)
 		self.assertIn("write_page_data_script", tools)
 
+	def test_a_chat_with_no_page_gets_no_canvas_tools(self):
+		tools = offered(turn(page_id=None))
+
+		self.assertIn("generate_page", offered(turn()))
+		self.assertNotIn("generate_page", tools)
+		self.assertNotIn("edit_page", tools)
+		self.assertIn("create_page", tools)
+		self.assertIn("edit_other_page", tools)
+
+	def test_only_a_dashboard_chat_takes_a_working_page(self):
+		self.assertIn("work_on_page", offered(turn(page_id=None)))
+		self.assertNotIn("work_on_page", offered(turn()))
+
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.unavailable_tools = frozenset({"research"})
@@ -38,7 +55,7 @@ class TestToolAvailability(FrappeTestCase):
 		self.assertTrue(out.startswith("FAILED: research isn't available"), out)
 
 
-class TestAppTools(FrappeTestCase):
+class TestAppTools(UnitTestCase):
 	"""An app gives Bob its own tools through the builder_agent_tools hook."""
 
 	def test_an_app_gives_bob_tools_through_the_hook(self):

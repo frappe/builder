@@ -25,16 +25,15 @@ from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS
 from builder.ai.agent.events import TurnEvents
-from builder.ai.agent.page.context import PageContext
-from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
-from builder.ai.agent.workspace import Card, TurnBlocked
-from builder.ai.attachments import TurnImages
+from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
+from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
+from builder.ai.documents import TurnDocuments
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 from builder.ai.skills import Skills
 
 logger = frappe.logger("builder.ai.agent.loop")
@@ -158,12 +157,11 @@ class AgentRunner:
 		api_key: str,
 		*,
 		user: str | None = None,
-		page_id: str | None = None,
-		open_page_id: str | None = None,
-		next_builds: list[dict] | None = None,
+		workspace: Workspace | None = None,
 		session_id: str | None = None,
 		selected_block_ids: list[str] | None = None,
 		images: list[dict] | None = None,
+		documents: list[dict] | None = None,
 		canvas_theme: str | None = None,
 		effort: str | None = None,
 		registry: ToolRegistry | None = None,
@@ -173,19 +171,20 @@ class AgentRunner:
 		self.model = model
 		self.api_key = api_key
 		self.user = user or frappe.session.user
-		self.workspace = PageWorkspace(page_id, open_page_id, next_builds) if page_id else None
+		self.workspace = workspace
 		self.session_id = session_id
 		self.events = TurnEvents(
 			self.user,
 			session_id,
-			open_page_id or page_id,
-			self.workspace.event_tags if self.workspace else None,
+			workspace.channel if workspace else None,
+			workspace.event_tags if workspace else None,
 		)
 		self.context_providers = (
-			(PageContext(self.workspace), *CONTEXT_PROVIDERS) if self.workspace else CONTEXT_PROVIDERS
+			(*workspace.context_providers, *CONTEXT_PROVIDERS) if workspace else CONTEXT_PROVIDERS
 		)
 		self.selected_block_ids = selected_block_ids or []
 		self.images = TurnImages.from_payload(images)
+		self.documents = TurnDocuments.from_payload(documents)
 		self.canvas_theme = canvas_theme
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
@@ -315,10 +314,6 @@ class AgentRunner:
 			time.sleep(step)
 			waited += step
 
-	@property
-	def page_id(self) -> str | None:
-		return self.workspace.page_id if self.workspace else None
-
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
 		"""The cache-read slice of prompt tokens, across provider shapes: OpenAI/litellm
@@ -385,12 +380,6 @@ class AgentRunner:
 				metadata={"status": "pending_action", **card.metadata},
 			)
 
-	def build_skill_context(self) -> str:
-		"""Include the build guide when the model asks to inspect an empty page."""
-		if not self.workspace or (self.workspace.root and self.workspace.root.get("children")):
-			return ""
-		return self.attach_skill("new-page", "For building on this empty page")
-
 	def attach_skill(self, name: str, reason: str) -> str:
 		"""A skill the open page's state calls for, put in context before the model asks."""
 		if name in self.attached_skills:
@@ -436,8 +425,11 @@ class AgentRunner:
 			if (addon := provider.user_prompt_addon(self))
 		)
 		user_text += self.images.brief_note()
-		if image_parts := self.images.parts():
-			messages.append({"role": "user", "content": [{"type": "text", "text": user_text}, *image_parts]})
+		if self.images.file_urls() or self.documents.file_urls():
+			user_text += PLACING_NOTE
+		# a document's text reaches every model; images only reach a vision one (api.run refuses the rest)
+		if parts := self.documents.parts() + self.images.parts():
+			messages.append({"role": "user", "content": [{"type": "text", "text": user_text}, *parts]})
 		else:
 			messages.append({"role": "user", "content": user_text})
 		self.prompt_index = len(messages) - 1
@@ -556,8 +548,7 @@ class AgentRunner:
 				content = getattr(delta, "content", None)
 				tool_calls = getattr(delta, "tool_calls", None)
 				if reasoning := getattr(delta, "reasoning_content", None):
-					thinking["text"] = (thinking.get("text") or "") + reasoning
-					self.events.emit("stream", chunk=reasoning, kind="reasoning")
+					self.events.stream_reasoning(thinking, reasoning)
 				if thinking_since is not None and (content or tool_calls):
 					self.events.finish_step(thinking, started=thinking_since)
 					thinking_since = None
@@ -843,12 +834,13 @@ class AgentRunner:
 	def emit_cancelled(self) -> None:
 		msg = "Stopped. Kept what was built so far." if self.applied_operations else "Cancelled."
 		msg, metadata, card = self.workspace_reply(msg, "cancelled")
+		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			msg,
 			message_type="status",
-			metadata={"status": "cancelled", **metadata},
+			metadata={"status": "cancelled", **metadata, **self.events.timeline_metadata},
 		)
 		self.post_card(card)
 		self.events.emit("complete", message=msg, after_commit=True)
@@ -856,12 +848,13 @@ class AgentRunner:
 	def fail_turn(self, message: str) -> None:
 		"""End the turn with a persisted error message + error event."""
 		message, metadata, card = self.workspace_reply(message, "error")
+		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
 			"assistant",
 			message,
 			message_type="status",
-			metadata={"status": "error", **metadata},
+			metadata={"status": "error", **metadata, **self.events.timeline_metadata},
 		)
 		self.post_card(card)
 		self.events.emit("error", message=message, after_commit=True)
@@ -872,7 +865,7 @@ class AgentRunner:
 		AISession.clear_notes(self.session_id)
 		started = time.monotonic()
 		logger.info(
-			f"AgentRunner.run: page_id={self.page_id}, model={self.model}, "
+			f"AgentRunner.run: home={self.workspace and self.workspace.home}, model={self.model}, "
 			f"session_id={self.session_id}, user={self.user}"
 		)
 
@@ -1074,7 +1067,7 @@ class AgentRunner:
 		# The final round's words already reached the chat as they were written. Only
 		# say it again when it is NOT what the user is looking at — a synthesised
 		# summary, or one of the guards above having replaced what the model wrote.
-		if summary_text != next_steps.split(self.events.live_text)[0]:
+		if summary_text != next_steps.split(self.events.raw_text)[0]:
 			self.events.emit("stream", chunk=summary_text, replace=True)
 
 		# Hit the round cap or the time budget → the work is INCOMPLETE. Say so, so a big
@@ -1088,10 +1081,10 @@ class AgentRunner:
 
 		elapsed_ms = round((time.monotonic() - started) * 1000)
 		logger.info(
-			"AI turn done | page=%s rounds=%d llm_calls=%d prompt_tokens=%d "
+			"AI turn done | home=%s rounds=%d llm_calls=%d prompt_tokens=%d "
 			"cached_tokens=%d completion_tokens=%d total_tokens=%d tool_failures=%d "
 			"stream_retries=%d elapsed_ms=%d stop=%s",
-			self.page_id,
+			self.workspace and self.workspace.home,
 			len(self.trace),
 			self.usage["calls"],
 			self.usage["prompt_tokens"],
@@ -1211,11 +1204,25 @@ class AgentRunner:
 		return tool.handler(self, op["args"])
 
 
-def run_agent_job(prompt: str, model: str, **kwargs):
+def run_agent_job(
+	prompt: str,
+	model: str,
+	*,
+	home: str | None = None,
+	context: dict | None = None,
+	page_id: str | None = None,
+	next_builds: list[dict] | None = None,
+	**kwargs,
+):
 	# Resolved here so the key never sits in Redis; jobs queued by older code still pass one.
 	kwargs.pop("api_key", None)
 	# ...and jobs queued before a turn could carry several images pass one, by its old names.
 	if image := kwargs.pop("image_url", None):
 		kwargs["images"] = [{"data": image, "url": kwargs.get("image_file_url") or ""}]
 	kwargs.pop("image_file_url", None)
-	AgentRunner(prompt, model, llm.resolve_api_key(model), **kwargs).run()
+	# ...and jobs queued before chats had homes name the open page.
+	home = home or page_home(kwargs.pop("open_page_id", None) or page_id)
+	# The queue carries ids. The workspace reads the database, so the job builds it.
+	page_work = {"page_id": page_id, "next_builds": next_builds} if page_id else {}
+	workspace = get_workspace_class(home)(home, context=context, **page_work)
+	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

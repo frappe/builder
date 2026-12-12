@@ -1,17 +1,18 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.data import write_page_data_script
 
 
 class Ctx:
 	def __init__(self, page_id):
-		self.page_id = page_id
+		self.workspace = SimpleNamespace(page_id=page_id)
 
 
-class TestWriteDataScript(FrappeTestCase):
+class TestWriteDataScript(IntegrationTestCase):
 	def setUp(self):
 		self.page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Data Script Page"}).insert()
 		self.ctx = Ctx(self.page.name)
@@ -65,7 +66,7 @@ class TestWriteDataScript(FrappeTestCase):
 		self.assertFalse(self.write(script, True).startswith("FAILED"))
 
 
-class TestDataScriptTrial(FrappeTestCase):
+class TestDataScriptTrial(IntegrationTestCase):
 	"""The script runs once before it saves, so a broken one never reaches the published page."""
 
 	def setUp(self):

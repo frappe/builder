@@ -3,17 +3,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
 from builder.ai.agent.tools.settings import emit_refetch
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 
 
 def make_page(title: str, route: str, children: list, folder: str = "") -> str:
@@ -71,7 +72,7 @@ class ScriptedModel:
 		return iter([chunk(tool_calls=calls, finish_reason="tool_calls")])
 
 
-class TestPageChanges(FrappeTestCase):
+class TestPageChanges(IntegrationTestCase):
 	def setUp(self):
 		self.open_page = make_page("Home", "mp-home", [heading("homehead1", "Welcome")], folder="")
 		self.other = make_page(
@@ -179,25 +180,27 @@ class TestPageChanges(FrappeTestCase):
 		self.assertIn("taken meanwhile", results[0]["detail"])
 
 
-class TestPageChangesInATurn(FrappeTestCase):
-	"""A turn checkpoints (commits) as it goes, so its pages outlive the test: every
-	route is unique to the run."""
+class TestPageChangesInATurn(IntegrationTestCase):
+	"""A turn commits every round (AgentRunner.checkpoint). The commit is patched out so the
+	class rollback removes what the turns write; until then rows stay, so routes are unique."""
 
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		self.tag = frappe.generate_hash(length=6)
 		self.open_page = make_page("Home", f"mpt-home-{self.tag}", [heading("homehead2", "Welcome")])
 		self.other = make_page("About", f"mpt-about-{self.tag}", [heading("abouthead2", "About us")])
-		self.session_id = AISession.create({"page": self.open_page}).name
+		self.session_id = AISession.create({"home": page_home(self.open_page)}).name
 		self.events = []
 
-	def run_turn(self, *rounds, **runner_kwargs):
+	def run_turn(self, *rounds, next_builds=None, home=None):
 		runner = AgentRunner(
 			"change the about page",
 			"m",
 			"k",
-			page_id=self.open_page,
+			workspace=PageWorkspace(home or page_home(self.open_page), next_builds=next_builds),
 			session_id=self.session_id,
-			**runner_kwargs,
 		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
 		self.model = ScriptedModel(*rounds)
@@ -251,6 +254,80 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertIn("Change it with edit_page", results[0])
 		self.assertNotIn("kind", self.messages()[-1]["metadata"])
 
+	def test_a_saved_draft_tells_open_views_of_the_page(self):
+		from builder.ai.page_writer import save_draft_blocks
+
+		with patch("frappe.publish_realtime") as publish:
+			save_draft_blocks(self.other, load_page_root(self.other))
+
+		self.assertEqual(publish.call_args.args[0], "list_update")
+		self.assertEqual(publish.call_args.args[1]["name"], self.other)
+		self.assertEqual(publish.call_args.kwargs["doctype"], "Builder Page")
+
+	def chat_in_dashboard(self):
+		self.session_id = AISession.create({"home": "dashboard"}).name
+
+	def run_dashboard_turn(self, *rounds):
+		return self.run_turn(*rounds, home="dashboard")
+
+	def test_a_dashboard_chat_works_on_the_page_it_names(self):
+		self.chat_in_dashboard()
+
+		self.run_dashboard_turn(
+			[("work_on_page", {"page": self.other})],
+			[("edit_page", {"ops": '@abouthead2 "Our story"'})],
+			"Done.",
+		)
+
+		self.assertEqual(texts(self.other)["abouthead2"], "Our story")
+		reply = self.messages()[-1]["metadata"]
+		self.assertEqual((reply["workingPage"]["page_id"], reply["pageId"]), (self.other, self.other))
+		self.assertIn("revertSnapshot", reply)
+		# the chat hears its events in the dashboard, and the page's editors hear the edits
+		channels = {event.rsplit("_", 1)[1] for event, _ in self.events if event.startswith("ai_chat_")}
+		self.assertEqual(channels, {"dashboard", page_home(self.other)})
+
+	def test_a_dashboard_turn_works_on_one_page(self):
+		runner = AgentRunner(
+			"x",
+			"m",
+			"k",
+			workspace=PageWorkspace("dashboard"),
+			session_id=AISession.create({"home": "dashboard"}).name,
+		)
+		self.addCleanup(lambda: runner.workspace.close(runner))
+
+		context = runner.workspace.take(runner, self.other)
+		second = runner.workspace.take(runner, self.open_page)
+
+		self.assertIn(f"id {self.other}", context)
+		self.assertIn("outside the editor", context)
+		self.assertNotIn("generate_page", runner.unavailable_tools)
+		self.assertIn("FAILED", second)
+		self.assertEqual(runner.workspace.page_id, self.other)
+
+	def test_the_next_dashboard_turn_hears_of_the_last_working_page(self):
+		self.chat_in_dashboard()
+		self.run_dashboard_turn([("work_on_page", {"page": self.other})], "Read it.")
+
+		runner = AgentRunner("x", "m", "k", workspace=PageWorkspace("dashboard"), session_id=self.session_id)
+		context = PageContext(runner.workspace).text(runner)
+
+		self.assertIn(f"work_on_page('{self.other}')", context)
+
+	def test_a_page_approved_in_the_dashboard_builds_there(self):
+		self.chat_in_dashboard()
+		runner = AgentRunner("build", "m", "k", workspace=PageWorkspace("dashboard", page_id=self.other))
+
+		self.assertTrue(runner.workspace.off_screen)
+		self.assertEqual(
+			(runner.events.channel, runner.workspace.build_page["page_id"]), ("dashboard", self.other)
+		)
+		self.assertIn(
+			"A new page the user approved. The user is outside the editor",
+			PageContext(runner.workspace).open_page_text(runner),
+		)
+
 	def test_the_editors_changed_blocks_land_on_the_reply_not_the_card(self):
 		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
 
@@ -270,7 +347,9 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertEqual(last["content"], "Cancelled. The changes I prepared for “About” were not applied.")
 
 	def test_a_question_card_waits_until_the_held_edits_are_shown(self):
-		runner = AgentRunner("x", "m", "k", page_id=self.open_page, session_id=self.session_id)
+		runner = AgentRunner(
+			"x", "m", "k", workspace=PageWorkspace(page_home(self.open_page)), session_id=self.session_id
+		)
 		runner.workspace.page_changes.edit(self.other, '@abouthead2 "Our story"', {})
 
 		declined = runner.handle_terminal({"tool_name": "present_ui", "args": {"text": "Which?"}})
@@ -320,14 +399,18 @@ class TestPageChangesInATurn(FrappeTestCase):
 		job = enqueue.call_args.kwargs
 		self.assertTrue(result["resumed"])
 		self.assertEqual(
-			(job["page_id"], job["open_page_id"], job["next_builds"]), (created, self.open_page, [])
+			(job["page_id"], job["home"], job["next_builds"]), (created, page_home(self.open_page), [])
 		)
 		self.assertIn("Open roles", job["prompt"])
 
 	def test_a_build_turn_sends_canvas_events_to_its_own_page(self):
 		new_page = make_page("Careers", f"mpt-built-{self.tag}", [heading("careerhead", "Careers")])
 		runner = AgentRunner(
-			"build", "m", "k", page_id=new_page, open_page_id=self.open_page, session_id=self.session_id
+			"build",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(self.open_page), page_id=new_page),
+			session_id=self.session_id,
 		)
 		with patch(
 			"frappe.publish_realtime", lambda event, message, **kw: self.events.append((event, message))
@@ -339,15 +422,19 @@ class TestPageChangesInATurn(FrappeTestCase):
 		self.assertEqual(
 			[(e, m["page_id"]) for e, m in self.events],
 			[
-				(f"ai_chat_tool_batch_{new_page}", new_page),
-				(f"ai_chat_step_{self.open_page}", self.open_page),
+				(f"ai_chat_tool_batch_page:{new_page}", new_page),
+				(f"ai_chat_step_page:{self.open_page}", self.open_page),
 			],
 		)
 
 	def test_a_build_turn_tells_both_editors_to_refetch(self):
 		new_page = make_page("Careers", f"mpt-refetch-{self.tag}", [heading("careerhead2", "Careers")])
 		runner = AgentRunner(
-			"build", "m", "k", page_id=new_page, open_page_id=self.open_page, session_id=self.session_id
+			"build",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(self.open_page), page_id=new_page),
+			session_id=self.session_id,
 		)
 		with patch(
 			"frappe.publish_realtime", lambda event, message, **kw: self.events.append((event, message))
@@ -356,14 +443,18 @@ class TestPageChangesInATurn(FrappeTestCase):
 
 		self.assertEqual(
 			[e for e, _ in self.events],
-			[f"ai_chat_refetch_{self.open_page}", f"ai_chat_refetch_{new_page}"],
+			[f"ai_chat_refetch_page:{self.open_page}", f"ai_chat_refetch_page:{new_page}"],
 		)
 		self.assertIn("Working page: 'Careers'", PageContext(runner.workspace).open_page_text(runner))
 
 	def test_a_build_turn_names_its_page_on_every_event_and_on_its_reply(self):
 		new_page = make_page("Careers", f"mpt-tags-{self.tag}", [heading("careerhead3", "Careers")])
 		runner = AgentRunner(
-			"build", "m", "k", page_id=new_page, open_page_id=self.open_page, session_id=self.session_id
+			"build",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(self.open_page), page_id=new_page),
+			session_id=self.session_id,
 		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
 		model = ScriptedModel([("edit_page", {"ops": '@careerhead3 "Join us"'})], "Built it.")

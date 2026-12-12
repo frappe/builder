@@ -1,22 +1,26 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm, locks
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
-from builder.ai.session import AISession
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page, texts
 
 LOCKED = "Another AI request is still working on this page"
 
 
-class TestPageWorkspace(FrappeTestCase):
+class TestPageWorkspace(IntegrationTestCase):
 	def setUp(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"pc-home-{tag}", [heading("pchead", "Welcome")])
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 		self.model_calls = 0
 
 	def turn(self, *rounds) -> AgentRunner:
@@ -26,7 +30,9 @@ class TestPageWorkspace(FrappeTestCase):
 			self.model_calls += 1
 			return model()
 
-		runner = AgentRunner("go", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
@@ -57,7 +63,9 @@ class TestPageWorkspace(FrappeTestCase):
 				raise error
 			return edit()
 
-		runner = AgentRunner("go", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),
 			patch("frappe.publish_realtime"),
@@ -75,7 +83,9 @@ class TestPageWorkspace(FrappeTestCase):
 		self.assertEqual(metadata["pageId"], self.page)
 
 	def opened(self) -> AgentRunner:
-		runner = AgentRunner("go", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		runner.workspace.open(runner)
 		self.addCleanup(runner.workspace.close, runner)
 		return runner
@@ -107,7 +117,9 @@ class TestPageWorkspace(FrappeTestCase):
 			raise RuntimeError("model down")
 
 		with patch.object(llm, "complete_with_tools", fail), patch("frappe.publish_realtime"):
-			AgentRunner("go", "m", "k", page_id=self.page, session_id=self.session_id).run()
+			AgentRunner(
+				"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			).run()
 
 		self.assert_page_is_free()
 

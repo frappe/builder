@@ -2,12 +2,12 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 PAGE_CACHE_KEY = "website_page::test-settings-page"
 
 
-class TestBuilderSettings(FrappeTestCase):
+class TestBuilderSettings(IntegrationTestCase):
 	def test_saving_site_wide_code_clears_the_page_cache(self):
 		settings = frappe.get_single("Builder Settings")
 		for field in ("head_html", "body_html"):

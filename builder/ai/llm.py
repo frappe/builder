@@ -212,6 +212,8 @@ def patch_params_for_provider(model: str, params: dict) -> dict:
 	"""Moonshot's Kimi rejects every temperature but 1, and so does Anthropic's own API
 	once thinking is on, so coerce it instead of failing the whole turn over a tuning knob.
 	OpenRouter takes any temperature with thinking."""
+	if model.startswith(OPENAI_RESPONSES):
+		return openai_params(params)
 	direct_claude = "claude-" in model and not model.startswith("openrouter/")
 	needs_one = "kimi" in model or (direct_claude and params.get("reasoning_effort"))
 	if needs_one and params.get("temperature") not in (None, 1):
@@ -219,6 +221,14 @@ def patch_params_for_provider(model: str, params: dict) -> dict:
 	if direct_claude and params.get("reasoning_effort") and thinks_adaptively(model):
 		params = {**params, "thinking": SUMMARIZED_THINKING}
 	return params
+
+
+def openai_params(params: dict) -> dict:
+	"""OpenAI's reasoning models take no temperature. litellm drops reasoning_effort for
+	a model it doesn't know yet, but its Responses bridge reads one from extra_body."""
+	rest = {k: v for k, v in params.items() if k not in ("temperature", "reasoning_effort")}
+	effort = params.get("reasoning_effort")
+	return {**rest, "extra_body": {"reasoning_effort": effort}} if effort else rest
 
 
 # Newer Claude models stream empty thinking by default: minutes of silence in which
@@ -259,7 +269,18 @@ def route(model: str, api_key: str | None) -> tuple[str, dict, str | None]:
 	litellm_provider = info.get("litellm_provider") or prefix
 	overrides = provider_overrides(info)
 	fallback = api_key if uses_settings_key(info) else NO_KEY
-	return f"{litellm_provider}/{model_id}", overrides, provider_api_key(info) or fallback
+	return litellm_model(litellm_provider, model_id, overrides), overrides, provider_api_key(info) or fallback
+
+
+OPENAI_RESPONSES = "openai/responses/"
+
+
+def litellm_model(provider: str, model_id: str, overrides: dict) -> str:
+	"""OpenAI's own models take function tools with reasoning only on the Responses API,
+	and litellm moves a call there only for the model names it already knows."""
+	if provider == "openai" and not overrides.get("api_base"):
+		return f"{OPENAI_RESPONSES}{model_id}"
+	return f"{provider}/{model_id}"
 
 
 def codex_route(model: str) -> tuple[str, str] | None:

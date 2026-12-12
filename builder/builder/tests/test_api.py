@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 from PIL import Image
 
 from builder.api import (
@@ -56,7 +56,7 @@ def serving(*responses):
 		yield session.return_value.get
 
 
-class TestImportRemoteAssets(FrappeTestCase):
+class TestImportRemoteAssets(IntegrationTestCase):
 	def setUp(self):
 		self.cdn = f"https://cdn.example.com/{frappe.generate_hash(length=8)}"
 
@@ -138,7 +138,7 @@ class TestImportRemoteAssets(FrappeTestCase):
 		self.assertIn(url, imported)
 
 
-class TestImportRemoteFonts(FrappeTestCase):
+class TestImportRemoteFonts(IntegrationTestCase):
 	def test_imports_a_font_and_registers_the_family(self):
 		with serving(Response(b"font", "font/woff2")):
 			imported = import_remote_fonts([{"family": "Inter Import", "url": FONT}])
@@ -188,7 +188,7 @@ class TestImportRemoteFonts(FrappeTestCase):
 		self.assertEqual(len(imported), 2)
 
 
-class TestConvertToWebp(FrappeTestCase):
+class TestConvertToWebp(IntegrationTestCase):
 	def setUp(self):
 		self.url = f"https://cdn.example.com/{frappe.generate_hash(length=8)}.png"
 
@@ -226,18 +226,24 @@ class TestConvertToWebp(FrappeTestCase):
 
 	def test_refuses_a_user_who_cannot_edit_pages(self):
 		email = "builder-website-user@example.com"
-		if not frappe.db.exists("User", email):
-			frappe.get_doc(
-				{"doctype": "User", "email": email, "first_name": "Website", "user_type": "Website User"}
-			).insert(ignore_permissions=True)
+		website_user = {
+			"doctype": "User",
+			"email": email,
+			"first_name": "Website",
+			"user_type": "Website User",
+		}
+		user = (
+			frappe.db.get_value("User", {"email": email})
+			or frappe.get_doc(website_user).insert(ignore_permissions=True).name
+		)
 
-		with serving(Response(png_bytes())) as get, self.set_user(email):
+		with serving(Response(png_bytes())) as get, self.set_user(user):
 			self.assertRaises(frappe.ValidationError, convert_to_webp, image_url=self.url)
 
 		get.assert_not_called()
 
 
-class TestDuplicatePage(FrappeTestCase):
+class TestDuplicatePage(IntegrationTestCase):
 	def test_duplicate_of_a_standard_page_is_a_plain_page(self):
 		# developer mode off so the standard page is not exported to disk
 		with patch.dict(frappe.conf, {"developer_mode": 0}):
@@ -265,7 +271,7 @@ class TestDuplicatePage(FrappeTestCase):
 			self.assertRegex(get_copy_script_name(name), r"^fp sidebar-[0-9a-f]{5}$")
 
 
-class TestSaveClientScript(FrappeTestCase):
+class TestSaveClientScript(IntegrationTestCase):
 	def test_stale_save_is_refused(self):
 		script = frappe.get_doc(
 			{"doctype": "Builder Client Script", "script_type": "CSS", "script": "a{}"}
@@ -300,7 +306,7 @@ def fake_hub_get(method, page=None):
 
 @patch("builder.api.hub_get", fake_hub_get)
 @patch("builder.api.get_template_groups", lambda: [GROUP])
-class TestImportTemplateGroup(FrappeTestCase):
+class TestImportTemplateGroup(IntegrationTestCase):
 	# each test counts folders and prefixes from scratch
 	def tearDown(self):
 		frappe.db.rollback()
@@ -332,7 +338,7 @@ class TestImportTemplateGroup(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Builder Project Folder", "Zz Harbour"))
 
 
-class TestOpenEditor(FrappeTestCase):
+class TestOpenEditor(UnitTestCase):
 	def test_redirects_to_the_site_builder_path(self):
 		with patch.dict(frappe.local.conf, builder_path="studio"), patch.dict(frappe.local.response):
 			open_editor()

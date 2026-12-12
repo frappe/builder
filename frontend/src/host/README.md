@@ -4,7 +4,7 @@ A trusted plugin imports `builder`, `vue`, `pinia`, `frappe-ui`, `frappe-ui/edit
 
 | File                                           | Bare name          | What it gives                                                                                                        |
 | ---------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| [`builder.ts`](./builder.ts)                   | `builder`          | The editor API: the surface registries, the stores, `blockController`, `Block`, `lucideIcon` and the block inserters |
+| [`builder.ts`](./builder.ts)                   | `builder`          | The editor API: the surface registries, the stores, `blockController`, `Block`, `lucideIcon`, the block inserters and `AIChatPanel` |
 | [`vue.ts`](./vue.ts)                           | `vue`              | The editor's Vue                                                                                                     |
 | [`pinia.ts`](./pinia.ts)                       | `pinia`            | The editor's pinia                                                                                                   |
 | [`frappe-ui.ts`](./frappe-ui.ts)               | `frappe-ui`        | The editor's frappe-ui                                                                                               |

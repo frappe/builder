@@ -122,7 +122,10 @@ class ToolRegistry:
 
 	def unavailable(self, ctx: "AgentRunner") -> frozenset[str]:
 		return frozenset(
-			tool.name for tool in self._tools.values() if tool.available and not tool.available(ctx)
+			tool.name
+			for tool in self._tools.values()
+			if (tool.available and not tool.available(ctx))
+			or not (ctx.workspace.is_available(tool) if ctx.workspace else tool.side != "client")
 		)
 
 	def names(self) -> list[str]:

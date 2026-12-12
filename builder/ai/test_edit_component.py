@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.components import run_edit_component
 from builder.builder.component_versions import ensure_component_version, resolve_component
@@ -41,8 +41,8 @@ def make_page(component):
 
 def make_ctx(page_id=None):
 	queued = []
-	workspace = SimpleNamespace(queue_client_op=queued.append)
-	return SimpleNamespace(page_id=page_id, workspace=workspace, queued=queued)
+	workspace = SimpleNamespace(page_id=page_id, queue_client_op=queued.append)
+	return SimpleNamespace(workspace=workspace, queued=queued)
 
 
 def definition(component_id: str) -> dict:
@@ -57,7 +57,7 @@ def edit(component, *ops, ctx=None) -> str:
 	return run_edit_component(ctx or make_ctx(), {"component_id": component.name, "ops": "\n".join(ops)})
 
 
-class TestEditComponent(FrappeTestCase):
+class TestEditComponent(IntegrationTestCase):
 	def test_edit_reaches_the_definition_and_every_embedding_page(self):
 		component = make_component()
 		open_page, other_page = make_page(component), make_page(component)

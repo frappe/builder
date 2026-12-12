@@ -3,15 +3,16 @@ import json
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import CUT_OFF_CALL, AgentRunner
-from builder.ai.session import AISession
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import chunk, heading, make_page, texts, tool_call
 
 
-class TestTraceRedaction(FrappeTestCase):
+class TestTraceRedaction(UnitTestCase):
 	def recorded_args(self, args: dict) -> str:
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.record_round(0, [{"tool_name": "write_page_data_script", "args": args}], "")
@@ -32,7 +33,7 @@ class TestTraceRedaction(FrappeTestCase):
 		self.assertEqual(self.recorded_args(args), json.dumps(args))
 
 
-class TestOutOfRoom(FrappeTestCase):
+class TestOutOfRoom(UnitTestCase):
 	def test_nudges_a_step_that_thought_until_max_tokens(self):
 		runner = AgentRunner("hi", model="m", api_key="k")
 		runner.finish_reasons = ["length"]
@@ -48,12 +49,12 @@ class TestOutOfRoom(FrappeTestCase):
 		self.assertFalse(runner.ran_out_of_room("Here is what I changed."))
 
 
-class TestCutOffCall(FrappeTestCase):
+class TestCutOffCall(IntegrationTestCase):
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
 		plans = [heading("cuthead1", "Starter"), heading("cuthead2", "Pro"), heading("cuthead3", "Team")]
 		self.page = make_page("Plans", f"cut-off-{tag}", plans)
-		self.session_id = AISession.create({"page": self.page}).name
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
 		self.sent = []
 
 	def complete(self, *args, **kwargs):
@@ -67,7 +68,13 @@ class TestCutOffCall(FrappeTestCase):
 		return iter([chunk(tool_calls=[whole, cut], finish_reason="length")])
 
 	def test_holds_back_the_call_the_output_limit_cut_off(self):
-		runner = AgentRunner("set the prices", "m", "k", page_id=self.page, session_id=self.session_id)
+		runner = AgentRunner(
+			"set the prices",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(self.page)),
+			session_id=self.session_id,
+		)
 		with (
 			patch.object(llm, "complete_with_tools", self.complete),
 			patch("frappe.publish_realtime"),

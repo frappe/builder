@@ -1,7 +1,7 @@
 from typing import ClassVar
 from unittest.mock import patch
 
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
 
 from builder.ai.llm import (
 	GENERIC_FAILURE,
@@ -10,6 +10,7 @@ from builder.ai.llm import (
 	Effort,
 	complete_with_tools,
 	is_retryable,
+	litellm_model,
 	loads_tolerant,
 	patch_messages_for_provider,
 	patch_params_for_provider,
@@ -44,7 +45,7 @@ class RateLimitError(Exception):
 	pass
 
 
-class TestRetryable(FrappeTestCase):
+class TestRetryable(UnitTestCase):
 	def test_a_rate_limit_is_transient(self):
 		self.assertTrue(is_retryable(RateLimitError()))
 
@@ -62,7 +63,7 @@ class AuthenticationError(Exception):
 	pass
 
 
-class TestUserFacingError(FrappeTestCase):
+class TestUserFacingError(UnitTestCase):
 	def test_a_rejected_key_says_where_to_fix_it(self):
 		message = user_facing_error(AuthenticationError("Missing Authentication header sk-or-secret"))
 
@@ -97,7 +98,7 @@ class TestUserFacingError(FrappeTestCase):
 		self.assertEqual(user_facing_error(ValueError("internal detail")), GENERIC_FAILURE)
 
 
-class TestLoadsTolerant(FrappeTestCase):
+class TestLoadsTolerant(UnitTestCase):
 	def test_parses_clean_json(self):
 		self.assertEqual(loads_tolerant('{"a": 1}'), ({"a": 1}, False))
 
@@ -122,7 +123,7 @@ class TestLoadsTolerant(FrappeTestCase):
 		self.assertEqual(loads_tolerant("   "), (None, False))
 
 
-class TestCacheMarkers(FrappeTestCase):
+class TestCacheMarkers(UnitTestCase):
 	def test_moves_the_marker_into_the_last_content_block_for_claude(self):
 		messages = [{"role": "user", "content": "hi", "cache_control": {"type": "ephemeral"}}]
 		patch_messages_for_provider(CLAUDE, messages)
@@ -150,7 +151,7 @@ class TestCacheMarkers(FrappeTestCase):
 		self.assertEqual(messages, [{"role": "user", "content": "hi"}])
 
 
-class TestProviderTuning(FrappeTestCase):
+class TestProviderTuning(UnitTestCase):
 	def test_pins_claude_to_anthropic(self):
 		order = provider_kwargs(CLAUDE)["extra_body"]["provider"]
 
@@ -173,6 +174,24 @@ class TestProviderTuning(FrappeTestCase):
 	def test_leaves_other_temperatures_alone(self):
 		self.assertEqual(patch_params_for_provider(GPT, {"temperature": 0.7})["temperature"], 0.7)
 
+	def test_drops_temperature_on_openais_own_api(self):
+		params = patch_params_for_provider(
+			"openai/responses/gpt-6-luna", {"temperature": 0.7, "max_tokens": 9}
+		)
+		self.assertEqual(params, {"max_tokens": 9})
+
+	def test_hands_openai_the_effort_where_litellm_keeps_it(self):
+		params = patch_params_for_provider("openai/responses/gpt-6-luna", {"reasoning_effort": "high"})
+		self.assertEqual(params, {"extra_body": {"reasoning_effort": "high"}})
+
+	def test_sends_openais_own_models_through_responses(self):
+		self.assertEqual(litellm_model("openai", "gpt-6-luna", {}), "openai/responses/gpt-6-luna")
+
+	def test_leaves_gateways_and_openrouter_on_chat_completions(self):
+		gateway = {"api_base": "https://gateway.example.com/v1"}
+		self.assertEqual(litellm_model("openai", "llama-4", gateway), "openai/llama-4")
+		self.assertEqual(litellm_model("openrouter", "openai/gpt-6-luna", {}), "openrouter/openai/gpt-6-luna")
+
 	def test_asks_adaptive_claude_for_a_thinking_summary(self):
 		params = patch_params_for_provider("anthropic/claude-opus-4-6", {"reasoning_effort": "high"})
 		self.assertEqual(params["thinking"], {"type": "adaptive", "display": "summarized"})
@@ -191,7 +210,7 @@ class TestProviderTuning(FrappeTestCase):
 		self.assertEqual(provider_overrides({}), {})
 
 
-class TestSharedKey(FrappeTestCase):
+class TestSharedKey(UnitTestCase):
 	def test_only_openrouter_borrows_the_shared_key(self):
 		proxied = {**OPENROUTER_MODEL, "api_base": "https://proxy.example.com/v1"}
 		for info, expected in ((OPENROUTER_MODEL, SHARED_KEY), (GATEWAY_MODEL, NO_KEY), (proxied, NO_KEY)):
@@ -205,7 +224,7 @@ class TestSharedKey(FrappeTestCase):
 				self.assertEqual(resolve_api_key(info["name"]), expected)
 
 
-class TestEffort(FrappeTestCase):
+class TestEffort(UnitTestCase):
 	def test_without_a_level_each_tier_keeps_its_own(self):
 		effort = Effort("not-a-level")
 
@@ -224,7 +243,7 @@ class TestEffort(FrappeTestCase):
 		self.assertEqual(Effort("low").params("complex")["max_tokens"], TASK_PARAMS["complex"]["max_tokens"])
 
 
-class TestGatewayToolCalls(FrappeTestCase):
+class TestGatewayToolCalls(UnitTestCase):
 	model = "openai/openai/gpt-6-luna"
 	tools: ClassVar[list] = [
 		{"type": "function", "function": {"name": "inspect_page", "parameters": {"type": "object"}}}

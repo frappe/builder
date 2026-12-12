@@ -2,12 +2,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.components import run_extract_component
 
 
-class TestExtractComponent(FrappeTestCase):
+class TestExtractComponent(IntegrationTestCase):
 	def test_the_component_is_committed_before_the_editor_hears_of_it(self):
 		events = []
 		header = {

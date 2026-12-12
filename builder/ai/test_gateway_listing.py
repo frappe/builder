@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.models import GatewayListing, ModelRegistry
 
@@ -14,7 +14,7 @@ def listing(*ids):
 	return response
 
 
-class TestGatewayListing(FrappeTestCase):
+class TestGatewayListing(IntegrationTestCase):
 	def setUp(self):
 		self.provider = frappe.get_doc(
 			{

@@ -14,6 +14,7 @@ import frappe
 
 from builder.ai.block_codec import BlockCodec
 from builder.ai.lucide import lucide_svg
+from builder.ai.public_files import publish_attachments
 from builder.utils import compact_json
 
 logger = frappe.logger("builder.ai.page_writer")
@@ -506,6 +507,13 @@ def load_page_root(page_id: str) -> dict | None:
 	return data if isinstance(data, dict) else None
 
 
+def notify_page_update(page_id: str) -> None:
+	"""The list_update Document.save sends, which set_value skips: open views of the page, such as a
+	plugin's preview, reload. Not doc_update, which an editor open on the page would take mid-stream."""
+	data = {"doctype": "Builder Page", "name": page_id, "user": frappe.session.user}
+	frappe.publish_realtime("list_update", data, doctype="Builder Page", after_commit=True)
+
+
 def save_draft_blocks(page_id: str, root_block: dict) -> None:
 	"""Persist an edited block tree back to draft_blocks (same shape persist_page
 	writes). Used by the headless loop after each round of applied block ops; the
@@ -513,6 +521,7 @@ def save_draft_blocks(page_id: str, root_block: dict) -> None:
 	frappe.db.set_value(
 		"Builder Page", page_id, "draft_blocks", compact_json([root_block]), update_modified=True
 	)
+	notify_page_update(page_id)
 
 
 def persist_page(page_id: str, text: str, errors: list | None = None) -> tuple[dict | None, str]:
@@ -520,6 +529,9 @@ def persist_page(page_id: str, text: str, errors: list | None = None) -> tuple[d
 	repeater data shim). The page stays a DRAFT (published=0). Returns the expanded
 	root block and data script, (None, "") if the markup produced no blocks. Lines
 	that did not parse go to `errors` when given."""
+	# Before expanding, so the blocks, the repeater data and the op the canvas applies all carry
+	# the public copy. The streamed preview keeps the private address: it is thrown away.
+	text = publish_attachments(text)
 	blocks, data_script = expand_page_markup(text, errors=errors)
 	if not blocks:
 		return None, ""
@@ -531,4 +543,5 @@ def persist_page(page_id: str, text: str, errors: list | None = None) -> tuple[d
 	# arbitrarily often (a single retry was observed losing twice within 200ms). The
 	# generated result is authoritative and must land regardless.
 	frappe.db.set_value("Builder Page", page_id, updates, update_modified=True)
+	notify_page_update(page_id)
 	return blocks[0], data_script

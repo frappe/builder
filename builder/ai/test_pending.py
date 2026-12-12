@@ -3,25 +3,26 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent import loop, pending
 from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool, ToolRegistry
 from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
-from builder.ai.session import AISession
+from builder.ai.session import AISession, page_home
 
 
 def user_with_role(role: str) -> str:
 	email = f"bob-pending-{frappe.scrub(role).replace('_', '-')}@example.com"
-	if not frappe.db.exists("User", email):
-		frappe.get_doc(
-			{"doctype": "User", "email": email, "first_name": "Bob Test", "roles": [{"role": role}]}
-		).insert(ignore_permissions=True)
-	return email
+	user = {"doctype": "User", "email": email, "first_name": "Bob Test", "roles": [{"role": role}]}
+	return (
+		frappe.db.get_value("User", {"email": email})
+		or frappe.get_doc(user).insert(ignore_permissions=True).name
+	)
 
 
 def form_payload(doctype: str) -> dict:
@@ -39,9 +40,11 @@ def drop_doctype(doctype: str) -> None:
 	frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
 
 
-class TestRequestConfirmation(FrappeTestCase):
+class TestRequestConfirmation(IntegrationTestCase):
 	def test_persists_the_turns_steps_and_trace_on_the_card(self):
-		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
+		session = frappe.get_doc(
+			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": "Administrator"}
+		).insert()
 		ctx = SimpleNamespace(
 			session_id=session.name,
 			events=SimpleNamespace(
@@ -63,7 +66,7 @@ class TestRequestConfirmation(FrappeTestCase):
 		self.assertEqual(meta["debug"]["trace"][0]["tools"][0]["name"], "generate_page")
 
 
-class TestApplyPendingAction(FrappeTestCase):
+class TestApplyPendingAction(IntegrationTestCase):
 	def test_a_website_manager_cannot_apply_what_desk_would_refuse(self):
 		promoted = {
 			"email": "bob-seeded@example.com",
@@ -81,7 +84,7 @@ class TestApplyPendingAction(FrappeTestCase):
 				self.assertRaises(frappe.PermissionError),
 			):
 				pending.apply_pending_action(kind, payload)
-		self.assertFalse(frappe.db.exists("User", "bob-seeded@example.com"))
+		self.assertFalse(frappe.db.exists("User", {"email": "bob-seeded@example.com"}))
 		self.assertFalse(frappe.db.exists("DocType", "Bob Forbidden Type"))
 		self.assertFalse(frappe.db.exists("DocType", "Bob Forbidden Submission"))
 
@@ -110,14 +113,15 @@ class TestApplyPendingAction(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Web Form", {"doc_type": "User", "login_required": 0}))
 
 
-class TestProposals(FrappeTestCase):
+class TestProposals(IntegrationTestCase):
 	def test_a_website_manager_is_told_what_they_cannot_do(self):
 		with self.set_user(user_with_role("Website Manager")):
 			declined = [
 				request_create_doctype(None, {"name": "Bob Visit Log", "fields": [{"fieldname": "title"}]}),
 				request_seed_sample_data(None, {"doctype": "User", "rows": [{"email": "x@example.com"}]}),
 				forms.request_connect_form(
-					SimpleNamespace(page_id="page-x"), form_payload("Bob Visit Request")
+					SimpleNamespace(workspace=SimpleNamespace(page_id="page-x")),
+					form_payload("Bob Visit Request"),
 				),
 			]
 
@@ -130,7 +134,9 @@ class TestProposals(FrappeTestCase):
 				None, {"name": "Builder Page", "fields": [{"fieldname": "title"}]}
 			)
 			with patch.object(forms, "connected_submission_doctype", return_value="Bob Visit Request"):
-				connected = forms.request_connect_form(SimpleNamespace(page_id="page-x"), {})
+				connected = forms.request_connect_form(
+					SimpleNamespace(workspace=SimpleNamespace(page_id="page-x")), {}
+				)
 			missing = forms.missing_create_permission("Builder Page")
 
 		self.assertIn("already EXISTS", reused)
@@ -138,10 +144,10 @@ class TestProposals(FrappeTestCase):
 		self.assertIsNone(missing)
 
 
-class TestChatPrivacy(FrappeTestCase):
+class TestChatPrivacy(IntegrationTestCase):
 	def chat(self, user, page):
 		with self.set_user(user):
-			session = AISession.create({"page": page})
+			session = AISession.create({"home": page_home(page)})
 			return session.name, session.append_message("user", "hi")
 
 	def test_a_website_manager_sees_only_their_own_chats(self):
@@ -159,14 +165,18 @@ class TestChatPrivacy(FrappeTestCase):
 			listed = frappe.get_list(
 				"Builder AI Message", filters={"name": ["in", [mine, theirs]]}, pluck="name"
 			)
-			through_bob = run_python(SimpleNamespace(page_id=page), {"script": script})
+			through_bob = run_python(
+				SimpleNamespace(workspace=PageWorkspace(page_home(page))), {"script": script}
+			)
 
 		self.assertEqual(listed, [mine])
 		self.assertEqual(json.loads(through_bob), ["hi", None, None, 1])
 
 	def test_a_website_manager_cannot_write_into_a_chat(self):
 		user = user_with_role("Website Manager")
-		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": user}).insert()
+		session = frappe.get_doc(
+			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": user}
+		).insert()
 		message = {
 			"doctype": "Builder AI Message",
 			"session": session.name,
@@ -203,7 +213,7 @@ def delete(ctx, args: dict) -> str:
 	return f"deleted {args['what']}"
 
 
-class TestToolsThatNeedApproval(FrappeTestCase):
+class TestToolsThatNeedApproval(UnitTestCase):
 	"""Bob's turn shows the card from needs_approval, and Apply runs the handler once."""
 
 	def setUp(self):

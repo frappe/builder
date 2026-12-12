@@ -8,22 +8,26 @@
 					{{ isSubmitting ? currentActivity : currentSessionTitle }}
 				</div>
 			</div>
-			<div v-if="builderStore.isAIEnabled" class="flex shrink-0 items-center gap-1">
-				<Button
-					variant="ghost"
-					size="sm"
-					icon="lucide-plus"
-					tooltip="New chat"
-					:disabled="isSubmitting"
-					@click="newSession" />
-				<Dropdown v-if="sessionOptions.length" :options="sessionOptions" :offset="6">
+			<div class="flex shrink-0 items-center gap-1">
+				<template v-if="builderStore.isAIEnabled">
 					<Button
 						variant="ghost"
 						size="sm"
-						icon="lucide-history"
-						tooltip="Chats on this page"
-						:disabled="isSubmitting" />
-				</Dropdown>
+						icon="lucide-plus"
+						tooltip="New chat"
+						:disabled="isSubmitting"
+						@click="newSession" />
+					<Dropdown v-if="sessionOptions.length" :options="sessionOptions" :offset="6">
+						<Button
+							variant="ghost"
+							size="sm"
+							icon="lucide-history"
+							tooltip="Your chats"
+							:disabled="isSubmitting" />
+					</Dropdown>
+				</template>
+				<!-- the host's own buttons, such as Close -->
+				<slot name="actions" />
 			</div>
 		</div>
 
@@ -67,9 +71,11 @@
 							<SparklesIcon class="bob-orb-spark relative z-10 size-7 text-ink-gray-8" />
 						</span>
 						<p class="text-sm font-medium text-ink-gray-8">
-							{{ pageHasContent ? "What should we change?" : "Tell me what you're building" }}
+							{{ emptyTitle }}
 						</p>
-						<p class="text-p-xs text-ink-gray-5">Try one of these, or type your own below</p>
+						<p v-if="promptSuggestions.length" class="text-p-xs text-ink-gray-5">
+							Try one of these, or type your own below
+						</p>
 					</div>
 					<div class="flex w-full flex-col gap-2">
 						<Button
@@ -287,9 +293,14 @@
 						<span
 							v-for="chip in sentAttachmentChips(message.metadata)"
 							:key="chip.key"
+							:title="chip.title"
 							class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-6">
-							<img :src="chip.thumb" class="h-3 w-3 rounded-4 object-cover" alt="" />
-							{{ chip.kind === "video" ? "Video" : "Image" }}
+							<span
+								v-if="chip.kind === 'document'"
+								:class="isModelName(chip.label) ? 'lucide-box' : 'lucide-file-text'"
+								class="size-2.5" />
+							<img v-else :src="chip.thumb" class="h-3 w-3 rounded-4 object-cover" alt="" />
+							<span class="max-w-[140px] truncate">{{ chip.label }}</span>
 						</span>
 						<!-- block chips -->
 						<button
@@ -356,11 +367,15 @@
 						v-for="item in attachedItems"
 						:key="item.id"
 						class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-xs text-ink-gray-7">
-						<span v-if="!item.images.length" class="lucide-loader-circle h-3 w-3 animate-spin" />
+						<span v-if="!isRead(item)" class="lucide-loader-circle h-3 w-3 animate-spin" />
+						<span
+							v-else-if="item.kind === 'document'"
+							:class="isModelName(item.name) ? 'lucide-box' : 'lucide-file-text'"
+							class="h-3 w-3 text-ink-gray-5" />
 						<img v-else :src="item.images[0].data" class="h-3 w-3 rounded-4 object-cover" alt="" />
 						<span v-if="item.kind === 'video'" class="lucide-film h-3 w-3 text-ink-gray-5" />
 						<span class="max-w-[120px] truncate">{{ item.name }}</span>
-						<Tooltip :text="item.kind === 'video' ? 'Remove video' : 'Remove image'">
+						<Tooltip :text="`Remove ${item.kind}`">
 							<button
 								type="button"
 								class="ml-0.5 flex items-center text-ink-gray-4 hover:text-ink-red-7"
@@ -418,7 +433,7 @@
 				ref="composer"
 				class="relative rounded-6 border border-outline-gray-2 bg-surface-base transition-colors focus-within:border-outline-gray-4 focus-within:shadow-sm hover:border-outline-gray-3 hover:shadow-sm"
 				@paste.stop="handlePaste"
-				@dragover.prevent="isDragging = isVisionModel ? true : isDragging"
+				@dragover.prevent="handleDragOver"
 				@dragleave="isDragging = false"
 				@drop.prevent="handleDrop">
 				<!-- grows with the prompt (see autoGrow) up to max-h, then scrolls -->
@@ -441,14 +456,18 @@
 					<Button
 						variant="ghost"
 						icon="lucide-plus"
-						label="Attach images or a video"
-						:tooltip="isVisionModel ? 'Attach images or a video' : `${modelLabel} can't read images`"
-						:disabled="!isVisionModel || !isEditingPage"
-						@click="imageInput?.click()" />
+						label="Attach files"
+						:tooltip="
+							isVisionModel
+								? 'Attach images, a video or documents'
+								: `Attach documents (${modelLabel} can't read images)`
+						"
+						:disabled="!isEditingPage"
+						@click="fileInput?.click()" />
 					<input
-						ref="imageInput"
+						ref="fileInput"
 						type="file"
-						accept="image/*,video/*"
+						:accept="acceptFor(isVisionModel)"
 						multiple
 						class="hidden"
 						@change="pickFiles" />
@@ -458,7 +477,7 @@
 						icon-right="lucide-chevron-down"
 						:label="modelLabel"
 						class="min-w-0 !shrink"
-						@click="menu.open(modelLevel(bob))" />
+						@click="menu.toggle(modelLevel(bob))" />
 					<Button
 						variant="ghost"
 						size="xs"
@@ -467,7 +486,7 @@
 						:label="selectedEffort ? effortLabel(selectedEffort) : undefined"
 						tooltip="Thinking effort"
 						class="shrink-0"
-						@click="menu.open(effortLevel(bob))" />
+						@click="menu.toggle(effortLevel(bob))" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
 						<Badge variant="subtle" :theme="creditsTheme(credits)" :label="creditsLabel(credits)" />
 					</Tooltip>
@@ -499,8 +518,11 @@
 						v-if="isDragging"
 						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1/60">
 						<div class="flex items-center gap-1.5 text-xs font-medium text-ink-blue-4">
-							<span class="lucide-image h-3.5 w-3.5" />
-							{{ __("Drop images or a video to attach") }}
+							<span class="lucide-paperclip h-3.5 w-3.5" />
+							<template v-if="isVisionModel">
+								{{ __("Drop images, a video, documents or 3D files to attach") }}
+							</template>
+							<template v-else>{{ __("Drop files to attach") }}</template>
 						</div>
 					</div>
 				</Transition>
@@ -522,7 +544,7 @@ import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
 import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
-import { sentAttachmentChips } from "@/components/ai/attachments";
+import { acceptFor, isModelName, isRead, sentAttachmentChips } from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
@@ -543,14 +565,40 @@ import { linkParts, renderMarkdown } from "@/components/ai/markdown";
 import { pageBuilds } from "@/components/ai/pageChanges";
 import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
+import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
 import { onClickOutside } from "@vueuse/core";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
-const chat = new AIChatController();
+type Suggestion = { label: string; prompt: string };
+
+const props = defineProps<{
+	/** On the page open in the editor. Only the editor's Chat tab sets it: two panels would both edit the canvas. */
+	onPage?: boolean;
+	/** What an empty chat offers. The label shows, and a click puts the prompt in the composer. */
+	suggestions?: Suggestion[];
+	placeholder?: string;
+	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
+	home?: string;
+	/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
+	context?: () => Record<string, unknown>;
+}>();
+
+// the plugin whose view shows the panel, from the registry that rendered the view
+const plugin = inject(PLUGIN_KEY, null);
+if (!props.onPage && !plugin)
+	console.warn(
+		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
+	);
+const panelHome = () => {
+	if (!plugin) return "dashboard";
+	return props.home ? `${plugin}:${props.home}` : plugin;
+};
+
+const chat = new AIChatController(props.onPage, panelHome, () => props.context?.());
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
@@ -703,6 +751,8 @@ function turnRunning(message: ChatMessage): boolean {
 
 /** A turn's snapshot restores onto its own page, and a chat goes on across pages. */
 function canRevert(message: ChatMessage): boolean {
+	// a dashboard chat restores the page on the server
+	if (!props.onPage) return !!message.metadata?.revertSnapshot && !!message.metadata?.pageId;
 	const page = message.metadata?.pageId;
 	return !!message.metadata?.revertSnapshot && (!page || page === chat.pageId.value);
 }
@@ -742,7 +792,6 @@ const visibleMessages = computed(() =>
 // (name, vibe, sections, emphasis) so the agent can proceed with the fewest
 // follow-up questions. It's an editable starting point, not a command.
 // A wide, characterful pool sampled 3-at-a-time so the panel feels fresh.
-type Suggestion = { label: string; prompt: string };
 const pageHasContent = computed(() => (canvasStore.activeCanvas?.getRootBlock()?.children?.length ?? 0) > 0);
 const BUILD_POOL: Suggestion[] = [
 	{
@@ -849,7 +898,14 @@ function sample3(pool: Suggestion[]): Suggestion[] {
 // Picked once per mount (a computed would reshuffle on every reactive read).
 const buildPicks = sample3(BUILD_POOL);
 const editPicks = sample3(EDIT_POOL);
-const promptSuggestions = computed(() => (pageHasContent.value ? editPicks : buildPicks));
+const promptSuggestions = computed(() => {
+	if (props.suggestions || !props.onPage) return props.suggestions ?? [];
+	return pageHasContent.value ? editPicks : buildPicks;
+});
+const emptyTitle = computed(() => {
+	if (!props.onPage) return "What should we do?";
+	return pageHasContent.value ? "What should we change?" : "Tell me what you're building";
+});
 const promptInput = ref<InstanceType<typeof Textarea> | null>(null);
 function useSuggestion(suggestion: Suggestion) {
 	prompt.value = suggestion.prompt;
@@ -873,7 +929,7 @@ const cardPlugins = (message: ChatMessage): string[] =>
 watch(
 	() => builderStore.aiPromptDraft,
 	(draft) => {
-		if (draft === null) return;
+		if (draft === null || !props.onPage) return;
 		builderStore.aiPromptDraft = null;
 		prompt.value = draft;
 		nextTick(() => promptInput.value?.focus());
@@ -923,6 +979,9 @@ function formatDuration(ms: number): string {
 	return mins % 60 ? `${hrs}h ${mins % 60}m` : `${hrs}h`;
 }
 
+// the Chat tab stays mounted behind the editor's other tabs; any other host unmounts the panel
+const isOpen = () => !props.onPage || builderStore.leftPanelActiveTab === "Chat";
+
 // --- "/" commands ----------------------------------------------------------
 const menu = useCommandMenu(prompt);
 const { isOpen: menuOpen, level: menuLevel } = menu;
@@ -946,7 +1005,7 @@ useKeyboardShortcut({
 	combo: "Escape",
 	description: __("Close Bob's Menu"),
 	group: __("General"),
-	enabled: () => menuOpen.value && builderStore.leftPanelActiveTab === "Chat",
+	enabled: () => menuOpen.value && isOpen(),
 	handler: (event) => menu.onKeydown(event),
 });
 
@@ -954,6 +1013,8 @@ const composerPlaceholder = computed(() => {
 	if (menuLevel.value && !menuLevel.value.input) return "Type to filter";
 	if (isSubmitting.value && queuedNotes.value.length) return "Press ↑ to edit what Bob hasn't read";
 	if (isSubmitting.value) return "Tell Bob something while it works";
+	if (props.placeholder) return props.placeholder;
+	if (!props.onPage) return "Ask Bob, or type / for commands";
 	return "Ask to create or edit this page, or type / for commands";
 });
 
@@ -1019,7 +1080,7 @@ onMounted(() => {
 	// is actually usable rather than inferring it from Builder Settings alone.
 	builderStore.refreshAIState();
 });
-useAIStatePoll(() => builderStore.leftPanelActiveTab === "Chat", builderStore);
+useAIStatePoll(isOpen, builderStore);
 
 // the chat usually loads behind the closed tab, where the scroll can't land
 watch(
@@ -1038,12 +1099,17 @@ function handlePaste(event: ClipboardEvent) {
 	chat.attachFiles(files);
 }
 
-const imageInput = ref<HTMLInputElement | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
 
 function pickFiles(event: Event) {
 	const input = event.target as HTMLInputElement;
 	chat.attachFiles(Array.from(input.files || []));
 	input.value = "";
+}
+
+/** Only files: dragging text or a block over the composer attaches nothing. */
+function handleDragOver(event: DragEvent) {
+	if (event.dataTransfer?.types.includes("Files")) isDragging.value = true;
 }
 
 function handleDrop(event: DragEvent) {

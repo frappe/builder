@@ -16,10 +16,12 @@ from urllib.parse import urlparse
 import frappe
 
 from builder.ai.agent import pending
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
+from builder.ai.public_files import publish_attachments
 from builder.ai.stock_look import unseen_creams
 
 if TYPE_CHECKING:
@@ -41,12 +43,12 @@ PAGE_SETTING_FIELDS = {
 
 
 def set_page_settings(ctx: "AgentRunner", args: dict) -> str:
-	if not ctx.page_id:
+	if not ctx.workspace.page_id:
 		return "No page in context."
 	updates = {f: args[f] for f in PAGE_SETTING_FIELDS if f in args and args[f] is not None}
 	if args.get("route"):
 		route = args["route"].strip().strip("/")
-		taken = frappe.db.get_value("Builder Page", {"route": route, "name": ("!=", ctx.page_id)})
+		taken = frappe.db.get_value("Builder Page", {"route": route, "name": ("!=", ctx.workspace.page_id)})
 		if taken:
 			return (
 				f"FAILED: route '/{route}' is already used by page {taken} — read the site's "
@@ -56,16 +58,18 @@ def set_page_settings(ctx: "AgentRunner", args: dict) -> str:
 		updates["route"] = route
 	if not updates:
 		return "No recognised settings to update."
+	# guests fetch the meta image, and a favicon or og:image in head_html
+	publish_attachments(updates)
 	note = ""
 	if "route" in updates:
 		# A route change must run the doc lifecycle (dynamic-route detection,
 		# website cache clear) or the new URL won't resolve until a manual clear.
-		doc = frappe.get_doc("Builder Page", ctx.page_id)
+		doc = frappe.get_doc("Builder Page", ctx.workspace.page_id)
 		doc.update(updates)
 		doc.save()
 		note = dynamic_route_note(doc)
 	else:
-		frappe.db.set_value("Builder Page", ctx.page_id, updates)
+		frappe.db.set_value("Builder Page", ctx.workspace.page_id, updates)
 	emit_refetch(ctx, "page")
 	return f"Updated page settings: {', '.join(updates)}.{note}"
 
@@ -180,8 +184,8 @@ def request_set_home_page(ctx: "AgentRunner", args: dict) -> PendingAction:
 def publish_pages(ctx: "AgentRunner", args: dict) -> str:
 	staged = getattr(ctx.workspace, "page_changes", None)
 	held = {edit.page["page_id"] for edit in staged.staged()} if staged else set()
-	results = [publish_one(ref, held) for ref in args.get("pages") or [ctx.page_id or ""]]
-	if any(page_id == ctx.page_id for page_id, _ in results):
+	results = [publish_one(ref, held) for ref in args.get("pages") or [ctx.workspace.page_id or ""]]
+	if any(page_id == ctx.workspace.page_id for page_id, _ in results):
 		emit_refetch(ctx, "page")
 	return "\n".join(line for _, line in results)
 
@@ -237,6 +241,7 @@ set_page_settings_tool = Tool(
 	name="set_page_settings",
 	label=("Updating page settings", "Updated page settings"),
 	side="server",
+	available=on_pages,
 	description="Update the current page's SEO/meta and page-level settings (title, URL route, meta description, meta image, canonical URL, language, custom head/body HTML, disable indexing). Applies immediately.",
 	parameters={
 		"type": "object",
@@ -314,6 +319,7 @@ set_home_page_tool = Tool(
 	name="set_home_page",
 	label=("Setting the home page", "Set the home page"),
 	side="terminal",
+	available=on_pages,
 	description="Propose making a route the site's home page (served at /). SENSITIVE — ends your turn and asks the user to confirm before changing the global setting.",
 	parameters={
 		"type": "object",
@@ -335,6 +341,7 @@ publish_page_tool = Tool(
 	name="publish_page",
 	describe=describe_publish_page,
 	side="server",
+	available=on_pages,
 	description=(
 		"Publish pages, as the editor's Publish button does: each page's current draft goes live at its "
 		"route for every visitor. Only when the user asks to publish or go live, never on your own "

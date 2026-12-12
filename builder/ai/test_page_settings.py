@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.ai.agent.tools.settings import set_page_settings
 
@@ -10,9 +10,11 @@ def make_page(**fields):
 	return frappe.get_doc({"doctype": "Builder Page", "page_title": "Settings Test", **fields}).insert()
 
 
-class TestSetPageSettings(FrappeTestCase):
+class TestSetPageSettings(IntegrationTestCase):
 	def set_route(self, page, route):
-		return set_page_settings(SimpleNamespace(page_id=page.name), {"route": route})
+		return set_page_settings(
+			SimpleNamespace(workspace=SimpleNamespace(page_id=page.name)), {"route": route}
+		)
 
 	def test_dynamic_route_is_flagged_and_explained(self):
 		page = make_page()

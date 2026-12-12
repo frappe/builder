@@ -20,9 +20,11 @@ import frappe
 from frappe.utils.safe_exec import SERVER_SCRIPT_FILE_PREFIX
 
 from builder.ai.agent import pending
+from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
+from builder.ai.public_files import publish_attachments
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
@@ -327,7 +329,7 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 	"""Save the server-side Python that populates `data` for the current page (e.g.
 	`data.events = frappe.db.get_all("Event", ...)`). Runs sandboxed at render time;
 	bind blocks/repeaters to the keys it sets."""
-	if not ctx.page_id:
+	if not ctx.workspace.page_id:
 		return "No page in context to attach a data script to."
 	script = args.get("script") or ""
 	if any(token in script for token in DATA_SCRIPT_FORBIDDEN):
@@ -358,13 +360,15 @@ def write_page_data_script(ctx: "AgentRunner", args: dict) -> str:
 			f"{', '.join(missing)} don't exist, so the page would fail to render. Use "
 			f"{PORTABLE_HINT}."
 		)
-	trial = DataScriptTrial(ctx.page_id, script)
+	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
+	script = publish_attachments(script)
+	trial = DataScriptTrial(ctx.workspace.page_id, script)
 	if trial.blocks_save:
 		return (
 			"FAILED: a test run of this data script raised the error below. Nothing was saved, so "
 			f"the page keeps its previous script.\n{ScriptError(trial.error, script)}"
 		)
-	frappe.db.set_value("Builder Page", ctx.page_id, "page_data_script", script)
+	frappe.db.set_value("Builder Page", ctx.workspace.page_id, "page_data_script", script)
 	from builder.ai.agent.tools.settings import emit_refetch
 
 	emit_refetch(ctx, "page_data")
@@ -563,6 +567,7 @@ write_page_data_script_tool = Tool(
 	label=("Connecting the page to data", "Connected the page to data"),
 	skill="forms-and-data",
 	side="server",
+	available=on_pages,
 	description=(
 		"Set the current page's server-side data script (Python). Use it to populate `data` "
 		"for data-driven pages, e.g. `data.events = frappe.db.get_all('Event', "

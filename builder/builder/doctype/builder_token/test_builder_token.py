@@ -6,7 +6,7 @@ import os
 import tempfile
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 from builder.builder.doctype.builder_page.builder_page import get_font_family, resolve_font_token
 from builder.builder.doctype.builder_token.builder_token import get_css_variables, get_variables_css
@@ -19,7 +19,7 @@ def make_token(**kwargs):
 	return frappe.get_doc({**defaults, **kwargs}).insert()
 
 
-class TestBuilderToken(FrappeTestCase):
+class TestBuilderToken(IntegrationTestCase):
 	def setUp(self):
 		get_css_variables.clear_cache()
 
@@ -55,7 +55,7 @@ class TestBuilderToken(FrappeTestCase):
 		self.assertIn("#222222", get_variables_css())
 
 
-class TestFontToken(FrappeTestCase):
+class TestFontToken(IntegrationTestCase):
 	def setUp(self):
 		get_css_variables.clear_cache()
 
@@ -72,7 +72,7 @@ class TestFontToken(FrappeTestCase):
 		self.assertEqual(get_font_family("Inter, sans-serif"), "Inter")
 
 
-class TestRenamedFixtures(FrappeTestCase):
+class TestRenamedFixtures(IntegrationTestCase):
 	"""Fixtures and template bundles written before the Builder Token rename."""
 
 	def test_pre_rename_doc_is_mapped(self):
@@ -136,7 +136,7 @@ class TestRenamedFixtures(FrappeTestCase):
 			import_fixture_record(os.path.join(folder, "nope.json"))
 
 
-class TestUUIDRefactorPatch(FrappeTestCase):
+class TestUUIDRefactorPatch(IntegrationTestCase):
 	def test_build_maps_covers_every_legacy_name_shape(self):
 		tokens = [
 			frappe._dict(name="brand_primary", token_name="brandPrimary"),
