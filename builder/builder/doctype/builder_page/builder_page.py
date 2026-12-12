@@ -30,6 +30,7 @@ from builder.builder.component_versions import (
 from builder.builder.doctype.builder_project_folder.builder_project_folder import is_system_activity
 from builder.builder.doctype.builder_snapshot.builder_snapshot import prune_snapshots
 from builder.builder.doctype.user_font.user_font import get_all_user_fonts
+from builder.builder.page_version_restore import PageVersionRestore
 from builder.builder.page_versions import (
 	PAGE_VERSION_FIELDS,
 	get_pinned_scripts,
@@ -64,6 +65,10 @@ DESKTOP_BREAKPOINT = 1024
 
 # Number of "Publish" snapshots retained per page (manual snapshots are never auto-pruned)
 KEEP_PUBLISH_SNAPSHOTS = 25
+# A restore auto-saves the draft that it replaces, so the restore can be undone
+AUTO_SNAPSHOT_TYPE = "Auto"
+KEEP_AUTO_SNAPSHOTS = 25
+SHARED_RESTORE_OPTIONS = ("none", "all_pages")
 
 # live and staging pages both render at their route (use as or_filters)
 SERVED_PAGE_FILTERS = {"published": 1, "staging": 1}
@@ -472,12 +477,31 @@ class BuilderPage(WebsiteGenerator):
 	def create_manual_snapshot(self, label: str | None = None):
 		return save_page_version(self.name, "Manual", label)
 
-	@frappe.whitelist()
-	def restore_snapshot(self, snapshot: str):
-		# restore into the draft for review (non-destructive); user publishes to go live
+	def get_own_snapshot(self, snapshot: str):
 		snap = frappe.get_doc("Builder Snapshot", snapshot)
 		if snap.reference_doctype != "Builder Page" or snap.reference_name != self.name:
 			frappe.throw(frappe._("Snapshot does not belong to this page"))
+		return snap
+
+	@frappe.whitelist()
+	def get_restore_plan(self, snapshot: str) -> list[dict]:
+		data = frappe.parse_json(self.get_own_snapshot(snapshot).data)
+		return PageVersionRestore(self.name, data).changes
+
+	@frappe.whitelist()
+	def restore_snapshot(self, snapshot: str, shared: str = "none"):
+		"""Restore a version into the draft for review. The user publishes to go live.
+
+		`shared` says what happens to the shared documents the version pins: "none" leaves
+		them as they are, "all_pages" restores them for every page that uses them."""
+		if shared not in SHARED_RESTORE_OPTIONS:
+			frappe.throw(frappe._("Unknown restore option: {0}").format(shared))
+		snap = self.get_own_snapshot(snapshot)
+		if snap.snapshot_type != "AI":
+			save_page_version(self.name, AUTO_SNAPSHOT_TYPE)
+			prune_snapshots(
+				"Builder Page", self.name, keep=KEEP_AUTO_SNAPSHOTS, snapshot_type=AUTO_SNAPSHOT_TYPE
+			)
 		data = frappe.parse_json(snap.data)
 		# stored blocks already carry pinned component versions; key depends on capture-time state
 		blocks = data.get("draft_blocks") or data.get("blocks")
@@ -494,8 +518,10 @@ class BuilderPage(WebsiteGenerator):
 				[{"builder_script": s.get("builder_script")} for s in (data.get("client_scripts") or [])],
 			)
 		self.save()
-		# an AI revert also undoes the turn's edits to the content of shared scripts
-		if snap.snapshot_type == "AI":
+		if shared == "all_pages":
+			PageVersionRestore(self.name, data).restore_for_all_pages()
+		elif snap.snapshot_type == "AI":
+			# an AI revert also undoes the turn's edits to the content of shared scripts
 			restore_scripts(get_pinned_scripts(data))
 		return {"draft_blocks": blocks, "warnings": collect_restore_warnings(blocks)}
 
