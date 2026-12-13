@@ -28,8 +28,9 @@ from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolContext, ToolRegistry
 from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
-from builder.ai.attachments import TurnImages
+from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
+from builder.ai.documents import TurnDocuments
 from builder.ai.models import ModelRegistry
 from builder.ai.session import AISession
 from builder.ai.skills import Skills
@@ -120,6 +121,7 @@ class AgentRunner:
 		workspace: Workspace,
 		session_id: str | None = None,
 		images: list[dict] | None = None,
+		documents: list[dict] | None = None,
 		effort: str | None = None,
 		tools: ToolRegistry | None = None,
 		system_prompt: str | None = None,
@@ -133,6 +135,7 @@ class AgentRunner:
 		self.events = TurnEvents(self.user, session_id, workspace.home)
 		self.context_providers = (*workspace.context_providers, *CONTEXT_PROVIDERS)
 		self.images = TurnImages.from_payload(images)
+		self.documents = TurnDocuments.from_payload(documents)
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
 		self.clock = TurnClock(self.effort.turn_budget)
@@ -197,6 +200,7 @@ class AgentRunner:
 			effort=self.effort,
 			clock=self.clock,
 			images=self.images,
+			documents=self.documents,
 			attached_skills=self.attached_skills,
 			attach_skill=self.attach_skill,
 			require_skill=self.require_skill,
@@ -350,8 +354,11 @@ class AgentRunner:
 			if (addon := provider.user_prompt_addon(self))
 		)
 		user_text += self.images.brief_note()
-		if image_parts := self.images.parts():
-			messages.append({"role": "user", "content": [{"type": "text", "text": user_text}, *image_parts]})
+		if self.images.file_urls() or self.documents.file_urls():
+			user_text += PLACING_NOTE
+		# a document's text reaches every model; images only reach a vision one (api.run refuses the rest)
+		if parts := self.documents.parts() + self.images.parts():
+			messages.append({"role": "user", "content": [{"type": "text", "text": user_text}, *parts]})
 		else:
 			messages.append({"role": "user", "content": user_text})
 		self.prompt_index = len(messages) - 1

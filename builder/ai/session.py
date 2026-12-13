@@ -5,6 +5,7 @@ from frappe import _
 
 from builder.ai import locks
 from builder.ai.attachments import TurnImages
+from builder.ai.documents import TurnDocuments
 
 # How far back to look for a session worth reopening. Deep enough to see past a
 # run of empty "New chat" sessions, shallow enough to stay one small query.
@@ -33,7 +34,12 @@ class AISession:
 	DOCTYPE = "Builder AI Session"
 	MESSAGE_DOCTYPE = "Builder AI Message"
 	CONTEXT_WINDOW = 10  # how many prior turns to feed back to the model
-	IMAGE_REPLAY_LIMIT = 8  # newest attached images re-shown to a vision model
+	# Newest attached images re-shown to a vision model: a message's twelve images, so "like the tenth
+	# one" still works on the next turn.
+	IMAGE_REPLAY_LIMIT = 12
+	# Characters of the newest attached documents' text re-shown to every model: one or two documents
+	# whole (about 10k tokens), the rest by their label alone.
+	DOCUMENT_REPLAY_CHARS = 40_000
 
 	def __init__(self, doc):
 		self._doc = doc
@@ -215,6 +221,10 @@ class AISession:
 		"""Reshape a Builder AI Message DB row into the ChatMessage dict shape
 		the frontend renders."""
 		metadata = AISession.load_metadata(row.get("metadata_json"))
+		# a document's text is for the model's replay; the chat shows its chip
+		for document in metadata.get("attachedDocuments") or []:
+			if isinstance(document, dict):
+				document.pop("text", None)
 		# `status` lives in its own column for queryability; surface it in the
 		# returned metadata dict so callers see the same shape as before.
 		if row.get("status"):
@@ -264,7 +274,8 @@ class AISession:
 
 		With include_images (vision consumers only), the newest attached images
 		ride their user turns again: a reference design pasted turns ago must
-		stay visible to the model — the message text alone loses it."""
+		stay visible to the model — the message text alone loses it. Attached
+		documents ride theirs for every model, within a budget of their own."""
 		# Fetch one extra (the current user message) and drop it.
 		rows = frappe.db.get_all(
 			self.MESSAGE_DOCTYPE,
@@ -276,6 +287,7 @@ class AISession:
 		# Skip the most recent row (current user msg) and reverse to chrono order.
 		history = list(reversed(rows[1:])) if rows else []
 		replay_images = self.images_to_replay(history) if include_images else {}
+		replay_documents = self.documents_to_replay(history)
 		out: list[dict] = []
 		for i, r in enumerate(history):
 			content = (r.get("content") or "").strip()
@@ -296,7 +308,8 @@ class AISession:
 				content = self.sources_context_content(content, r.get("metadata_json"))
 			if role == "user":
 				content = self.sent_from(content, r.get("metadata_json"))
-			if i in replay_images and (parts := replay_images[i].parts()):
+			parts = replay_documents.get(i, []) + (replay_images[i].parts() if i in replay_images else [])
+			if parts:
 				out.append({"role": role, "content": [{"type": "text", "text": content}, *parts]})
 				continue
 			out.append({"role": role, "content": content})
@@ -315,6 +328,20 @@ class AISession:
 			if images := TurnImages.from_metadata(self.load_metadata(history[i].get("metadata_json"))):
 				picked[i] = images.first(budget)
 				budget -= len(picked[i])
+		return picked
+
+	def documents_to_replay(self, history: list[dict]) -> dict[int, list[dict]]:
+		"""The newest user turns' documents as content parts, by row index: their text while
+		DOCUMENT_REPLAY_CHARS lasts, newest first, and past it their labels, so the model still
+		knows they were sent and where they are saved."""
+		picked: dict[int, list[dict]] = {}
+		budget = self.DOCUMENT_REPLAY_CHARS
+		for i in range(len(history) - 1, -1, -1):
+			if history[i].get("role") != "user":
+				continue
+			if documents := TurnDocuments.from_metadata(self.load_metadata(history[i].get("metadata_json"))):
+				picked[i] = documents.parts(budget)
+				budget -= min(budget, documents.chars())
 		return picked
 
 	def sent_from(self, content: str, metadata_json: str | None) -> str:

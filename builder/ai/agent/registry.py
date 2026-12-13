@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 	from builder.ai.agent.pending import PendingAction
 	from builder.ai.agent.workspace import Workspace
 	from builder.ai.attachments import TurnImages
+	from builder.ai.documents import TurnDocuments
 	from builder.ai.llm import Effort
 
 ToolSide = Literal["server", "terminal"]
@@ -57,6 +58,7 @@ class ToolContext:
 	effort: "Effort"
 	clock: "TurnClock"
 	images: "TurnImages"
+	documents: "TurnDocuments"
 	attached_skills: set[str]
 	attach_skill: Callable[[str, str], str]
 	require_skill: Callable[[str], str | None]

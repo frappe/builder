@@ -23,6 +23,7 @@ from builder.ai.agent import pending
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
+from builder.ai.public_files import publish_attachments
 
 if TYPE_CHECKING:
 	from builder.ai.agent.registry import ToolContext
@@ -358,6 +359,8 @@ def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
 			f"{', '.join(missing)} don't exist, so the page would fail to render. Use "
 			f"{PORTABLE_HINT}."
 		)
+	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
+	script = publish_attachments(script)
 	trial = DataScriptTrial(ctx.workspace.page_id, script)
 	if trial.blocks_save:
 		return (

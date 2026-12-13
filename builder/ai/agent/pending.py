@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from builder.ai.agent.page.workspace import build_page_registry
+from builder.ai.public_files import publish_attachments
 from builder.ai.session import AISession
 
 if TYPE_CHECKING:
@@ -99,7 +100,8 @@ def apply_global_settings(ctx: "ToolContext | None", payload: dict) -> str:
 	changed = []
 	for field in GLOBAL_SETTING_FIELDS:
 		if field in payload and payload[field] is not None:
-			settings.set(field, payload[field])
+			# published on Apply, not when Bob proposed it: the user may turn the card down
+			settings.set(field, publish_attachments(payload[field]))
 			changed.append(field)
 	if changed:
 		settings.save(ignore_permissions=True)

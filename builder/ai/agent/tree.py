@@ -16,6 +16,7 @@ import re
 
 from builder.ai.agent.selectors import find_block, walk_blocks
 from builder.ai.block_codec import STANDARD_ATTRS
+from builder.ai.public_files import publish_attachments
 
 # A binding key is a PLAIN field/data key (dots allow nesting). Models sometimes try
 # expressions ("'$' + item.price", "in_stock ? 'In Stock' : '…'") — those can never
@@ -344,8 +345,11 @@ def insert_child(parent: dict, block: dict, after_block_id: str | None, index) -
 
 
 class WorkingTree:
-	def __init__(self, root: dict | None):
+	def __init__(self, root: dict | None, publishes: bool = True):
 		self.root = root
+		# Whether a chat attachment an op places gets its public copy now. Edits held for the
+		# user's OK don't: those publish when the user confirms them (page_changes.replay).
+		self.publishes = publishes
 
 	def resolve(self, block_id: str | None) -> dict | None:
 		return find_block(self.root, block_id) if (self.root and block_id) else None
@@ -382,6 +386,11 @@ class WorkingTree:
 
 	def apply(self, tool_name: str, args: dict) -> str:
 		args = args or {}
+		if self.publishes:
+			# Every block op passes here, whichever tool or tree it came from. Rewritten in place,
+			# before anything is merged: these args are what the editor's canvas mirrors, and an
+			# open editor autosaves what it shows.
+			publish_attachments(args)
 		if tool_name == "update_block":
 			return self.apply_update(args.get("block_id"), args)
 		if tool_name == "update_blocks":

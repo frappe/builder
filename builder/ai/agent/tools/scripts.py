@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from builder.ai.agent.registry import Tool
+from builder.ai.public_files import publish_attachments
 
 if TYPE_CHECKING:
 	from builder.ai.agent.registry import ToolContext
@@ -69,6 +70,8 @@ def apply_set_page_script(ctx: "ToolContext", args: dict) -> str:
 		return "FAILED: no page is open."
 	if (verdict := validate_script(args)) != "Applied.":
 		return verdict
+	# in place: the workspace mirrors these args to the canvas
+	publish_attachments(args)
 	script_type = args.get("script_type") or "JavaScript"
 	name = (args.get("name") or "").strip()[:120]
 	doc_fields = {
@@ -132,6 +135,7 @@ def apply_update_script(ctx: "ToolContext", args: dict) -> str:
 		)
 	if (verdict := validate_script(args)) != "Applied.":
 		return verdict
+	publish_attachments(args)
 	ctx.workspace.ensure_revert_snapshot()
 	doc = frappe.get_doc("Builder Client Script", name)
 	doc.script = args.get("script") or ""
