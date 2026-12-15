@@ -1,0 +1,81 @@
+"""What Bob's tools get when an outside agent calls them. In a chat one turn makes many calls, and its
+runner keeps the working page, the lock and the style sets between them. Here each call is a request of its
+own, so it opens the page itself, and the style sets wait in Redis for the agent's next call."""
+
+import time
+
+import frappe
+
+from builder.ai.agent.clock import TurnClock
+from builder.ai.agent.events import TurnEvents
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.registry import ToolContext, build_default_registry
+from builder.ai.agent.tree import WorkingTree
+from builder.ai.attachments import TurnImages
+from builder.ai.documents import TurnDocuments
+from builder.ai.llm import Effort
+from builder.ai.page_writer import load_page_root
+from builder.ai.session import page_home
+
+# A call is one short request. The lock outlives it only when its worker dies.
+LOCK_SECONDS = 120
+STYLE_SETS_KEY = "builder_mcp_style_sets:{user}:{page}"
+STYLE_SETS_SECONDS = 2 * 60 * 60
+
+
+class AgentToolContext(ToolContext):
+	"""The agent's own model is not known here. MCP clients take images, and drop them for a model that can't."""
+
+	sees_images = True
+
+
+def build_context(page_id: str | None) -> AgentToolContext:
+	workspace = PageWorkspace(page_home(page_id) if page_id else "dashboard")
+	effort = Effort()
+	return AgentToolContext(
+		workspace=workspace,
+		events=TurnEvents(frappe.session.user, None, workspace.home),
+		tools=build_default_registry(),
+		user=frappe.session.user,
+		session_id=None,
+		# no tool offered here calls a model
+		model="",
+		loop_model="",
+		api_key="",
+		effort=effort,
+		clock=TurnClock(effort.turn_budget),
+		images=TurnImages(),
+		documents=TurnDocuments(),
+		attached_skills=set(),
+		attach_skill=lambda name, reason: f"{reason}: read_guide('{name}') first.",
+		require_skill=lambda name: None,
+		record_usage=lambda *args, **kwargs: None,
+		stop_requested=lambda: None,
+		interruptible_sleep=time.sleep,
+		# the request commits when it ends, and no tool offered here streams a model
+		checkpoint=lambda: None,
+	)
+
+
+def open_page(ctx: AgentToolContext, reads_only: bool) -> None:
+	"""Load the working page. A write also takes the lock that Bob's turns take, and raises TurnBlocked
+	when one of them has it."""
+	workspace = ctx.workspace
+	workspace.style_sets = frappe.cache.get_value(style_sets_key(workspace.page_id)) or {}
+	if reads_only:
+		workspace.tree = WorkingTree(load_page_root(workspace.page_id))
+		return
+	workspace.open_working_page(ctx, LOCK_SECONDS)
+	# Not before the commit: the next writer would load the page without this call's change.
+	frappe.db.after_commit.add(lambda: workspace.close(ctx))
+	frappe.db.after_rollback.add(lambda: workspace.close(ctx))
+
+
+def keep_style_sets(ctx: AgentToolContext) -> None:
+	"""An edit may name a style set ($s1) that an earlier read showed."""
+	key = style_sets_key(ctx.workspace.page_id)
+	frappe.cache.set_value(key, ctx.workspace.style_sets, expires_in_sec=STYLE_SETS_SECONDS)
+
+
+def style_sets_key(page_id: str) -> str:
+	return STYLE_SETS_KEY.format(user=frappe.session.user, page=page_id)
