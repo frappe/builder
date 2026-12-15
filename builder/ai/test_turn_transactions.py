@@ -181,9 +181,12 @@ class TestTurnTransactions(IntegrationTestCase):
 
 		gone = (frappe.db.OperationalError, frappe.db.InterfaceError)
 		# the job's own commit fails too, once the turn has ended
-		with self.assertRaises(gone):
-			self.turn(model_while_the_database_restarts, log_error=frappe.db.OperationalError("gone"))
-		frappe.db.connect()
+		try:
+			with self.assertRaises(gone):
+				self.turn(model_while_the_database_restarts, log_error=frappe.db.OperationalError("gone"))
+		finally:
+			# whatever failed, tearDown and the next tests need a connection
+			frappe.db.connect()
 
 		self.assertEqual(self.error_events(), [False])
 		self.assertEqual(
