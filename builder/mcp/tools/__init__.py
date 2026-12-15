@@ -9,12 +9,14 @@ from builder.ai.agent.pending import PendingAction, apply_pending_action
 from builder.ai.agent.registry import Tool, build_default_registry
 from builder.ai.agent.tools.query import resolve_page_reference
 from builder.ai.agent.workspace import TurnBlocked
+from builder.mcp import screen
 from builder.mcp.tools import pages
 from builder.mcp.tools.context import build_context, get_page_version, keep_style_sets, open_page
 
 INSTRUCTIONS = """These tools read and change the site's pages. A page is a tree of styled blocks, read and written as page markup.
 
 - Find pages with query_records('Builder Page', fields=['name', 'page_title', 'route', 'published']).
+- When the user means what they see in Builder, such as this page or the selected block, call read_screen.
 - Call read_guide('markup') before your first edit. read_page gives each block an @ref, and edit_page changes blocks by @ref.
 - New page: create_page, read_guide('new-page'), then write_page. Read the site's other pages first, and match them unless the user wants a new look.
 - After write_page or a large edit, call preview_page and fix what looks broken.
@@ -78,6 +80,7 @@ def get_tools(asks_user: bool = False) -> dict[str, tuple[Tool, bool]]:
 		**{name: (registry.get(name), False) for name in SITE_TOOLS},
 		**{name: (registry.get(name), True) for name in PAGE_TOOLS},
 		"read_guide": (pages.read_guide, False),
+		"read_screen": (screen.read_screen, False),
 		"create_page": (pages.create_page, False),
 		"write_page": (pages.write_page, True),
 		**(
