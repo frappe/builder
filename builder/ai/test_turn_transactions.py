@@ -63,7 +63,7 @@ class TestTurnTransactions(IntegrationTestCase):
 
 		return stream
 
-	def turn(self, model) -> AgentRunner:
+	def turn(self, model, log_error=None) -> AgentRunner:
 		runner = AgentRunner(
 			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
 		)
@@ -72,7 +72,7 @@ class TestTurnTransactions(IntegrationTestCase):
 			patch("frappe.publish_realtime", self.record_event),
 			patch.object(loop.logger, "error", lambda message, *args, **kwargs: self.logged.append(message)),
 			# an Error Log commits on a connection of its own, and would outlive the test
-			patch("frappe.log_error"),
+			patch("frappe.log_error", side_effect=log_error),
 			patch.object(AgentRunner, "maybe_name_session"),
 		):
 			runner.run()
@@ -133,6 +133,18 @@ class TestTurnTransactions(IntegrationTestCase):
 			self.turn(ScriptedModel(RuntimeError("model down")))
 
 		# sent at once: no commit is coming to send it
+		self.assertEqual(self.error_events(), [False])
+		self.assert_turn_let_go()
+
+	def test_a_turn_that_lost_its_database_connection_still_ends_in_the_chat(self):
+		# Postgres restarted mid-turn: every query, the rollback too, raises
+		gone = frappe.db.OperationalError("server closed the connection unexpectedly")
+		with (
+			patch.object(frappe.db, "rollback", side_effect=gone),
+			patch.object(AISession, "try_append_message", side_effect=gone),
+		):
+			self.turn(ScriptedModel(RuntimeError("model down")), log_error=gone)
+
 		self.assertEqual(self.error_events(), [False])
 		self.assert_turn_let_go()
 

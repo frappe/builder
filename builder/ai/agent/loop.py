@@ -102,6 +102,15 @@ def redact_secrets(text: str) -> str:
 	return SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", text)
 
 
+def rollback_quietly() -> None:
+	"""Roll back a failed turn's transaction. With the database connection gone (Postgres
+	restarted mid-turn) the rollback raises too, and the turn must still end in the chat."""
+	try:
+		frappe.db.rollback()
+	except Exception:
+		logger.error(f"Rollback failed: {redacted_traceback()}")
+
+
 class CancelledError(Exception):
 	"""Raised inside the stream loops when the user cancels the turn."""
 
@@ -887,7 +896,7 @@ class AgentRunner:
 			logger.error(f"Could not save the turn's error message: {redacted_traceback()}")
 			# sent at once: after a failed save, no commit may come to send it
 			self.events.emit("error", message=message)
-			frappe.db.rollback()
+			rollback_quietly()
 			return
 		self.events.emit("error", message=message, after_commit=True)
 
@@ -1036,8 +1045,11 @@ class AgentRunner:
 				# until it rolls back: the error log and message below died that way, and
 				# the chat waited on the turn forever. Earlier rounds are committed
 				# (checkpoint); this round's writes go, as a failed round's should.
-				frappe.db.rollback()
-				frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+				rollback_quietly()
+				try:
+					frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+				except Exception:
+					logger.error(f"Could not write the Error Log: {redacted_traceback()}")
 				# Never the raw provider/exception string: it can leak internals (keys, model
 				# ids, stack detail). Full error is logged above.
 				self.fail_turn(llm.user_facing_error(e))
