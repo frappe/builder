@@ -57,7 +57,7 @@ def clone_status() -> dict | None:
 	return view
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep
+@frappe.whitelist(allow_guest=True, methods=["GET"], rate_limit=None)  # nosemgrep
 def confirm_clone_request(nonce: str) -> bool:
 	"""The clone service calls back here: only this site knows the nonce it sent."""
 	key = nonce_key(nonce)
