@@ -1,6 +1,6 @@
-"""Builder's MCP server: an agent such as Claude works on a site's pages with Bob's tools. The agent runs on
-its user's own account. The site runs the tools and calls no model.
+"""Bob's tools for agents outside a chat, such as Claude over MCP. The agent runs on its user's own account. The
+site runs the tools and calls no model.
 
-- tools: which of Bob's tools an agent gets, and the context each call runs in.
-- server: the endpoint at /api/method/builder.api.mcp, with protocol for the MCP revisions it speaks.
-- hosts: where the tools run."""
+A host lists tools.definitions(), in MCP's tool shape, and runs a call with tools.run(name, arguments) as the
+signed-in user. tools.run returns {"text", "images"} or {"error"}. The host owns the transport, sign-in and rate
+limits."""
