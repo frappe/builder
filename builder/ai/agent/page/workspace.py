@@ -127,7 +127,7 @@ class PageWorkspace(Workspace):
 		return (PageContext(self), ScreenContext(rest), AgentContext(self.page_id))
 
 	@property
-	def prompt(self) -> str:
+	def system_prompt(self) -> str:
 		from builder.ai.prompts import Prompts
 
 		return Prompts.AGENT_SYSTEM

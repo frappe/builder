@@ -145,7 +145,7 @@ class AgentRunner:
 		self.round_skills: set[str] = set()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
-		self.system_prompt = (system_prompt or workspace.prompt).replace(
+		self.system_prompt = (system_prompt or workspace.system_prompt).replace(
 			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 		)
 		# Successful WRITE-side server-tool calls this turn (settings, scripts, data,

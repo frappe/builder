@@ -103,7 +103,7 @@ class Workspace:
 		return (ScreenContext(self.screen_context), AgentContext())
 
 	@property
-	def prompt(self) -> str:
+	def system_prompt(self) -> str:
 		"""Bob's system prompt at this home: who Bob is, how Bob works, what the home is for."""
 		from builder.ai.prompts import Prompts
 

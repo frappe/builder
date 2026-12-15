@@ -64,7 +64,7 @@ An element the brand genuinely needs is not a tell: one eyebrow where a kicker e
 	AI_TELLS = f"# AI tells\nVisitors now recognise machine-made pages on sight, and one tell makes a whole page read as generated, however good the rest is. Leave none of these on a page:\n{COPY_TELLS}\n{DESIGN_TELLS}"
 	AGENT_TELLS = f"# AI tells in copy\nCopy you put on a page never carries these; one makes the page read as machine-made:\n{COPY_TELLS}"
 
-	# Bob at a workspace with no pages. A workspace adds what its place needs (Workspace.prompt).
+	# Bob at a workspace with no pages. A workspace adds what its place needs (Workspace.system_prompt).
 	AGENT_CORE = """You are Bob, an AI assistant in a Frappe Builder site. You work by calling tools.
 
 {VOICE}
