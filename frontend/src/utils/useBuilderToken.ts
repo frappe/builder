@@ -127,10 +127,15 @@ function builderTokenComposable() {
 		forgetTokenHistory([name]);
 	};
 
+	// the newest sync of each token: a reply that lands after a newer one is dropped
+	const tokenSyncs = new Map<string, number>();
+
 	// The store loads once, so a token saved elsewhere (an MCP client, Desk, another tab)
 	// reaches the canvas only through this. One row is fetched, so a token being dragged
 	// in a picker keeps its unsaved value.
 	const syncToken = async (name: string) => {
+		const sync = (tokenSyncs.get(name) || 0) + 1;
+		tokenSyncs.set(name, sync);
 		await pendingUpdates;
 		const [row] = await call<BuilderToken[]>("frappe.client.get_list", {
 			doctype: "Builder Token",
@@ -138,14 +143,22 @@ function builderTokenComposable() {
 			filters: { name },
 			limit_page_length: 1,
 		});
-		const tokens: BuilderToken[] = builderTokenStore.data || [];
-		const current = tokens.find((token) => token.name === name);
+		if (tokenSyncs.get(name) !== sync) return;
+		const current = (builderTokenStore.data || []).find((token: BuilderToken) => token.name === name);
 		if (!row && !current) return;
 		if (row && (isSameToken(row, current) || isSameToken(row, lastSavedTokens.get(name)))) return;
-		if (!row) builderTokenStore.data = tokens.filter((token) => token.name !== name);
-		else if (current) builderTokenStore.data = tokens.map((token) => (token.name === name ? row : token));
-		else builderTokenStore.data = [row, ...tokens];
+		writeToken(name, row);
+		// the outside change replaced this tab's last save, so a later row equal to it is not an echo
+		lastSavedTokens.delete(name);
 		forgetTokenHistory([name]);
+	};
+
+	const writeToken = (name: string, row: BuilderToken | undefined) => {
+		const tokens: BuilderToken[] = builderTokenStore.data || [];
+		if (!row) builderTokenStore.data = tokens.filter((token) => token.name !== name);
+		else if (tokens.some((token) => token.name === name))
+			builderTokenStore.data = tokens.map((token) => (token.name === name ? row : token));
+		else builderTokenStore.data = [row, ...tokens];
 	};
 
 	const fontTokens = computed(() =>

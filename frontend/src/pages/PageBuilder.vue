@@ -256,16 +256,25 @@ async function saveExpandedEditorContent(val: string) {
 	canvasStore.showEditorDialog = false;
 }
 
+type RealtimeUpdate = { doctype: string; name: string };
 const { syncToken } = useBuilderToken();
-const syncOutsideToken = ({ doctype, name }: { doctype: string; name: string }) => {
+const isPageClientScript = (name: string) =>
+	pageStore.activePageScripts.some((script) => script.name === name);
+const syncOutsideChange = ({ doctype, name }: RealtimeUpdate) => {
 	if (doctype === "Builder Token") syncToken(name);
+	if (doctype === "Builder Client Script" && isPageClientScript(name)) pageStore.reloadPageClientScripts();
+};
+const reloadOutsidePageSave = ({ doctype, name }: RealtimeUpdate) => {
+	if (doctype === "Builder Page" && name === pageStore.activePage?.name) pageStore.reloadIfChangedOutside();
 };
 
 onActivated(async () => {
 	// tokens saved while the editor was hidden sent events no one listened to
 	if (builderTokens.list.fetched) builderTokens.reload();
 	builderStore.realtime.doctype_subscribe("Builder Token");
-	builderStore.realtime.on("list_update", syncOutsideToken);
+	builderStore.realtime.doctype_subscribe("Builder Client Script");
+	builderStore.realtime.on("list_update", syncOutsideChange);
+	builderStore.realtime.on("doc_update", reloadOutsidePageSave);
 	builderStore.realtime.on("doc_viewers", async (data: { users: [] }) => {
 		builderStore.viewers = await getUsersInfo(
 			data.users.filter((user: string) => user !== sessionUser.value),
@@ -326,8 +335,10 @@ watch(
 onDeactivated(() => {
 	builderStore.realtime.doc_close("Builder Page", pageStore.activePage?.name as string);
 	builderStore.realtime.off("doc_viewers", () => {});
-	builderStore.realtime.off("list_update", syncOutsideToken);
+	builderStore.realtime.off("list_update", syncOutsideChange);
+	builderStore.realtime.off("doc_update", reloadOutsidePageSave);
 	builderStore.realtime.doctype_unsubscribe("Builder Token");
+	builderStore.realtime.doctype_unsubscribe("Builder Client Script");
 	builderStore.viewers = [];
 });
 
