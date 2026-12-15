@@ -247,14 +247,15 @@ class PageWorkspace(Workspace):
 		self.emit_to_canvas(turn, "tool_batch", operations=[op])
 
 	def publish(self, turn: "ToolContext", ops: list[dict]) -> None:
-		"""Mirror applied ops to the canvas and save the draft, so a cancel or crash keeps
-		the work so far."""
+		"""Save the draft, so a cancel or crash keeps the work so far, then mirror applied ops
+		to the canvas. Saved first: a tool that fails rolls back to its savepoint, which keeps
+		the events waiting for the round's commit, so the canvas would get an unsaved edit."""
 		if not ops:
 			return
+		self.save_draft()
 		# after_commit: an op can name a doc this round created (a component extract), which
 		# the canvas would fetch before the round's commit and cache as missing
 		self.emit_to_canvas(turn, "tool_batch", operations=ops, after_commit=True)
-		self.save_draft()
 		self.applied_operations.extend(ops)
 
 	def hold_back_cards(self, turn: "ToolContext") -> None:
@@ -318,8 +319,18 @@ class PageWorkspace(Workspace):
 		return markup.page_mark(page_writer.load_page_root(self.page_id))
 
 	def save_draft(self) -> None:
-		"""Saved after every applied round, so a cancel or crash keeps the work done so far."""
+		"""Saved after every applied round, so a cancel or crash keeps the work done so far.
+		A save that fails puts the tree back as last saved, so the failed change doesn't ride
+		along with the next save."""
 		from builder.ai import page_writer
 
-		if self.root:
+		if not self.root:
+			return
+		frappe.db.savepoint("save_draft")
+		try:
 			page_writer.save_draft_blocks(self.page_id, self.root)
+		except Exception:
+			# a failed query aborts a Postgres transaction: nothing can be read until this rollback
+			frappe.db.rollback(save_point="save_draft")
+			self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
+			raise

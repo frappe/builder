@@ -1,3 +1,4 @@
+import json
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from builder.ai import llm, locks, page_writer
 from builder.ai.agent import loop
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, chunk, heading, make_page, texts
 
@@ -120,6 +122,9 @@ class TestTurnTransactions(IntegrationTestCase):
 		"""Whether each error event the chat got waited for a commit."""
 		return [after_commit for event, _, after_commit in self.events if event.startswith("ai_chat_error")]
 
+	def canvas_batches(self) -> list[list[dict]]:
+		return [message["operations"] for event, message, _ in self.events if "tool_batch" in event]
+
 	def last_message(self) -> dict:
 		return AISession.get(self.session_id).get_messages()[-1]
 
@@ -188,3 +193,18 @@ class TestTurnTransactions(IntegrationTestCase):
 		reply = self.last_message()["metadata"]
 		self.assertEqual(reply["status"], "complete")
 		self.assertNotIn("revertSnapshot", reply)
+
+	def test_an_edit_whose_save_failed_is_neither_saved_later_nor_shown(self):
+		model = ScriptedModel(EDIT, [("edit_page", {"ops": "@txhead {color:red}"})], "Done.")
+		with patch.object(page_writer, "save_draft_blocks", self.failing_once(page_writer.save_draft_blocks)):
+			self.turn(model)
+
+		failed, applied = [message["content"] for message in model.messages if message["role"] == "tool"]
+		self.assertTrue(failed.startswith("FAILED: edit_page errored"))
+		self.assertNotIn("FAILED", applied)
+		# the model was told the first edit failed: the second edit's save doesn't carry it, and
+		# the canvas only gets the second
+		self.assertEqual(texts(self.page)["txhead"], "Welcome")
+		self.assertEqual(load_page_root(self.page)["children"][0]["baseStyles"]["color"], "red")
+		[batch] = self.canvas_batches()
+		self.assertNotIn("Hello", json.dumps(batch))
