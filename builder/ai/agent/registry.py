@@ -65,6 +65,7 @@ class ToolContext:
 	record_usage: Callable
 	stop_requested: Callable[[], Exception | None]
 	interruptible_sleep: Callable[[float], None]
+	checkpoint: Callable[[], None]
 	# Tools that can't work for this user or model: left out of the schemas.
 	unavailable_tools: frozenset[str] = frozenset()
 	# Tools the model still sees but may not run now, with why. Kept in the schemas, which

@@ -14,6 +14,7 @@ from builder.ai.test_page_changes import ScriptedModel, chunk, heading, make_pag
 
 EDIT = [("edit_page", {"ops": '@txhead "Hello"'})]
 BUILD = [("generate_page", {"brief": "A page for a bakery"})]
+PREVIEW = "/files/written-elsewhere.webp"
 
 
 class TestTurnTransactions(IntegrationTestCase):
@@ -45,6 +46,30 @@ class TestTurnTransactions(IntegrationTestCase):
 		frappe.db.delete("Builder Snapshot", {"reference_name": self.page})
 		frappe.db.delete("Builder Page", {"name": self.page})
 		frappe.db.commit()
+
+	def write_the_page_elsewhere(self):
+		"""What the preview job does: write the page on a connection of its own, and commit. Not
+		secondary_connection(), which leaves the test on the second connection after its first use."""
+		job = frappe.local.db
+		frappe.connect()
+		try:
+			page = frappe.get_doc("Builder Page", self.page)
+			page.db_set("preview", PREVIEW, commit=True, update_modified=False)
+		finally:
+			frappe.local.db.close()
+			frappe.local.db = job
+
+	def while_the_page_changes(self, stream):
+		"""`stream`, whose first call streams while another request writes the page."""
+		calls = []
+
+		def stream_while_the_page_changes(*args, **kwargs):
+			if not calls:
+				self.write_the_page_elsewhere()
+			calls.append(1)
+			return stream(*args, **kwargs)
+
+		return stream_while_the_page_changes
 
 	def failing_once(self, write):
 		"""`write`, whose first call fails on a query, as a save on an old snapshot does. Any failed
@@ -103,6 +128,24 @@ class TestTurnTransactions(IntegrationTestCase):
 		token = locks.acquire(locks.page_key(self.page), 30)
 		self.assertIsNotNone(token)
 		locks.release(locks.page_key(self.page), token)
+
+	def test_an_edit_lands_on_a_page_written_elsewhere_while_the_model_streamed(self):
+		self.turn(self.while_the_page_changes(ScriptedModel(EDIT, "Done.")))
+
+		# saved on the snapshot from before the stream, the edit would fail: could not serialize access
+		self.assertEqual(texts(self.page)["txhead"], "Hello")
+		self.assertEqual(frappe.db.get_value("Builder Page", self.page, "preview"), PREVIEW)
+		self.assertEqual(self.last_message()["metadata"]["status"], "complete")
+		self.assert_turn_let_go()
+
+	def test_a_page_built_while_the_page_was_written_elsewhere_is_saved(self):
+		self.turn(ScriptedModel(BUILD, "Done."), generation=self.while_the_page_changes(self.build))
+
+		self.assertEqual(self.logged, [])
+		self.assertIn("Crumb", frappe.db.get_value("Builder Page", self.page, "draft_blocks"))
+		self.assertEqual(frappe.db.get_value("Builder Page", self.page, "preview"), PREVIEW)
+		self.assertEqual(self.last_message()["metadata"]["status"], "complete")
+		self.assert_turn_let_go()
 
 	def test_a_build_whose_save_fails_ends_the_turn_in_the_chat(self):
 		with patch.object(page_writer, "persist_page", self.failing_once(page_writer.persist_page)):
