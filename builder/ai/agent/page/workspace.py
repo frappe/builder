@@ -108,9 +108,9 @@ class PageWorkspace(Workspace):
 		# or write it, so edits made this turn are visible to later rounds.
 		self.tree: WorkingTree | None = None
 		self.lock: tuple[str, str] | None = None
-		# The page's state before the turn, not yet snapshotted, and the snapshot doc
-		# once the turn changes the page.
-		self.pending_state: dict | None = None
+		# The page's state before the turn, and the snapshot doc of it once the turn
+		# changes the page.
+		self.pre_turn_state: dict | None = None
 		self.revert_snapshot: str | None = None
 		# Client ops a server tool queued mid-handler (extract_component's new page tree).
 
@@ -169,7 +169,7 @@ class PageWorkspace(Workspace):
 			raise TurnBlocked("Another AI request is still working on this page. Try again in a moment.")
 		self.lock = (key, token)
 		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
-		self.pending_state = capture_page_state(self.page_id)
+		self.pre_turn_state = capture_page_state(self.page_id)
 
 	def new_page_skill(self, turn: "ToolContext") -> str:
 		"""The build guide, when the working page is empty."""
@@ -213,12 +213,20 @@ class PageWorkspace(Workspace):
 	def ensure_revert_snapshot(self) -> None:
 		"""Snapshot the page's pre-turn state the first time the turn changes it, before
 		the change lands, so even a cancelled multi-round edit stays revertable. One
-		snapshot per turn."""
-		if self.pending_state is None:
+		snapshot per turn, taken again if a rollback took it."""
+		if self.pre_turn_state is None or self.has_revert_snapshot:
 			return
-		state, self.pending_state = self.pending_state, None
-		if snapshot := save_revert_snapshot(self.page_id, state):
-			self.revert_snapshot = snapshot
+		self.revert_snapshot = save_revert_snapshot(self.page_id, self.pre_turn_state)
+		if not self.revert_snapshot:
+			# A snapshot that can't be saved isn't tried again on every change: on Postgres
+			# its failure aborts the transaction, which would fail each of them too.
+			self.pre_turn_state = None
+
+	@property
+	def has_revert_snapshot(self) -> bool:
+		"""A rollback, a failed tool's savepoint or a failed turn's, takes the snapshot it made
+		with it."""
+		return bool(self.revert_snapshot and frappe.db.exists("Builder Snapshot", self.revert_snapshot))
 
 	def edit(self, turn: "ToolContext", script: str) -> str:
 		"""Run an edit_page script on the tree, the source of truth. The block ops it
@@ -247,14 +255,15 @@ class PageWorkspace(Workspace):
 		self.emit_to_canvas(turn, "tool_batch", operations=[op])
 
 	def publish(self, turn: "ToolContext", ops: list[dict]) -> None:
-		"""Mirror applied ops to the canvas and save the draft, so a cancel or crash keeps
-		the work so far."""
+		"""Save the draft, so a cancel or crash keeps the work so far, then mirror applied ops
+		to the canvas. Saved first: a tool that fails rolls back to its savepoint, which keeps
+		the events waiting for the round's commit, so the canvas would get an unsaved edit."""
 		if not ops:
 			return
+		self.save_draft()
 		# after_commit: an op can name a doc this round created (a component extract), which
 		# the canvas would fetch before the round's commit and cache as missing
 		self.emit_to_canvas(turn, "tool_batch", operations=ops, after_commit=True)
-		self.save_draft()
 		self.applied_operations.extend(ops)
 
 	def hold_back_cards(self, turn: "ToolContext") -> None:
@@ -298,7 +307,7 @@ class PageWorkspace(Workspace):
 		metadata = {"pageMarks": {self.page_id: self.saved_mark}} if self.tree else {}
 		# Revert restores onto the open canvas, and a page built off screen isn't on it.
 		# A chat goes on across pages, and a snapshot only restores onto its own.
-		if self.revert_snapshot and not self.build_page:
+		if not self.build_page and self.has_revert_snapshot:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
 		if self.page_id and not self.open_page_id and not self.build_page:
 			# the next turn off the editor starts with no page again, and is told of this one
@@ -313,8 +322,18 @@ class PageWorkspace(Workspace):
 		return markup.page_mark(page_writer.load_page_root(self.page_id))
 
 	def save_draft(self) -> None:
-		"""Saved after every applied round, so a cancel or crash keeps the work done so far."""
+		"""Saved after every applied round, so a cancel or crash keeps the work done so far.
+		A save that fails puts the tree back as last saved, so the failed change doesn't ride
+		along with the next save."""
 		from builder.ai import page_writer
 
-		if self.root:
+		if not self.root:
+			return
+		frappe.db.savepoint("save_draft")
+		try:
 			page_writer.save_draft_blocks(self.page_id, self.root)
+		except Exception:
+			# a failed query aborts a Postgres transaction: nothing can be read until this rollback
+			frappe.db.rollback(save_point="save_draft")
+			self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
+			raise

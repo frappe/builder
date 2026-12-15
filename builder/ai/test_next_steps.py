@@ -38,6 +38,10 @@ class TestNextStepsInATurn(IntegrationTestCase):
 	saved reply carries them as metadata the chat shows as buttons."""
 
 	def setUp(self):
+		# the turn commits (AgentRunner.checkpoint); patched out so the test's rollback removes what it made
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Studio", f"next-steps-{tag}", [heading("studiohead", "Stillwater")])
 		self.session_id = AISession.create({"home": page_home(self.page)}).name

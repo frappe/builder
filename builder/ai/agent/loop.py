@@ -74,6 +74,25 @@ def redact_secrets(text: str) -> str:
 	return SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", text)
 
 
+def rollback_quietly() -> None:
+	"""Roll back a failed turn's transaction. With the database connection gone (Postgres
+	restarted mid-turn) the rollback raises too, and the turn must still end in the chat."""
+	try:
+		frappe.db.rollback()
+	except Exception:
+		logger.error("Rollback failed", exc_info=True)
+
+
+def rollback_if_aborted() -> None:
+	"""Roll back a transaction a failed query aborted (Postgres), where every later query
+	raises until the rollback. One that still works, as on MariaDB, keeps the failed round's
+	work."""
+	try:
+		frappe.db.sql("select 1")
+	except Exception:
+		rollback_quietly()
+
+
 class CancelledError(Exception):
 	"""Raised inside the stream loops when the user cancels the turn."""
 
@@ -207,6 +226,7 @@ class AgentRunner:
 			record_usage=self.record_usage,
 			stop_requested=self.stop_requested,
 			interruptible_sleep=self.interruptible_sleep,
+			checkpoint=self.checkpoint,
 		)
 
 	# --- cancellation -----------------------------------------------------
@@ -694,17 +714,25 @@ class AgentRunner:
 		self.events.emit("complete", message=msg, after_commit=True)
 
 	def fail_turn(self, message: str) -> None:
-		"""End the turn with a persisted error message + error event."""
-		message, metadata, card = self.workspace.reply(self, message, "error")
-		self.events.finish_running_steps()
-		AISession.try_append_message(
-			self.session_id,
-			"assistant",
-			message,
-			message_type="status",
-			metadata={"status": "error", **metadata, **self.events.timeline_metadata},
-		)
-		self.post_card(card)
+		"""End the turn with a persisted error message + error event. The event goes out
+		even when the message can't be saved: the chat waits for it to end the turn."""
+		try:
+			message, metadata, card = self.workspace.reply(self, message, "error")
+			self.events.finish_running_steps()
+			AISession.try_append_message(
+				self.session_id,
+				"assistant",
+				message,
+				message_type="status",
+				metadata={"status": "error", **metadata, **self.events.timeline_metadata},
+			)
+			self.post_card(card)
+		except Exception:
+			logger.error("Could not save the turn's error message", exc_info=True)
+			# sent at once: after a failed save, no commit may come to send it
+			self.events.emit("error", message=message)
+			rollback_quietly()
+			return
 		self.events.emit("error", message=message, after_commit=True)
 
 	def run(self):
@@ -765,6 +793,14 @@ class AgentRunner:
 				except NotesSentNow:
 					self.read_notes(messages)
 					continue
+				finally:
+					# However the step ended. Frappe runs Postgres at REPEATABLE READ: this
+					# transaction kept the snapshot of its first read while the model streamed,
+					# and an UPDATE to a row another request committed meanwhile (the page, by a
+					# preview job or the editor's autosave) fails as a serialization error. Only
+					# notes read in since the last commit are unsaved here, so committing gives
+					# the round's writes, or the turn's closing message, a fresh snapshot.
+					self.checkpoint()
 				self.record_round(round_index, tool_operations, summary_text)
 
 				if not tool_operations:
@@ -811,7 +847,13 @@ class AgentRunner:
 		except Exception as e:
 			if not llm.is_job_timeout(e):
 				logger.error(f"Agent LLM call failed: {e!s}", exc_info=True)
-				frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+				# without this, a transaction a failed query aborted fails the error log and the
+				# message below too, and the chat waits on the turn forever
+				rollback_if_aborted()
+				try:
+					frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+				except Exception:
+					logger.error("Could not write the Error Log", exc_info=True)
 				# Never the raw provider/exception string: it can leak internals (keys, model
 				# ids, stack detail). Full error is logged above.
 				self.fail_turn(llm.user_facing_error(e))
@@ -845,7 +887,8 @@ class AgentRunner:
 		without this, a provider timeout in round 7 would discard the pages, scripts
 		and messages written in rounds 1-6. It is also what lets the editor and the
 		chat, both separate requests, see a long turn progress instead of nothing
-		until it ends. One commit per round: individual tools never commit."""
+		until it ends. The loop also commits after each model stream, and a page
+		generation before it saves the page, so their writes get a fresh snapshot."""
 		frappe.db.commit()  # nosemgrep
 
 	def finish_turn(self, summary_text: str, started: float):
