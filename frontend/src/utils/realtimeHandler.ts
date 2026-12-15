@@ -4,10 +4,12 @@ import { createSocket } from "./socket";
 
 export default class RealTimeHandler {
 	open_docs: Set<string>;
+	open_doctypes: Set<string>;
 	socket: Socket | null;
 	subscribing: boolean;
 	constructor() {
 		this.open_docs = new Set();
+		this.open_doctypes = new Set();
 		// the editor demo may not open connections, and has no one to collaborate with
 		this.socket = editorDemo ? null : createSocket();
 		this.subscribing = false;
@@ -29,18 +31,18 @@ export default class RealTimeHandler {
 		this.socket?.emit(event, ...args);
 	}
 
+	// not throttled with doc_subscribe: a doctype subscription made in the same second as a
+	// doc subscription would be dropped, and its list_update events never arrive
 	doctype_subscribe(doctype: string) {
-		if (this.subscribing) {
+		if (this.open_doctypes.has(doctype)) {
 			return;
 		}
-		this.subscribing = true;
+		this.open_doctypes.add(doctype);
 		this.emit("doctype_subscribe", doctype);
-		setTimeout(() => {
-			this.subscribing = false;
-		}, 1000);
 	}
 
 	doctype_unsubscribe(doctype: string) {
+		this.open_doctypes.delete(doctype);
 		this.emit("doctype_unsubscribe", doctype);
 	}
 
