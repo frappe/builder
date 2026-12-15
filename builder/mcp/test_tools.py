@@ -236,6 +236,15 @@ class TestDefinitions(IntegrationTestCase):
 			with self.subTest(tool=tool.name):
 				self.assertEqual((tool.side, tool.artifact, tool.needs_approval), ("server", None, None))
 
+	def test_every_tool_has_a_title_and_says_whether_it_writes(self):
+		for listed in tools.definitions(asks_user=True):
+			with self.subTest(tool=listed["name"]):
+				self.assertTrue(listed["title"])
+				hints = listed["annotations"]
+				self.assertNotEqual(hints["readOnlyHint"], hints.get("destructiveHint", False))
+		titles = {listed["name"]: listed["title"] for listed in tools.definitions()}
+		self.assertEqual((titles["read_page"], titles["edit_page"]), ("Read page", "Edit page"))
+
 	def test_a_host_that_asks_the_user_gets_the_tools_that_ask_first(self):
 		asking = {d["name"]: d for d in tools.definitions(asks_user=True)}
 		self.assertEqual(set(asking) - {d["name"] for d in tools.definitions()}, set(tools.APPROVAL_TOOLS))

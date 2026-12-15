@@ -104,6 +104,7 @@ def definition(tool: Tool, on_page: bool) -> dict:
 		required = [*required, "version"]
 	return {
 		"name": tool.name,
+		"title": tool.name.replace("_", " ").capitalize(),
 		"description": DESCRIPTIONS.get(tool.name, tool.description),
 		"inputSchema": {
 			"type": "object",
@@ -111,7 +112,10 @@ def definition(tool: Tool, on_page: bool) -> dict:
 			"required": required,
 			"additionalProperties": False,
 		},
-		"annotations": {"readOnlyHint": tool.reads_only},
+		# a client may ask the user before a tool that is not read-only
+		"annotations": {"readOnlyHint": True}
+		if tool.reads_only
+		else {"readOnlyHint": False, "destructiveHint": True},
 	}
 
 
