@@ -1,0 +1,62 @@
+{
+	"document": {
+		"what": "documents",
+		"extensions": {
+			"pdf": "PDF",
+			"docx": "Word document",
+			"txt": "text",
+			"md": "Markdown",
+			"markdown": "Markdown",
+			"csv": "CSV"
+		},
+		"types": {
+			"application/pdf": "pdf",
+			"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+			"text/plain": "txt",
+			"text/markdown": "md",
+			"text/csv": "csv"
+		}
+	},
+	"model": {
+		"what": "3D files",
+		"extensions": {
+			"glb": "glTF binary 3D model",
+			"gltf": "glTF 3D model",
+			"fbx": "FBX 3D model",
+			"usd": "USD 3D scene",
+			"usda": "USD 3D scene",
+			"usdc": "USD 3D scene",
+			"usdz": "USDZ 3D model",
+			"blend": "Blender file",
+			"max": "3ds Max file",
+			"ma": "Maya file",
+			"mb": "Maya file",
+			"c4d": "Cinema 4D file",
+			"skp": "SketchUp file",
+			"ztl": "ZBrush file"
+		},
+		"types": {
+			"model/gltf-binary": "glb",
+			"model/gltf+json": "gltf",
+			"model/vnd.usdz+zip": "usdz"
+		}
+	},
+	"font": {
+		"what": "fonts",
+		"extensions": {
+			"woff2": "WOFF2 font",
+			"woff": "WOFF font",
+			"ttf": "TrueType font",
+			"otf": "OpenType font"
+		},
+		"types": {
+			"font/woff2": "woff2",
+			"font/woff": "woff",
+			"font/ttf": "ttf",
+			"font/otf": "otf",
+			"application/font-woff": "woff",
+			"application/x-font-ttf": "ttf",
+			"application/x-font-otf": "otf"
+		}
+	}
+}
