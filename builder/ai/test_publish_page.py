@@ -40,7 +40,7 @@ class TestPublishPage(IntegrationTestCase):
 	def publish(self, *pages: str) -> str:
 		op = {"tool_name": "publish_page", "args": {"pages": list(pages)} if pages else {}}
 		self.assertEqual(self.runner.op_kind(op), "server")
-		return self.runner.run_handler(self.runner.registry.get("publish_page"), op)
+		return self.runner.run_handler(self.runner.tools.get("publish_page"), op)
 
 	def state(self) -> tuple:
 		return frappe.db.get_value("Builder Page", self.page_id, ["published", "blocks", "draft_blocks"])

@@ -19,8 +19,9 @@ from builder.builder.tests.hosting_hooks import hosting_hooks, no_say, page_tool
 
 
 def offered(**hooks) -> set[str]:
+	"""The tools a turn on a page is offered: the page workspace's, with its page tools."""
 	with hosting_hooks(**hooks):
-		return set(build_default_registry().names())
+		return set(build_default_registry(page_tools=True).names())
 
 
 class TestAgentToolsHook(IntegrationTestCase):
@@ -39,21 +40,21 @@ class TestAgentToolsHook(IntegrationTestCase):
 
 	def test_the_model_is_sent_only_the_allowed_tools(self):
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
-			registry = build_default_registry()
+			registry = build_default_registry(page_tools=True)
 
 		self.assertEqual(
 			{schema["function"]["name"] for schema in registry.schemas()}, {"read_page", "edit_page"}
 		)
 
 	def test_a_call_to_a_withheld_tool_is_refused(self):
-		"""A name the registry does not know runs as a client op, and set_page_script is one"""
+		"""set_page_script and set_home_page are page tools, and run_python is the site's"""
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
 			runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
 
 		for name in ("run_python", "set_page_script", "set_home_page"):
 			op = {"tool_name": name, "args": {}}
 			self.assertEqual(runner.op_kind(op), "withheld")
-			self.assertTrue(runner.run_op(op, {}).startswith("FAILED"))
+			self.assertTrue(runner.run_op(op).startswith("FAILED"))
 		self.assertEqual(runner.op_kind({"tool_name": "read_page", "args": {}}), "server")
 
 	def test_a_call_to_a_tool_that_does_not_exist_is_refused(self):
@@ -63,11 +64,11 @@ class TestAgentToolsHook(IntegrationTestCase):
 		op = {"tool_name": "search_the_web", "args": {"q": "fonts"}}
 		self.assertEqual(runner.op_kind(op), "unknown")
 		self.assertEqual(
-			runner.run_op(op, {}),
-			"FAILED: there is no tool named search_the_web. Use only the tools you were given.",
+			runner.run_op(op),
+			"FAILED: there is no tool named search_the_web. Use the tools you were given.",
 		)
-		# the ops an edit_page script compiles to still reach the working tree
-		self.assertEqual(runner.op_kind({"tool_name": "update_block", "args": {}}), "client")
+		# a block op is no tool call at all: an edit_page script compiles to them, and the tree refuses a made-up one
+		self.assertEqual(runner.op_kind({"tool_name": "update_block", "args": {}}), "unknown")
 		self.assertTrue(WorkingTree({}, publishes=False).apply("search_the_web", {}).startswith("FAILED"))
 
 	def test_the_model_hears_which_tools_the_host_withheld(self):

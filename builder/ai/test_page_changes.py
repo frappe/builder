@@ -495,7 +495,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		with patch("builder.ai.api.queue_page_build") as queue:
 			self.run_turn("", next_builds=builds)
 
-		queue.assert_called_once_with(self.session_id, builds, "Administrator")
+		# and the turn's ticket, which this test's turn holds none of
+		queue.assert_called_once_with(self.session_id, builds, "Administrator", None)
 
 	def test_a_build_turn_that_leaves_a_card_holds_the_next_build_until_it_is_answered(self):
 		builds = [{"page_id": self.other, "title": "About", "route": "/about", "brief": "b"}]

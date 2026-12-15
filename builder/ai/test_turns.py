@@ -229,7 +229,10 @@ class TestQueueingATurn(TurnsTestCase):
 			patch("builder.ai.agent.loop.AgentRunner.run", side_effect=RuntimeError("model down")),
 		):
 			with self.assertRaises(RuntimeError):
-				run_agent_job("hi", MODEL["name"], turn_ticket=ticket, page_id=self.page)
+				# the shape the code before workspaces took their own arguments queued
+				run_agent_job(
+					"hi", MODEL["name"], turn_ticket=ticket, home=page_home(self.page), page_id=self.page
+				)
 		self.assertEqual(TurnQueue.in_flight(), 0)
 
 	def test_the_next_build_takes_over_the_ticket_of_the_turn_that_queued_it(self):

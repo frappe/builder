@@ -79,9 +79,7 @@ class TestRevertTurn(IntegrationTestCase):
 			runner = AgentRunner(
 				"publish it", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
 			)
-		return runner.run_handler(
-			runner.registry.get("publish_page"), {"tool_name": "publish_page", "args": {}}
-		)
+		return runner.run_handler(runner.tools.get("publish_page"), {"tool_name": "publish_page", "args": {}})
 
 	def revert(self, snapshot: str) -> tuple:
 		result = frappe.get_doc("Builder Page", self.page.name).restore_snapshot(snapshot)

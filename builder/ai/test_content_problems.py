@@ -67,7 +67,9 @@ class TestContentAHostingAppRefuses(IntegrationTestCase):
 		self.assertNotIn("{{", self.stored("draft_blocks"))
 
 	def test_refused_page_settings_are_not_saved(self):
-		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=self.page.name))
+		ctx = SimpleNamespace(
+			workspace=SimpleNamespace(page_id=self.page.name, ensure_revert_snapshot=lambda: None)
+		)
 		with (
 			hosting_hooks(builder_content_problems=[refuse_template_syntax]),
 			self.assertRaises(frappe.ValidationError),
@@ -77,7 +79,9 @@ class TestContentAHostingAppRefuses(IntegrationTestCase):
 
 	def test_a_refused_page_data_script_is_neither_run_nor_saved(self):
 		"""Bob's data script is test-run before it saves; the hosting app is asked before that run"""
-		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=self.page.name))
+		ctx = SimpleNamespace(
+			workspace=SimpleNamespace(page_id=self.page.name, ensure_revert_snapshot=lambda: None)
+		)
 		with hosting_hooks(builder_content_problems=[refuse_template_syntax]):
 			with (
 				patch(
@@ -112,7 +116,8 @@ class TestContentAHostingAppRefuses(IntegrationTestCase):
 		with hosting_hooks(builder_content_problems=[refuse_template_syntax]):
 			markup = page.get_preview_html()
 
-		self.assertNotIn("42", markup)
+		# 6*7 rendered would be a block of its own text; the page name can hold "42" by chance
+		self.assertNotRegex(markup, r">\s*42\s*<")
 		self.assertIn("carries template syntax", markup)
 
 	def test_the_hook_hears_that_the_page_is_about_to_render(self):

@@ -104,27 +104,32 @@ class TestTurnTransactions(IntegrationTestCase):
 		self.assertEqual(self.last_message()["metadata"]["status"], "complete")
 		self.assert_turn_let_go()
 
-	def test_a_save_that_fails_mid_round_ends_the_turn_in_the_chat(self):
+	def test_a_save_that_fails_mid_round_comes_back_to_the_model_and_the_next_round_lands_it(self):
+		"""edit_page is a server tool: its save failing rolls back to the tool's savepoint and
+		hands the model a FAILED result, and the commit after the next stream gives the retry a
+		fresh snapshot"""
 		save = page_writer.save_draft_blocks
+		saves = []
 
 		def save_after_a_write_elsewhere(page_id: str, root: dict):
-			# the round read the page before the other write landed: no fresh snapshot can help
-			frappe.db.get_value("Builder Page", page_id, "modified")
-			self.write_the_page_elsewhere()
+			if not saves:
+				# the round read the page before the other write landed: no fresh snapshot can help
+				frappe.db.get_value("Builder Page", page_id, "modified")
+				self.write_the_page_elsewhere()
+			saves.append(page_id)
 			save(page_id, root)
 
+		model = ScriptedModel(EDIT, EDIT, "Done.")
 		with patch.object(page_writer, "save_draft_blocks", save_after_a_write_elsewhere):
-			self.turn(ScriptedModel(EDIT))
+			self.turn(model)
 
-		[logged] = self.logged
-		self.assertIn("SerializationFailure", logged)
-		reply = self.last_message()
-		self.assertEqual(reply["metadata"]["status"], "error")
-		self.assertEqual(self.error_events(), [True])
+		failed, landed = [m["content"] for m in model.messages if m.get("role") == "tool"]
+		self.assertIn("could not serialize access", failed)
+		self.assertFalse(landed.startswith("FAILED"), landed)
+		self.assertEqual(self.logged, [])
+		self.assertEqual(self.last_message()["metadata"]["status"], "complete")
 		self.assert_turn_let_go()
-		# the rollback took the snapshot the round made, so the reply offers no Revert to it
-		self.assertNotIn("revertSnapshot", reply["metadata"])
-		self.assertEqual(texts(self.page)["txhead"], "Welcome")
+		self.assertEqual(texts(self.page)["txhead"], "Hello")
 		self.assertEqual(frappe.db.get_value("Builder Page", self.page, "preview"), PREVIEW)
 
 	def test_an_error_that_cannot_be_saved_still_reaches_the_chat(self):
