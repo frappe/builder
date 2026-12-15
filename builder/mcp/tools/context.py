@@ -18,11 +18,15 @@ from builder.ai.documents import TurnDocuments
 from builder.ai.llm import Effort
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import page_home
+from builder.ai.snapshots import save_revert_snapshot
 
 # A call is one short request. The lock outlives it only when its worker dies.
 LOCK_SECONDS = 120
 STYLE_SETS_KEY = "builder_mcp_style_sets:{user}:{page}:{version}"
 STYLE_SETS_SECONDS = 2 * 60 * 60
+# An agent's writes to a page share one snapshot until it leaves the page alone this long.
+AGENT_SNAPSHOT_KEY = "builder_mcp_agent_snapshot:{user}:{page}"
+AGENT_SNAPSHOT_SECONDS = 30 * 60
 
 
 class AgentToolContext(ToolContext):
@@ -31,8 +35,25 @@ class AgentToolContext(ToolContext):
 	sees_images = True
 
 
+class AgentPageWorkspace(PageWorkspace):
+	"""Bob keeps one snapshot per chat turn, for its Revert button. An agent has no turn, so its writes in a row
+	share one, which Version History shows."""
+
+	def get_revert_snapshot(self, state: dict) -> str | None:
+		key = AGENT_SNAPSHOT_KEY.format(user=frappe.session.user, page=self.page_id)
+		snapshot = frappe.cache.get_value(key) or save_revert_snapshot(
+			self.page_id, state, "Autosave (MCP)", "Agent"
+		)
+		if snapshot:
+			# A write that rolls back leaves no snapshot to point at.
+			frappe.db.after_commit.add(
+				lambda: frappe.cache.set_value(key, snapshot, expires_in_sec=AGENT_SNAPSHOT_SECONDS)
+			)
+		return snapshot
+
+
 def build_context(page_id: str | None) -> AgentToolContext:
-	workspace = PageWorkspace(page_home(page_id) if page_id else "dashboard")
+	workspace = AgentPageWorkspace(page_home(page_id) if page_id else "dashboard")
 	effort = Effort()
 	return AgentToolContext(
 		workspace=workspace,

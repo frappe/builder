@@ -12,7 +12,7 @@ from builder.ai.page_writer import load_page_root, save_draft_blocks
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
 from builder.mcp import tools
-from builder.mcp.tools.context import get_page_version
+from builder.mcp.tools.context import AGENT_SNAPSHOT_KEY, get_page_version
 
 PAGE = """div {display:flex;flex-direction:column;width:100%} // body
   section {padding:64px 24px} // Hero
@@ -108,6 +108,25 @@ class TestTools(IntegrationTestCase):
 		self.assertTrue(locks.held(key))
 		frappe.db.after_commit.run()
 		self.assertFalse(locks.held(key))
+
+	def test_writes_in_a_row_share_one_snapshot_that_version_history_shows(self):
+		for text in ("One", "Two"):
+			self.text("edit_page", page=self.page_id, ops=f'@mcphead01 "{text}"', version=self.version())
+		snapshots = self.snapshots()
+		self.assertEqual([(s.snapshot_type, s.label) for s in snapshots], [("Agent", "Autosave (MCP)")])
+		self.assertIn("Hello", snapshots[0].data)
+		frappe.cache.delete_value(AGENT_SNAPSHOT_KEY.format(user=frappe.session.user, page=self.page_id))
+		self.text("edit_page", page=self.page_id, ops='@mcphead01 "Three"', version=self.version())
+		self.assertIn("Two", self.snapshots()[0].data)
+		self.assertEqual(len(self.snapshots()), 2)
+
+	def snapshots(self) -> list:
+		return frappe.get_all(
+			"Builder Snapshot",
+			filters={"reference_name": self.page_id},
+			fields=["snapshot_type", "label", "data"],
+			order_by="creation desc",
+		)
 
 	def test_a_page_bob_works_on_can_be_read_and_not_changed(self):
 		with locks.guard(locks.page_key(self.page_id), 60):

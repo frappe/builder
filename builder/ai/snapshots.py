@@ -47,8 +47,10 @@ def capture_page_state(page_id: str | None) -> dict | None:
 	return state
 
 
-def save_revert_snapshot(page_id: str | None, state: dict | None) -> str | None:
-	"""Persist a captured pre-turn `state` as an "AI" snapshot and prune old ones.
+def save_revert_snapshot(
+	page_id: str | None, state: dict | None, label: str = "Before AI edit", snapshot_type: str = "AI"
+) -> str | None:
+	"""Persist a captured pre-turn `state` as a snapshot of `snapshot_type` and prune old ones of that type.
 
 	Returns the snapshot name, or None if there was nothing to save. A snapshot failure
 	never blocks the turn — the change is already applied; revert just won't be offered."""
@@ -56,9 +58,9 @@ def save_revert_snapshot(page_id: str | None, state: dict | None) -> str | None:
 		return None
 	try:
 		name = create_snapshot(
-			"Builder Page", page_id, pin_components_in_page_data(state), "Before AI edit", "AI"
+			"Builder Page", page_id, pin_components_in_page_data(state), label, snapshot_type
 		)
-		prune_snapshots("Builder Page", page_id, keep=KEEP_AI_SNAPSHOTS, snapshot_type="AI")
+		prune_snapshots("Builder Page", page_id, keep=KEEP_AI_SNAPSHOTS, snapshot_type=snapshot_type)
 		return name
 	except Exception:
 		logger.warning("Failed to save AI revert snapshot", exc_info=True)
