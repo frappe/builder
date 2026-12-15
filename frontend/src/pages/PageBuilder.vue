@@ -135,6 +135,7 @@ import blockController from "@/utils/blockController";
 import { offerPendingAssetImport } from "@/utils/builderBlockCopyPaste";
 import componentController from "@/utils/componentController.js";
 import { getPageUsageMessage, getRootBlockTemplate } from "@/utils/helpers";
+import { blockLabel, shareScreen } from "@/utils/sharedScreen";
 import { useBuilderEvents } from "@/utils/useBuilderEvents";
 import { useBuilderToken } from "@/utils/useBuilderToken";
 import { useDebounceFn } from "@vueuse/core";
@@ -155,6 +156,21 @@ const usageCount = ref(0);
 const componentUsedInPages = ref<BuilderPage[]>([]);
 const pageListDialog = ref(false);
 const blockContextMenu = ref<InstanceType<typeof BlockContextMenu> | null>(null);
+
+// a selection inside a component being edited is not on the page
+shareScreen(
+	() => `page:${route.params.pageId}`,
+	() => ({
+		selected_blocks:
+			canvasStore.editingMode === "page"
+				? (canvasStore.activeCanvas?.selectedBlocks || []).map((block) => ({
+						id: block.blockId,
+						label: blockLabel(block),
+					}))
+				: [],
+		canvas_theme: builderStore.canvasDarkMode ? "dark" : "light",
+	}),
+);
 
 watch(
 	[
