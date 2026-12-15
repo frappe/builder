@@ -2,7 +2,7 @@
 with the reply, and the answer text streamed so far.
 
 Realtime event contract (consumed by the frontend). Every event name is
-suffixed with the CHANNEL, the chat's home (Workspace.channel), such as
+suffixed with the CHANNEL, the chat's home (Workspace.home), such as
 `page:<page id>`, `dashboard` or a plugin's home, e.g. `ai_chat_stream_<channel>`:
 
     ai_chat_progress       {message}
@@ -31,7 +31,7 @@ suffixed with the CHANNEL, the chat's home (Workspace.channel), such as
     ai_chat_complete       {message}
     ai_chat_error          {message}
 
-All events also carry {session_id} and the workspace's tags (Workspace.event_tags),
+All events also carry {session_id} and the tags the workspace sets at start,
 such as {page_id} for a page chat. Clarify messages are persisted+committed
 before the event fires, so a session reload on receipt is race-free.
 """
@@ -53,9 +53,9 @@ class TurnEvents:
 	def __init__(self, user: str, session_id: str | None, channel: str | None, tags: dict | None = None):
 		self.user = user
 		self.session_id = session_id
-		# From the workspace (Workspace.channel), else the session's.
+		# The workspace's home, else the session's.
 		self.channel = channel or session_id
-		# Fields every event carries, from the workspace (Workspace.event_tags).
+		# Fields every event carries, which the workspace sets at start.
 		self.tags = tags or {}
 		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
 		# on the final message: what the model thought about, the tools it ran, and the

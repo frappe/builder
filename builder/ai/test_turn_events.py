@@ -6,9 +6,8 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
-from builder.ai.agent.loop import SCRIPT_TWIN_TOOLS, AgentRunner, CancelledError
-from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.loop import AgentRunner, CancelledError
+from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
 from builder.ai.api import get_ai_session
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
@@ -32,7 +31,7 @@ class TestTurnEvents(UnitTestCase):
 
 	def test_a_turn_on_the_open_page_names_no_page(self):
 		workspace = PageWorkspace(page_home("page-open"))
-		events = TurnEvents("Administrator", None, workspace.channel, workspace.event_tags)
+		events = TurnEvents("Administrator", None, workspace.home, workspace.event_tags)
 		with self.record():
 			events.emit("progress", message="Thinking")
 
@@ -210,9 +209,9 @@ class TestLiveTurn(UnitTestCase):
 
 class TestStepLabels(IntegrationTestCase):
 	def test_every_tool_the_loop_runs_as_a_step_has_a_line_in_the_users_words(self):
-		registry = build_default_registry()
+		registry = build_page_registry()
 		as_steps = [registry.get(name) for name in registry.names()]
-		as_steps = [t for t in as_steps if t.side == "server" or t.name in SCRIPT_TWIN_TOOLS]
+		as_steps = [t for t in as_steps if t.side == "server"]
 
 		unnamed = [t.name for t in as_steps if not (t.label or t.describe)]
 		self.assertEqual(unnamed, [])
@@ -222,7 +221,7 @@ class TestStepLabels(IntegrationTestCase):
 		open_page = make_page("Landing", f"sl-landing-{tag}", [])
 		other = make_page("Contact", f"sl-contact-{tag}", [])
 		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=open_page))
-		read_page = build_default_registry().get("read_page")
+		read_page = build_page_registry().get("read_page")
 
 		lines = {
 			repr(args): read_page.step_labels(ctx, args)[1]

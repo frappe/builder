@@ -18,7 +18,7 @@ class TestExtractComponent(IntegrationTestCase):
 		ctx = SimpleNamespace(
 			workspace=SimpleNamespace(
 				root={"blockId": "root", "element": "div", "children": [header]},
-				queue_client_op=lambda op: events.append(op["tool_name"]),
+				replace_blocks=lambda turn, blocks: events.append("set_page_blocks"),
 			),
 		)
 
