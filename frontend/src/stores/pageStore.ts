@@ -117,20 +117,7 @@ const usePageStore = defineStore("pageStore", {
 			canvasStore.clearVersionPreview();
 			canvasStore.activeCanvas?.setRootBlock(this.pageBlocks[0], resetCanvas, true, keepViewport);
 
-			if (page.client_scripts?.length) {
-				// Fetch full script documents for each script
-				const scriptsResource = createListResource({
-					doctype: "Builder Client Script",
-					fields: ["script_type", "name", "script"],
-					filters: [["name", "in", page.client_scripts.map((script) => script.builder_script)]],
-					auto: true,
-				});
-
-				await scriptsResource.list.promise;
-				this.activePageScripts = scriptsResource.data as BuilderClientScript[];
-			} else {
-				this.activePageScripts = [];
-			}
+			await this.loadPageClientScripts(page);
 
 			nextTick(() => {
 				const componentStore = useComponentStore();
@@ -153,6 +140,56 @@ const usePageStore = defineStore("pageStore", {
 					}
 				}, 50);
 			});
+		},
+
+		async loadPageClientScripts(page: BuilderPage) {
+			if (!page.client_scripts?.length) {
+				this.activePageScripts = [];
+				return;
+			}
+			const scriptsResource = createListResource({
+				doctype: "Builder Client Script",
+				fields: ["script_type", "name", "script"],
+				filters: [["name", "in", page.client_scripts.map((script) => script.builder_script)]],
+				auto: true,
+			});
+			await scriptsResource.list.promise;
+			this.activePageScripts = scriptsResource.data as BuilderClientScript[];
+		},
+
+		// An MCP client, Desk or another tab saved the page. A queued save of the old tree
+		// is dropped, the same way as for Bob's server edits, so that it cannot write over
+		// the newer draft. A save already in flight can still land after the outside write.
+		async reloadIfChangedOutside() {
+			const builderStore = useBuilderStore();
+			const canvasStore = useCanvasStore();
+			const pageName = this.activePage?.name;
+			if (!pageName || canvasStore.editingMode !== "page" || canvasStore.versionPreviewBlock) return;
+			if (builderStore.aiBuildingCanvas) return;
+			while (this.saveId) await new Promise((resolve) => setTimeout(resolve, 100));
+			const [page] = (await webPages.fetchOne.submit(pageName)) as BuilderPage[];
+			if (page && page.modified !== this.activePage?.modified) await this.reloadOutsideChange(pageName);
+		},
+
+		async reloadOutsideChange(pageName: string) {
+			const droppedEdit = this.savingPage;
+			useBuilderStore().aiEditEpoch++;
+			await this.setPage(pageName, false, router.currentRoute.value.query);
+			this.scriptsVersion++;
+			if (droppedEdit) {
+				toast.warning(__("This page changed outside the editor"), {
+					description: __("Your last edit was not saved."),
+				});
+			}
+		},
+
+		// a client script of this page was saved outside the client script manager
+		async reloadPageClientScripts() {
+			if (!this.activePage) return;
+			const scriptText = () => this.activePageScripts.map((script) => script.name + script.script).join();
+			const before = scriptText();
+			await this.loadPageClientScripts(this.activePage);
+			if (scriptText() !== before) this.scriptsVersion++;
 		},
 
 		loadRouteVariables(pageName: string, routeParams: Record<string, unknown> | null = null) {

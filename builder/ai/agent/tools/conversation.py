@@ -24,7 +24,7 @@ from builder.ai.session import AISession
 from builder.ai.stock_look import unseen_creams
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 ELEMENT_KINDS = frozenset(
 	{
@@ -57,7 +57,7 @@ STOCK_TILES = (
 )
 
 
-def run_present_ui(ctx: "AgentRunner", args: dict) -> str | None:
+def run_present_ui(ctx: "ToolContext", args: dict) -> str | None:
 	text = (args.get("text") or "").strip()
 	# mockup markup comes off before the size cap and the checks; it renders last
 	sketches = Sketch.take(args.get("ui"))

@@ -9,15 +9,17 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def run_create_page(ctx: "AgentRunner", args: dict) -> str:
-	return ctx.workspace.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
+def run_create_page(ctx: "ToolContext", args: dict) -> str:
+	result = ctx.workspace.page_changes.propose_page(args.get("title"), args.get("route"), args.get("brief"))
+	if not result.startswith("FAILED"):
+		ctx.workspace.hold_back_cards(ctx)
+	return result
 
 
 def describe_create_page(ctx, args: dict) -> tuple[str, str] | None:
@@ -31,7 +33,6 @@ create_page = Tool(
 	describe=describe_create_page,
 	label=("Proposing a new page", "Proposed a new page"),
 	side="server",
-	available=on_pages,
 	handler=run_create_page,
 	description=(
 		"Propose a NEW page for this site, only when the user asks for another page (an empty open "
@@ -57,7 +58,7 @@ create_page = Tool(
 )
 
 
-def run_work_on_page(ctx: "AgentRunner", args: dict) -> str:
+def run_work_on_page(ctx: "ToolContext", args: dict) -> str:
 	from builder.ai.agent.tools.query import resolve_page_reference
 
 	page_id, why = resolve_page_reference(str(args.get("page") or ""))
@@ -72,7 +73,7 @@ work_on_page = Tool(
 	name="work_on_page",
 	side="server",
 	handler=run_work_on_page,
-	available=lambda ctx: on_pages(ctx) and not ctx.workspace.open_page_id,
+	available=lambda ctx: not ctx.workspace.open_page_id,
 	label=("Opening a page to work on", "Opened a page to work on"),
 	description=(
 		"Make an existing page this turn's working page, as if it were open in the editor. Every "
@@ -93,3 +94,4 @@ work_on_page = Tool(
 )
 
 TOOLS = [create_page, work_on_page]
+PAGE_TOOLS = TOOLS

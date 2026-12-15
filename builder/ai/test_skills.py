@@ -3,8 +3,7 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from builder.ai.agent.context import CarriedSkillContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
-from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession, page_home
@@ -12,7 +11,7 @@ from builder.ai.skills import Skills
 
 
 def offered(skills=None) -> set[str]:
-	return {schema["function"]["name"] for schema in build_default_registry().schemas(skills)}
+	return {schema["function"]["name"] for schema in build_page_registry().schemas(skills)}
 
 
 def runner_on(root) -> AgentRunner:
@@ -30,7 +29,7 @@ class TestSkillBoundTools(UnitTestCase):
 
 	def test_calling_one_before_its_skill_asks_for_the_skill(self):
 		runner = runner_on({"blockId": "root", "children": []})
-		tool = runner.registry.get("write_page_data_script")
+		tool = runner.tools.get("write_page_data_script")
 
 		out = runner.run_handler(tool, {"tool_name": tool.name, "args": {}})
 

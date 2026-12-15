@@ -1,8 +1,7 @@
 """Block editing with a markup edit script (agent/edits.py). edit_page changes the working
-page: the loop applies it to the WorkingTree and mirrors the accepted ops to the canvas.
+page: the workspace applies it to the WorkingTree and mirrors the accepted ops to the canvas.
 edit_other_page changes another page: the edit waits for the user's OK on a card."""
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
@@ -21,6 +20,15 @@ EDIT_OPS_DOC = (
 )
 
 
+def run_edit_page(ctx, args: dict) -> str:
+	content = ctx.workspace.edit(ctx, args.get("ops") or "")
+	# a page built this turn gets a preview before the turn may end: its self-review
+	# catches empty rows and fonts that never loaded
+	if not ctx.workspace.unreviewed_build:
+		ctx.propose_reply(str(args.get("reply") or ""))
+	return content
+
+
 def describe_edit_other_page(ctx, args: dict) -> tuple[str, str]:
 	"""Names the page, since none of the edit shows on the canvas. The handler swaps in
 	what changed once the edit applies."""
@@ -36,17 +44,22 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 		return f"FAILED: {why}. Nothing was changed."
 	if page_id == ctx.workspace.page_id:
 		return "FAILED: that is your working page. Change it with edit_page. Nothing was changed."
-	content, changes = ctx.workspace.page_changes.edit(page_id, args.get("ops") or "", ctx.style_sets)
+	content, changes = ctx.workspace.page_changes.edit(
+		page_id, args.get("ops") or "", ctx.workspace.style_sets
+	)
 	if "FAILED" in content:
 		ctx.tool_failures.append(f"edit_other_page({page_id}): {content}")
 	if changes:
+		ctx.workspace.hold_back_cards(ctx)
 		ctx.events.set_done_summary(f"Prepared for {page_row(page_id)['title']}: {'; '.join(changes)}")
 	return content
 
 
 edit_page = Tool(
 	name="edit_page",
-	side="client",
+	side="server",
+	handler=run_edit_page,
+	label=("Editing the page", "Edited the page"),
 	description=(
 		"Change the open page's blocks with a markup script. Put every edit of the round in "
 		"ONE script: each round costs a model call, so a section, a restyle of twenty "
@@ -75,7 +88,6 @@ edit_other_page = Tool(
 	name="edit_other_page",
 	describe=describe_edit_other_page,
 	side="server",
-	available=on_pages,
 	description=(
 		"Change another page of this site with an edit_page script, using refs from a read_page "
 		"of it this turn. The edits are held, not applied: the user confirms them on a card when "
@@ -93,3 +105,4 @@ edit_other_page = Tool(
 )
 
 TOOLS = [edit_page, edit_other_page]
+PAGE_TOOLS = TOOLS

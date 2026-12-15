@@ -1,11 +1,9 @@
 import type Block from "@/block";
 import BuilderCanvas from "@/components/BuilderCanvas.vue";
 import webComponent from "@/data/webComponent";
-import { webPages } from "@/data/webPage";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import usePageStore from "@/stores/pageStore";
-import { BuilderPage } from "@/types/doctypes";
 import blockController from "@/utils/blockController";
 import getBlockTemplate from "@/utils/blockTemplate";
 
@@ -428,13 +426,8 @@ export function useBuilderEvents(
 	useEventListener(document, "visibilitychange", () => {
 		if (document.visibilityState === "visible" && !fragmentCanvas.value) {
 			if (route.params.pageId && route.params.pageId !== "new") {
-				const currentModified = pageStore.activePage?.modified;
 				webComponent.reload();
-				webPages.fetchOne.submit(pageStore.activePage?.name).then((doc: BuilderPage[] | null) => {
-					if (currentModified !== doc?.[0]?.modified) {
-						pageStore.setPage(route.params.pageId as string, false, route.query);
-					}
-				});
+				pageStore.reloadIfChangedOutside();
 			}
 		}
 	});

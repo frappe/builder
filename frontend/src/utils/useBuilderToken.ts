@@ -1,7 +1,7 @@
 import builderTokenStore from "@/data/builderToken";
 import { BuilderToken } from "@/types/doctypes";
 import { historyTimestamp } from "@/utils/historyTimestamp";
-import { toast } from "frappe-ui";
+import { call, toast } from "frappe-ui";
 import { computed, ref } from "vue";
 
 export const defaultBuilderToken = {
@@ -21,6 +21,10 @@ export const tokenType = (token: Partial<BuilderToken>): NonNullable<BuilderToke
 };
 
 type TokenFields = Pick<BuilderToken, "token_name" | "value" | "dark_value" | "group">;
+
+const SYNCED_FIELDS = ["token_name", "value", "dark_value", "group", "type"] as const;
+const isSameToken = (token?: Partial<BuilderToken>, other?: Partial<BuilderToken>) =>
+	!!token && !!other && SYNCED_FIELDS.every((key) => (token[key] || "") === (other[key] || ""));
 type TokenChange = { name: string; before: TokenFields; after: TokenFields };
 type TokenHistoryEntry = { changes: TokenChange[]; at: number };
 
@@ -100,12 +104,15 @@ function builderTokenComposable() {
 	};
 
 	let pendingUpdates: Promise<unknown> = Promise.resolve();
+	// so that the realtime echo of this tab's own save is not taken for an outside change
+	const lastSavedTokens = new Map<string, Partial<BuilderToken>>();
 
 	const updateVariable = async (builderToken: Partial<BuilderToken>) => {
 		if (!builderToken.name || !builderToken.token_name || !builderToken.value) {
 			throw new Error("Variable name, id and value are required");
 		}
 		const fields = { ...builderToken };
+		lastSavedTokens.set(builderToken.name, fields);
 		// A save already in flight must finish before undo or redo writes its replacement.
 		const update = pendingUpdates.then(() => builderTokenStore.setValue.submit(fields));
 		pendingUpdates = update.catch(() => {});
@@ -118,6 +125,40 @@ function builderTokenComposable() {
 		}
 		await builderTokenStore.delete.submit(name);
 		forgetTokenHistory([name]);
+	};
+
+	// the newest sync of each token: a reply that lands after a newer one is dropped
+	const tokenSyncs = new Map<string, number>();
+
+	// The store loads once, so a token saved elsewhere (an MCP client, Desk, another tab)
+	// reaches the canvas only through this. One row is fetched, so a token being dragged
+	// in a picker keeps its unsaved value.
+	const syncToken = async (name: string) => {
+		const sync = (tokenSyncs.get(name) || 0) + 1;
+		tokenSyncs.set(name, sync);
+		await pendingUpdates;
+		const [row] = await call<BuilderToken[]>("frappe.client.get_list", {
+			doctype: "Builder Token",
+			fields: builderTokenStore.fields,
+			filters: { name },
+			limit_page_length: 1,
+		});
+		if (tokenSyncs.get(name) !== sync) return;
+		const current = (builderTokenStore.data || []).find((token: BuilderToken) => token.name === name);
+		if (!row && !current) return;
+		if (row && (isSameToken(row, current) || isSameToken(row, lastSavedTokens.get(name)))) return;
+		writeToken(name, row);
+		// the outside change replaced this tab's last save, so a later row equal to it is not an echo
+		lastSavedTokens.delete(name);
+		forgetTokenHistory([name]);
+	};
+
+	const writeToken = (name: string, row: BuilderToken | undefined) => {
+		const tokens: BuilderToken[] = builderTokenStore.data || [];
+		if (!row) builderTokenStore.data = tokens.filter((token) => token.name !== name);
+		else if (tokens.some((token) => token.name === name))
+			builderTokenStore.data = tokens.map((token) => (token.name === name ? row : token));
+		else builderTokenStore.data = [row, ...tokens];
 	};
 
 	const fontTokens = computed(() =>
@@ -186,6 +227,7 @@ function builderTokenComposable() {
 		createVariable,
 		updateVariable,
 		deleteVariable,
+		syncToken,
 		recordTokenChange,
 		clearTokenRedo,
 		clearTokenHistory,

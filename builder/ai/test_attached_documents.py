@@ -8,6 +8,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import api, document_text
+from builder.ai.agent.artifact import generate_page_markup
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.documents import AttachedDocument, TurnDocuments
@@ -252,6 +253,21 @@ class TestDocumentParts(IntegrationTestCase):
 		prompt = runner.build_messages()[-1]["content"]
 		self.assertIn("publishes a copy", prompt[0]["text"])
 		self.assertTrue(prompt[1]["text"].startswith("Attached file 1: menu.pdf"))
+
+	def test_a_page_build_reads_the_turn_s_documents(self):
+		page, session = chat_session()
+		runner = AgentRunner(
+			"make a menu page",
+			"m",
+			"k",
+			workspace=PageWorkspace(page_home(page)),
+			session_id=session,
+			documents=self.saved_menu().payload(),
+		)
+		with patch("builder.ai.agent.artifact.llm.complete", return_value=iter(())) as model:
+			generate_page_markup(runner.tool_context, {"brief": "A menu page"}, {})
+		build = model.call_args.args[1][-1]["content"]
+		self.assertTrue(build[1]["text"].startswith("Attached file 1: menu.pdf"))
 
 
 class Test3DFiles(IntegrationTestCase):

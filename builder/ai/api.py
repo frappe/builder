@@ -31,7 +31,7 @@ logger = frappe.logger("builder.ai.api")
 logger.setLevel(logging.INFO)
 
 # The chat panel's screen context goes into the context of every turn of the chat.
-MAX_CONTEXT_CHARS = 4000
+MAX_SCREEN_CONTEXT_CHARS = 4000
 
 
 @frappe.whitelist()
@@ -41,17 +41,14 @@ def run(
 	home: str,
 	model: str | None = None,
 	session_id: str | None = None,
-	selected_block_ids: list | None = None,
 	images: list | None = None,
-	selected_block_context: list | None = None,
 	display_text: str | None = None,
-	canvas_theme: str | None = None,
 	effort: str | None = None,
-	context: dict | None = None,
+	screen_context: dict | None = None,
 	documents: list | None = None,
 ):
 	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
-	"page:<id>" in the editor, "dashboard" or a plugin's home. `context` is what the panel
+	"page:<id>" in the editor, "dashboard" or a plugin's home. `screen_context` is what the panel
 	says about the user's screen, for the home's workspace.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
@@ -59,16 +56,15 @@ def run(
 	"""
 	logger.info(f"run: home={home}, model={model}, session_id={session_id}")
 	get_workspace_class(home)
-	if context and len(json.dumps(context)) > MAX_CONTEXT_CHARS:
+	if screen_context and len(json.dumps(screen_context)) > MAX_SCREEN_CONTEXT_CHARS:
 		frappe.throw(
-			_("The chat panel's context is too large. Keep it under {0} characters of JSON.").format(
-				MAX_CONTEXT_CHARS
+			_("The chat panel's screen context is too large. Keep it under {0} characters of JSON.").format(
+				MAX_SCREEN_CONTEXT_CHARS
 			)
 		)
 	page_id = page_of(home)
 
 	attached = TurnImages.from_request(images)
-	canvas_theme = canvas_theme if canvas_theme in ("light", "dark") else None
 
 	# Guard concurrency for an established session first — nothing may persist on the
 	# busy path. The worker takes the atomic run lock; this check just gives a fast
@@ -107,13 +103,11 @@ def run(
 		session = AISession.get(session_id)
 		session.move_to(home)
 		# each message keeps the page it was sent from, since a chat goes on across pages
-		msg_meta: dict = {"selectedBlockContext": selected_block_context or []}
+		msg_meta: dict = {}
 		if page_id:
 			msg_meta["page"] = page_row(page_id)
-		if canvas_theme:
-			msg_meta["canvasTheme"] = canvas_theme
-		if context:
-			msg_meta["context"] = context
+		if screen_context:
+			msg_meta["screen_context"] = screen_context
 		if thinking.level:
 			msg_meta["effort"] = thinking.level
 		if attached:
@@ -137,11 +131,9 @@ def run(
 		model=resolved_model,
 		user=frappe.session.user,
 		home=home,
-		context=context,
+		screen_context=screen_context,
 		session_id=session_id,
-		selected_block_ids=selected_block_ids,
 		images=attached.payload(),
-		canvas_theme=canvas_theme,
 		effort=thinking.level,
 		# only when there are any: a worker still on the code before documents takes no such argument
 		**({"documents": docs.payload()} if docs else {}),
@@ -304,22 +296,21 @@ def queue_page_build(
 		f"proposed:\n{page.get('brief') or '(no brief, use the conversation)'}\n\n"
 		"Finish with a short summary of what you built."
 	)
-	return continue_session(
-		session_id,
-		prompt,
-		page_id=page["page_id"],
-		turn_ticket=turn_ticket,
-		next_builds=builds[1:],
-		user=user,
-	)
+	work = {"page_id": page["page_id"], "next_builds": builds[1:]}
+	return continue_session(session_id, prompt, workspace_args=work, turn_ticket=turn_ticket, user=user)
 
 
 def continue_session(
-	session_id: str, prompt: str, page_id: str | None = None, turn_ticket: str | None = None, **job
+	session_id: str,
+	prompt: str,
+	workspace_args: dict | None = None,
+	turn_ticket: str | None = None,
+	**job,
 ) -> bool:
 	"""Queue a turn the server starts itself, on the session's model and effort. The
-	chat stays at its home; `page_id` is the page that turn builds. A turn queued by a running
-	one takes over its `turn_ticket`. A turn that can't be queued says why in the chat."""
+	chat stays at its home. `workspace_args` go to the home's workspace, such as the page
+	a build turn builds. A turn queued by a running one takes over its `turn_ticket`. A turn
+	that can't be queued says why in the chat."""
 	from builder.ai.site_key import UsageLimitError, ensure_allowance_left
 
 	try:
@@ -340,10 +331,9 @@ def continue_session(
 			model=resolved_model,
 			user=job.pop("user", None) or frappe.session.user,
 			home=home,
-			context=turn.get("context"),
-			page_id=page_id,
+			screen_context=turn.get("screen_context"),
+			workspace_args=workspace_args,
 			session_id=session_id,
-			canvas_theme=turn.get("canvasTheme"),
 			effort=thinking.level,
 			**job,
 		)
@@ -798,7 +788,8 @@ def test_api_key(provider: str | None = None, api_key: str | None = None):
 	call_model, overrides, routed_key = route(actual_model, api_key)
 	key = typed_key or routed_key
 	messages = [{"role": "user", "content": "Say 'OK' if you can read this"}]
-	params = prepare_request(call_model, messages, {"max_tokens": 10})
+	# the Responses API, which OpenAI's own models go through, refuses fewer than 16
+	params = prepare_request(call_model, messages, {"max_tokens": 16})
 	try:
 		call_metered(
 			Charge.open(key, messages, params, model=call_model),
