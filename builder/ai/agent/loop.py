@@ -870,17 +870,25 @@ class AgentRunner:
 		self.events.emit("complete", message=msg, after_commit=True)
 
 	def fail_turn(self, message: str) -> None:
-		"""End the turn with a persisted error message + error event."""
-		message, metadata, card = self.workspace_reply(message, "error")
-		self.events.finish_running_steps()
-		AISession.try_append_message(
-			self.session_id,
-			"assistant",
-			message,
-			message_type="status",
-			metadata={"status": "error", **metadata, **self.events.timeline_metadata},
-		)
-		self.post_card(card)
+		"""End the turn with a persisted error message + error event. The event goes out
+		even when the message can't be saved: the chat waits for it to end the turn."""
+		try:
+			message, metadata, card = self.workspace_reply(message, "error")
+			self.events.finish_running_steps()
+			AISession.try_append_message(
+				self.session_id,
+				"assistant",
+				message,
+				message_type="status",
+				metadata={"status": "error", **metadata, **self.events.timeline_metadata},
+			)
+			self.post_card(card)
+		except Exception:
+			logger.error(f"Could not save the turn's error message: {redacted_traceback()}")
+			# sent at once: after a failed save, no commit may come to send it
+			self.events.emit("error", message=message)
+			frappe.db.rollback()
+			return
 		self.events.emit("error", message=message, after_commit=True)
 
 	def run(self):
@@ -1015,6 +1023,11 @@ class AgentRunner:
 		except Exception as e:
 			if not llm.is_job_timeout(e):
 				logger.error(f"Agent LLM call failed: {redacted_traceback()}")
+				# A failed query aborts a Postgres transaction, and every later one raises
+				# until it rolls back: the error log and message below died that way, and
+				# the chat waited on the turn forever. Earlier rounds are committed
+				# (checkpoint); this round's writes go, as a failed round's should.
+				frappe.db.rollback()
 				frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
 				# Never the raw provider/exception string: it can leak internals (keys, model
 				# ids, stack detail). Full error is logged above.

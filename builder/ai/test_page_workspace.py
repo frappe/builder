@@ -18,6 +18,10 @@ class TestPageWorkspace(IntegrationTestCase):
 		commit = patch.object(frappe.db, "commit")
 		commit.start()
 		self.addCleanup(commit.stop)
+		# and a failed round's rollback, which with no commits would take this test's page and chat
+		rollback = patch.object(frappe.db, "rollback")
+		rollback.start()
+		self.addCleanup(rollback.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"pc-home-{tag}", [heading("pchead", "Welcome")])
 		self.session_id = AISession.create({"home": page_home(self.page)}).name

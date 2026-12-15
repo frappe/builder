@@ -1,0 +1,114 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from builder.ai import llm, locks, page_writer
+from builder.ai.agent import loop
+from builder.ai.agent.loop import AgentRunner
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.session import AISession, page_home
+from builder.ai.test_page_changes import ScriptedModel, heading, make_page, texts
+
+EDIT = [("edit_page", {"ops": '@txhead "Hello"'})]
+PREVIEW = "/files/written-elsewhere.webp"
+
+
+class TestTurnTransactions(IntegrationTestCase):
+	"""A turn's job reads the page, then holds its transaction open while the model streams. Frappe
+	runs Postgres at REPEATABLE READ, so when another request commits a change to the page meanwhile
+	(the preview job, the editor's autosave), the job can't write the page on its old snapshot.
+
+	The other request needs a connection of its own and real commits, so what these tests make is
+	committed, and deleted again in tearDown."""
+
+	def setUp(self):
+		tag = frappe.generate_hash(length=6)
+		self.page = make_page("Home", f"tx-home-{tag}", [heading("txhead", "Welcome")])
+		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		frappe.db.commit()
+		self.events: list[tuple[str, bool]] = []
+		self.logged: list[str] = []
+
+	def tearDown(self):
+		frappe.db.rollback()
+		frappe.db.delete(AISession.MESSAGE_DOCTYPE, {"session": self.session_id})
+		frappe.db.delete(AISession.DOCTYPE, {"name": self.session_id})
+		frappe.db.delete("Builder Snapshot", {"reference_name": self.page})
+		frappe.db.delete("Builder Page", {"name": self.page})
+		frappe.db.commit()
+
+	def write_the_page_elsewhere(self):
+		"""What the preview job does: write the page on a connection of its own, and commit. Not
+		secondary_connection(), which leaves the test on the second connection after its first use."""
+		job = frappe.local.db
+		frappe.connect()
+		try:
+			page = frappe.get_doc("Builder Page", self.page)
+			page.db_set("preview", PREVIEW, commit=True, update_modified=False)
+		finally:
+			frappe.local.db.close()
+			frappe.local.db = job
+
+	def turn(self, model) -> AgentRunner:
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
+		with (
+			patch.object(llm, "complete_with_tools", model),
+			patch("frappe.publish_realtime", self.record_event),
+			patch.object(loop.logger, "error", lambda message, *args, **kwargs: self.logged.append(message)),
+			# an Error Log commits on a connection of its own, and would outlive the test
+			patch("frappe.log_error"),
+			patch.object(AgentRunner, "maybe_name_session"),
+		):
+			runner.run()
+		return runner
+
+	def record_event(self, event: str, message: dict | None = None, **kwargs):
+		self.events.append((event, kwargs.get("after_commit", False)))
+
+	def error_events(self) -> list[bool]:
+		"""Whether each error event the turn sent waited for a commit."""
+		return [after_commit for event, after_commit in self.events if event.startswith("ai_chat_error")]
+
+	def last_message(self) -> dict:
+		return AISession.get(self.session_id).get_messages()[-1]
+
+	def assert_turn_let_go(self):
+		self.assertFalse(AISession.is_session_running(self.session_id))
+		token = locks.acquire(locks.page_key(self.page), 30)
+		self.assertIsNotNone(token)
+		locks.release(locks.page_key(self.page), token)
+
+	def test_a_save_that_fails_mid_round_ends_the_turn_in_the_chat(self):
+		save = page_writer.save_draft_blocks
+
+		def save_after_a_write_elsewhere(page_id: str, root: dict):
+			# the round read the page before the other write landed: no fresh snapshot can help
+			frappe.db.get_value("Builder Page", page_id, "modified")
+			self.write_the_page_elsewhere()
+			save(page_id, root)
+
+		with patch.object(page_writer, "save_draft_blocks", save_after_a_write_elsewhere):
+			self.turn(ScriptedModel(EDIT))
+
+		[logged] = self.logged
+		self.assertIn("SerializationFailure", logged)
+		reply = self.last_message()
+		self.assertEqual(reply["metadata"]["status"], "error")
+		self.assertEqual(self.error_events(), [True])
+		self.assert_turn_let_go()
+		# the rollback took the snapshot the round made, so the reply offers no Revert to it
+		self.assertNotIn("revertSnapshot", reply["metadata"])
+		self.assertEqual(texts(self.page)["txhead"], "Welcome")
+		self.assertEqual(frappe.db.get_value("Builder Page", self.page, "preview"), PREVIEW)
+
+	def test_an_error_that_cannot_be_saved_still_reaches_the_chat(self):
+		unsaved = frappe.QueryDeadlockError("could not serialize access due to concurrent update")
+		with patch.object(AISession, "try_append_message", side_effect=unsaved):
+			self.turn(ScriptedModel(RuntimeError("model down")))
+
+		# sent at once: no commit is coming to send it
+		self.assertEqual(self.error_events(), [False])
+		self.assert_turn_let_go()

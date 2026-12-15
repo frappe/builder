@@ -252,8 +252,13 @@ class PageWorkspace(Workspace):
 		and the snapshot that Revert restores."""
 		metadata = {"pageMarks": {self.page_id: self.saved_mark}} if self.tree else {}
 		# Revert restores onto the open canvas, and a page built off screen isn't on it.
-		# A chat goes on across pages, and a snapshot only restores onto its own.
-		if self.revert_snapshot and not self.build_page:
+		# A chat goes on across pages, and a snapshot only restores onto its own. A failed
+		# round's rollback takes the snapshot it made with it.
+		if (
+			self.revert_snapshot
+			and not self.build_page
+			and frappe.db.exists("Builder Snapshot", self.revert_snapshot)
+		):
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
 		if self.page_id and not self.open_page_id and not self.build_page:
 			# the next turn off the editor starts with no page again, and is told of this one
