@@ -1,5 +1,5 @@
 """Bob's tools over MCP (builder.mcp.tools). Each call is a request of its own, so nothing but the page, the
-lock and the style sets may carry over from one to the next."""
+lock and the style sets may carry over from one to the next. A change names the page version it was written for."""
 
 from unittest.mock import patch
 
@@ -8,10 +8,11 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import locks
 from builder.ai.agent.registry import build_default_registry
-from builder.ai.page_writer import load_page_root
+from builder.ai.page_writer import load_page_root, save_draft_blocks
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
 from builder.mcp import tools
+from builder.mcp.tools.context import get_page_version
 
 PAGE = """div {display:flex;flex-direction:column;width:100%} // body
   section {padding:64px 24px} // Hero
@@ -41,10 +42,52 @@ class TestTools(IntegrationTestCase):
 	def first_block(self) -> dict:
 		return load_page_root(self.page_id)["children"][0]
 
+	def version(self, page_id: str | None = None) -> str:
+		return get_page_version(page_id or self.page_id)
+
+	def edit_in_editor(self, text: str) -> None:
+		root = load_page_root(self.page_id)
+		root["children"][0]["innerHTML"] = text
+		save_draft_blocks(self.page_id, root)
+
+	def test_a_reply_about_a_page_ends_with_its_version(self):
+		read = self.text("read_page", page=self.page_id)
+		self.assertTrue(read.endswith(f"Page version: {self.version()}"))
+		edited = self.text("edit_page", page=self.page_id, ops='@mcphead01 "Hi"', version=self.version())
+		self.assertTrue(edited.endswith(f"Page version: {self.version()}"))
+		self.assertNotIn(self.version(), read)
+
+	def test_a_change_for_a_version_changed_since_is_refused_with_the_page(self):
+		for name, arguments in (("edit_page", {"ops": '@mcphead01 "Hi"'}), ("write_page", {"markup": PAGE})):
+			with self.subTest(tool=name):
+				seen = self.version()
+				self.edit_in_editor(f"Edited before {name}")
+				refused = self.call(name, page=self.page_id, version=seen, **arguments)["error"]
+				self.assertTrue(refused.startswith(tools.WRITE_REFUSED.format(version=seen)))
+				self.assertIn(f'"Edited before {name}"', refused)
+				self.assertTrue(refused.endswith(f"Page version: {self.version()}"))
+				self.assertEqual(self.first_block()["innerHTML"], f"Edited before {name}")
+
+	def test_two_agents_on_one_page_each_see_the_others_change(self):
+		seen = self.version()
+		self.text("edit_page", page=self.page_id, ops='@mcphead01 "First"', version=seen)
+		refused = self.call("edit_page", page=self.page_id, ops='@mcphead01 "Second"', version=seen)
+		self.assertIn('"First"', refused["error"])
+		self.text("edit_page", page=self.page_id, ops='@mcphead01 "Second"', version=self.version())
+		self.assertEqual(self.first_block()["innerHTML"], "Second")
+
+	def test_an_editor_saving_the_page_as_it_was_keeps_its_version(self):
+		seen = self.version()
+		save_draft_blocks(self.page_id, load_page_root(self.page_id))
+		self.text("edit_page", page=self.page_id, ops='@mcphead01 "Hi"', version=seen)
+
 	def test_an_edit_lands_in_the_draft_and_on_an_open_editor(self):
 		self.assertIn('h1 "Hello"', self.text("read_page", page=self.route))
 		with patch("frappe.publish_realtime") as publish_realtime:
-			self.assertIn("Applied 1 op", self.text("edit_page", page=self.page_id, ops='@mcphead01 "Hi"'))
+			self.assertIn(
+				"Applied 1 op",
+				self.text("edit_page", page=self.page_id, ops='@mcphead01 "Hi"', version=self.version()),
+			)
 		self.assertEqual(self.first_block()["innerHTML"], "Hi")
 		events = [call.args[0] for call in publish_realtime.call_args_list]
 		self.assertIn(f"ai_chat_tool_batch_{page_home(self.page_id)}", events)
@@ -54,21 +97,21 @@ class TestTools(IntegrationTestCase):
 			f'  h2 "{n}" {{font-size:64px;line-height:1;color:red;margin:0px}}\n'
 			for n in ("One", "Two", "Three")
 		)
-		self.text("write_page", page=self.page_id, markup=f"div // body\n{cards}")
+		self.text("write_page", page=self.page_id, markup=f"div // body\n{cards}", version=self.version())
 		self.assertIn("$s1 {", self.text("read_page", page=self.page_id))
-		self.text("edit_page", page=self.page_id, ops='add @root\n  h3 $s1 "Three"')
+		self.text("edit_page", page=self.page_id, ops='add @root\n  h3 $s1 "Three"', version=self.version())
 		self.assertEqual(load_page_root(self.page_id)["children"][-1]["baseStyles"]["fontSize"], "64px")
 
 	def test_a_write_keeps_the_page_until_its_request_commits(self):
 		key = locks.page_key(self.page_id)
-		tools.run("edit_page", {"page": self.page_id, "ops": '@mcphead01 "Hi"'})
+		tools.run("edit_page", {"page": self.page_id, "ops": '@mcphead01 "Hi"', "version": self.version()})
 		self.assertTrue(locks.held(key))
 		frappe.db.after_commit.run()
 		self.assertFalse(locks.held(key))
 
 	def test_a_page_bob_works_on_can_be_read_and_not_changed(self):
 		with locks.guard(locks.page_key(self.page_id), 60):
-			refused = self.call("edit_page", page=self.page_id, ops='@mcphead01 "Hi"')
+			refused = self.call("edit_page", page=self.page_id, ops='@mcphead01 "Hi"', version=self.version())
 			self.assertIn("still working on this page", refused["error"])
 			self.text("read_page", page=self.page_id)
 		self.assertEqual(self.first_block()["innerHTML"], "Hello")
@@ -76,14 +119,19 @@ class TestTools(IntegrationTestCase):
 	def test_a_new_page_is_created_written_and_published(self):
 		created = self.text("create_page", title="Visit", route=f"{self.route}/visit")
 		page_id = created.split()[2].rstrip(".")
-		self.assertIn("Slow mornings", self.text("write_page", page=page_id, markup=PAGE))
+		self.assertTrue(created.endswith(f"Page version: {self.version(page_id)}"))
+		written = self.text("write_page", page=page_id, markup=PAGE, version=self.version(page_id))
+		self.assertIn("Slow mornings", written)
 		self.assertFalse(frappe.db.get_value("Builder Page", page_id, "published"))
 		self.assertIn("Published Visit", self.text("publish_page", page=page_id))
 		self.assertTrue(frappe.db.get_value("Builder Page", page_id, "published"))
 
 	def test_a_taken_route_and_empty_markup_are_errors(self):
 		self.assertIn("taken", self.call("create_page", title="Again", route=self.route)["error"])
-		self.assertIn("no blocks", self.call("write_page", page=self.page_id, markup="  ")["error"])
+		self.assertIn(
+			"no blocks",
+			self.call("write_page", page=self.page_id, markup="  ", version=self.version())["error"],
+		)
 
 	def test_a_preview_comes_back_as_images(self):
 		image = {"caption": "c", "data_url": "data:image/webp;base64,AAAA"}
@@ -95,34 +143,34 @@ class TestTools(IntegrationTestCase):
 		tool = build_default_registry().get("preview_page")
 		with patch.object(tool, "handler", preview):
 			outcome = self.call("preview_page", page=self.page_id)
-		self.assertEqual(
-			outcome, {"text": "Sees images: True", "images": [{"mimeType": "image/webp", "data": "AAAA"}]}
-		)
+		self.assertEqual(outcome["images"], [{"mimeType": "image/webp", "data": "AAAA"}])
+		self.assertTrue(outcome["text"].startswith("Sees images: True\n\nPage version: "))
 
 	def test_an_edit_that_changes_nothing_is_an_error(self):
 		self.assertIn(
-			"@nosuch not found", self.call("edit_page", page=self.page_id, ops='@nosuch "x"')["error"]
+			"@nosuch not found",
+			self.call("edit_page", page=self.page_id, ops='@nosuch "x"', version=self.version())["error"],
 		)
 
 	def test_arguments_are_checked_before_the_tool_runs(self):
 		for arguments, why in (
-			({"page": self.page_id}, "Missing argument: ops."),
+			({"page": self.page_id}, "Missing argument: ops, version."),
 			({"page": self.page_id, "ops": "x", "reply": "Done"}, "Unknown argument: reply."),
-			({"page": "no-such-page", "ops": "x"}, "no page on this site"),
+			({"page": "no-such-page", "ops": "x", "version": "v"}, "no page on this site"),
 		):
 			with self.subTest(why=why):
 				self.assertIn(why, self.call("edit_page", **arguments)["error"])
 
 	def test_a_page_the_user_cannot_edit_is_refused(self):
 		with patch("frappe.has_permission", side_effect=frappe.PermissionError("Not permitted")):
-			refused = self.call("edit_page", page=self.page_id, ops='@mcphead01 "Hi"')
+			refused = self.call("edit_page", page=self.page_id, ops='@mcphead01 "Hi"', version=self.version())
 		self.assertEqual(refused, {"error": "Not permitted"})
 		self.assertEqual(self.first_block()["innerHTML"], "Hello")
 
 	def test_a_call_that_crashes_is_undone(self):
 		tool = build_default_registry().get("edit_page")
 		with patch.object(tool, "handler", side_effect=RuntimeError), self.assertRaises(RuntimeError):
-			tools.run("edit_page", {"page": self.page_id, "ops": "x"})
+			tools.run("edit_page", {"page": self.page_id, "ops": "x", "version": self.version()})
 		self.rollback.assert_called_once()
 		frappe.db.after_rollback.run()
 		self.assertFalse(locks.held(locks.page_key(self.page_id)))
@@ -131,7 +179,8 @@ class TestTools(IntegrationTestCase):
 class TestDefinitions(IntegrationTestCase):
 	def test_a_page_tool_names_its_page_and_takes_no_turn_argument(self):
 		listed = {tool["name"]: tool for tool in tools.definitions()}
-		self.assertEqual(listed["edit_page"]["inputSchema"]["required"], ["page", "ops"])
+		self.assertEqual(listed["edit_page"]["inputSchema"]["required"], ["page", "ops", "version"])
+		self.assertEqual(listed["write_page"]["inputSchema"]["required"], ["page", "markup", "version"])
 		self.assertNotIn("reply", listed["edit_page"]["inputSchema"]["properties"])
 		self.assertEqual(list(listed["publish_page"]["inputSchema"]["properties"]), ["page"])
 		self.assertTrue(listed["read_page"]["annotations"]["readOnlyHint"])

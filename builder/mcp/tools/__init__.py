@@ -4,11 +4,12 @@ user, so the page lock, the Revert snapshot and the live sync of open editors ho
 
 import frappe
 
+from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.registry import Tool, build_default_registry
 from builder.ai.agent.tools.query import resolve_page_reference
 from builder.ai.agent.workspace import TurnBlocked
 from builder.mcp.tools import pages
-from builder.mcp.tools.context import build_context, keep_style_sets, open_page
+from builder.mcp.tools.context import build_context, get_page_version, keep_style_sets, open_page
 
 INSTRUCTIONS = """These tools read and change the site's pages. A page is a tree of styled blocks, read and written as page markup.
 
@@ -16,6 +17,7 @@ INSTRUCTIONS = """These tools read and change the site's pages. A page is a tree
 - Call read_guide('markup') before your first edit. read_page gives each block an @ref, and edit_page changes blocks by @ref.
 - New page: create_page, read_guide('new-page'), then write_page. Read the site's other pages first, and match them unless the user wants a new look.
 - After write_page or a large edit, call preview_page and fix what looks broken.
+- Each reply about a page ends with its version. edit_page and write_page take the version from your last call on that page, and refuse a page changed since, such as in the editor.
 - Changes are saved to the page's draft. Page scripts, page settings and design tokens are live at once. Call publish_page only when the user asks for it.
 - Facts about a real business, person or product come from the user. Never invent testimonials, ratings or statistics.
 
@@ -38,6 +40,16 @@ PAGE_TOOLS = (
 # Arguments of a chat turn: its reply, and the pages it names beside the open one.
 TURN_ARGUMENTS = ("reply", "page_id", "pages")
 PAGE_ARGUMENT = {"type": "string", "description": "The page's id, route or title."}
+# They rewrite blocks of the page the agent saw, so they name the version they were written for.
+BLOCK_WRITES = ("edit_page", "write_page")
+VERSION_ARGUMENT = {
+	"type": "string",
+	"description": "The page version your last call on this page gave. A page changed since is refused.",
+}
+WRITE_REFUSED = (
+	"Not changed: this page changed since version {version}, such as in the editor. Its blocks now are below. "
+	"Keep those changes, and send your change again with the new version."
+)
 # How a handler's reply starts when it changed nothing.
 NOTHING_DONE = ("FAILED", "Applied 0 of")
 # Bob's own text is about cards and the open page.
@@ -72,6 +84,9 @@ def definition(tool: Tool, on_page: bool) -> dict:
 	if on_page:
 		properties = {"page": PAGE_ARGUMENT, **properties}
 		required = ["page", *required]
+	if tool.name in BLOCK_WRITES:
+		properties["version"] = VERSION_ARGUMENT
+		required = [*required, "version"]
 	return {
 		"name": tool.name,
 		"description": DESCRIPTIONS.get(tool.name, tool.description),
@@ -110,11 +125,32 @@ def run_tool(tool: Tool, on_page: bool, arguments: dict) -> dict:
 			return {"error": f"{why}. Find it with query_records('Builder Page')."}
 		frappe.has_permission("Builder Page", "read" if tool.reads_only else "write", doc=page_id, throw=True)
 	ctx = build_context(page_id)
-	if on_page:
-		open_page(ctx, tool.reads_only)
-	text = tool.handler(ctx, {key: value for key, value in arguments.items() if key != "page"})
-	if on_page:
-		keep_style_sets(ctx)
+	seen_version = arguments.get("version")
+	arguments = {key: value for key, value in arguments.items() if key not in ("page", "version")}
+	if not on_page:
+		return get_outcome(ctx, tool.handler(ctx, arguments))
+	open_page(ctx, tool.reads_only)
+	return run_on_page(tool, ctx, arguments, seen_version)
+
+
+def run_on_page(tool: Tool, ctx, arguments: dict, seen_version: str | None) -> dict:
+	"""A page tool's call, with the page's version after it. A change written for a version someone else changed
+	since is refused, inside the page lock, with the page as it is now."""
+	page_id = ctx.workspace.page_id
+	if seen_version and seen_version != (version := get_page_version(page_id)):
+		page = render_page_context(ctx.workspace.root, sets=ctx.workspace.style_sets)
+		keep_style_sets(ctx, version)
+		refused = WRITE_REFUSED.format(version=seen_version)
+		return {"error": f"{refused}\n\n{page}\n\nPage version: {version}"}
+	outcome = get_outcome(ctx, tool.handler(ctx, arguments))
+	version = get_page_version(page_id)
+	keep_style_sets(ctx, version)
+	if "text" in outcome:
+		outcome["text"] += f"\n\nPage version: {version}"
+	return outcome
+
+
+def get_outcome(ctx, text: str) -> dict:
 	if text.startswith(NOTHING_DONE):
 		return {"error": text}
 	return {"text": text, "images": [image_content(image["data_url"]) for image in ctx.pending_images]}

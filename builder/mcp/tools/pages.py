@@ -12,6 +12,7 @@ from builder.ai.agent.tools.settings import emit_refetch
 from builder.ai.page_writer import persist_page
 from builder.ai.prompts import Prompts
 from builder.ai.skills import Skills
+from builder.mcp.tools.context import get_page_version
 
 if TYPE_CHECKING:
 	from builder.ai.agent.registry import ToolContext
@@ -27,7 +28,10 @@ def run_create_page(ctx: "ToolContext", args: dict) -> str:
 	page = insert_page(args)
 	if page["status"] != "created":
 		return f"FAILED: {page['detail']}."
-	return f"Created page {page['page_id']}. It is empty and not published: build it with write_page."
+	return (
+		f"Created page {page['page_id']}. It is empty and not published: build it with write_page.\n\n"
+		f"Page version: {get_page_version(page['page_id'])}"
+	)
 
 
 def run_write_page(ctx: "ToolContext", args: dict) -> str:

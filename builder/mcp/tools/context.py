@@ -1,11 +1,13 @@
 """What Bob's tools get when an outside agent calls them. In a chat one turn makes many calls, and its
 runner keeps the working page, the lock and the style sets between them. Here each call is a request of its
-own, so it opens the page itself, and the style sets wait in Redis for the agent's next call."""
+own, so it opens the page itself, and the style sets wait in Redis for the agent's next call on that version of
+the page."""
 
 import time
 
 import frappe
 
+from builder.ai import markup
 from builder.ai.agent.clock import TurnClock
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.page.workspace import PageWorkspace
@@ -19,7 +21,7 @@ from builder.ai.session import page_home
 
 # A call is one short request. The lock outlives it only when its worker dies.
 LOCK_SECONDS = 120
-STYLE_SETS_KEY = "builder_mcp_style_sets:{user}:{page}"
+STYLE_SETS_KEY = "builder_mcp_style_sets:{user}:{page}:{version}"
 STYLE_SETS_SECONDS = 2 * 60 * 60
 
 
@@ -61,21 +63,28 @@ def open_page(ctx: AgentToolContext, reads_only: bool) -> None:
 	"""Load the working page. A write also takes the lock that Bob's turns take, and raises TurnBlocked
 	when one of them has it."""
 	workspace = ctx.workspace
-	workspace.style_sets = frappe.cache.get_value(style_sets_key(workspace.page_id)) or {}
 	if reads_only:
 		workspace.tree = WorkingTree(load_page_root(workspace.page_id))
-		return
-	workspace.open_working_page(ctx, LOCK_SECONDS)
-	# Not before the commit: the next writer would load the page without this call's change.
-	frappe.db.after_commit.add(lambda: workspace.close(ctx))
-	frappe.db.after_rollback.add(lambda: workspace.close(ctx))
+	else:
+		workspace.open_working_page(ctx, LOCK_SECONDS)
+		# Not before the commit: the next writer would load the page without this call's change.
+		frappe.db.after_commit.add(lambda: workspace.close(ctx))
+		frappe.db.after_rollback.add(lambda: workspace.close(ctx))
+	key = style_sets_key(workspace.page_id, get_page_version(workspace.page_id))
+	workspace.style_sets = frappe.cache.get_value(key) or {}
 
 
-def keep_style_sets(ctx: AgentToolContext) -> None:
-	"""An edit may name a style set ($s1) that an earlier read showed."""
-	key = style_sets_key(ctx.workspace.page_id)
+def get_page_version(page_id: str) -> str:
+	"""The page's blocks as a short mark. An agent sends back the version it last saw with each change, so a
+	change written for a page someone else changed since is refused."""
+	return markup.page_mark(load_page_root(page_id))
+
+
+def keep_style_sets(ctx: AgentToolContext, version: str) -> None:
+	"""An edit may name a style set ($s1) that an earlier read of this version of the page showed."""
+	key = style_sets_key(ctx.workspace.page_id, version)
 	frappe.cache.set_value(key, ctx.workspace.style_sets, expires_in_sec=STYLE_SETS_SECONDS)
 
 
-def style_sets_key(page_id: str) -> str:
-	return STYLE_SETS_KEY.format(user=frappe.session.user, page=page_id)
+def style_sets_key(page_id: str, version: str) -> str:
+	return STYLE_SETS_KEY.format(user=frappe.session.user, page=page_id, version=version)
