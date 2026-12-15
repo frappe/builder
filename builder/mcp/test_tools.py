@@ -171,6 +171,32 @@ class TestTools(IntegrationTestCase):
 			self.call("edit_page", page=self.page_id, ops='@nosuch "x"', version=self.version())["error"],
 		)
 
+	def test_a_tool_that_asks_first_proposes_and_changes_only_once_approved(self):
+		proposal = tools.run("set_home_page", {"route": self.route}, asks_user=True)
+		self.assertEqual(
+			proposal, {"confirm": f"Set the site home page to '{self.route}'?", "args": {"route": self.route}}
+		)
+		self.assertNotEqual(frappe.db.get_single_value("Builder Settings", "home_page"), self.route)
+		self.assertNotIn("error", tools.apply("set_home_page", proposal["args"]))
+		self.assertEqual(frappe.db.get_single_value("Builder Settings", "home_page"), self.route)
+
+	def test_a_form_proposal_names_its_page(self):
+		arguments = {"doctype_name": "MCP Signup", "fields": [{"fieldname": "email", "fieldtype": "Data"}]}
+		proposal = tools.run(
+			"connect_form", {"page": self.route, "form_selector": "form", **arguments}, asks_user=True
+		)
+		self.assertEqual(proposal["args"]["page_id"], self.page_id)
+
+	def test_a_declined_proposal_and_a_user_who_cannot_apply_are_errors(self):
+		declined = tools.run("seed_sample_data", {"doctype": "No Such Type", "rows": [{}]}, asks_user=True)
+		self.assertTrue(declined["error"].startswith("DECLINED"))
+		with patch("frappe.has_permission", side_effect=frappe.PermissionError("Not permitted")):
+			self.assertEqual(
+				tools.run("set_home_page", {"route": "x"}, asks_user=True), {"error": "Not permitted"}
+			)
+			self.assertEqual(tools.apply("set_home_page", {"route": "x"}), {"error": "Not permitted"})
+		self.assertIn("Unknown pending action", tools.apply("edit_page", {})["error"])
+
 	def test_arguments_are_checked_before_the_tool_runs(self):
 		for arguments, why in (
 			({"page": self.page_id}, "Missing argument: ops, version."),
@@ -209,6 +235,14 @@ class TestDefinitions(IntegrationTestCase):
 		for tool, _on_page in tools.get_tools().values():
 			with self.subTest(tool=tool.name):
 				self.assertEqual((tool.side, tool.artifact, tool.needs_approval), ("server", None, None))
+
+	def test_a_host_that_asks_the_user_gets_the_tools_that_ask_first(self):
+		asking = {d["name"]: d for d in tools.definitions(asks_user=True)}
+		self.assertEqual(set(asking) - {d["name"] for d in tools.definitions()}, set(tools.APPROVAL_TOOLS))
+		for name, on_page in tools.APPROVAL_TOOLS.items():
+			with self.subTest(tool=name):
+				self.assertTrue(build_default_registry().get(name).needs_approval)
+				self.assertEqual("page" in asking[name]["inputSchema"]["required"], on_page)
 
 	def test_every_guide_is_there(self):
 		for name in tools.pages.GUIDES:
