@@ -122,6 +122,7 @@ import { installEditorDemo } from "@/components/EditorDemo";
 import Dialog from "@/components/Controls/Dialog.vue";
 import PageListModal from "@/components/Modals/PageListModal.vue";
 import TemplatesDialog from "@/components/Templates/TemplatesDialog.vue";
+import builderTokens from "@/data/builderToken";
 import { webPages } from "@/data/webPage";
 import { sessionUser } from "@/router";
 import useBuilderStore from "@/stores/builderStore";
@@ -135,6 +136,7 @@ import { offerPendingAssetImport } from "@/utils/builderBlockCopyPaste";
 import componentController from "@/utils/componentController.js";
 import { getPageUsageMessage, getRootBlockTemplate } from "@/utils/helpers";
 import { useBuilderEvents } from "@/utils/useBuilderEvents";
+import { useBuilderToken } from "@/utils/useBuilderToken";
 import { useDebounceFn } from "@vueuse/core";
 import { createResource, KeyboardShortcutsDialog, useKeyboardShortcut } from "frappe-ui";
 import { computed, onActivated, onDeactivated, onMounted, provide, ref, watch, watchEffect } from "vue";
@@ -254,7 +256,16 @@ async function saveExpandedEditorContent(val: string) {
 	canvasStore.showEditorDialog = false;
 }
 
+const { syncToken } = useBuilderToken();
+const syncOutsideToken = ({ doctype, name }: { doctype: string; name: string }) => {
+	if (doctype === "Builder Token") syncToken(name);
+};
+
 onActivated(async () => {
+	// tokens saved while the editor was hidden sent events no one listened to
+	if (builderTokens.list.fetched) builderTokens.reload();
+	builderStore.realtime.doctype_subscribe("Builder Token");
+	builderStore.realtime.on("list_update", syncOutsideToken);
 	builderStore.realtime.on("doc_viewers", async (data: { users: [] }) => {
 		builderStore.viewers = await getUsersInfo(
 			data.users.filter((user: string) => user !== sessionUser.value),
@@ -315,6 +326,8 @@ watch(
 onDeactivated(() => {
 	builderStore.realtime.doc_close("Builder Page", pageStore.activePage?.name as string);
 	builderStore.realtime.off("doc_viewers", () => {});
+	builderStore.realtime.off("list_update", syncOutsideToken);
+	builderStore.realtime.doctype_unsubscribe("Builder Token");
 	builderStore.viewers = [];
 });
 
