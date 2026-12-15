@@ -955,6 +955,15 @@ class AgentRunner:
 				except NotesSentNow:
 					self.read_notes(messages)
 					continue
+				finally:
+					# However the step ended. Frappe runs Postgres at REPEATABLE READ: this
+					# transaction kept the snapshot of its first read all the while the model
+					# streamed, and an UPDATE to a row another request committed meanwhile (the
+					# page, by a preview job or the editor's autosave) fails as a serialization
+					# error. Nothing of the round is written yet (only notes read in since the
+					# last commit), so committing gives the round's writes, or the turn's closing
+					# message, a fresh snapshot, and a round still lands whole.
+					self.checkpoint()
 				self.record_round(round_index, tool_operations, summary_text)
 				if self.finish_reasons[-1:] == [llm.REFUSED]:
 					# a refusal can cut a reply off mid-call, so nothing of this round is applied
@@ -1072,7 +1081,9 @@ class AgentRunner:
 		without this, a provider timeout in round 7 would discard the pages, scripts
 		and messages written in rounds 1-6. It is also what lets the editor and the
 		chat, both separate requests, see a long turn progress instead of nothing
-		until it ends. One commit per round: individual tools never commit."""
+		until it ends. The loop also commits after each model stream, and a page
+		generation before it saves the page, so their writes get a fresh snapshot;
+		other tools never commit."""
 		frappe.db.commit()  # nosemgrep
 
 	def finish_turn(self, summary_text: str, started: float):

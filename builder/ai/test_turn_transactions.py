@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import frappe
@@ -5,10 +6,11 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm, locks, page_writer
 from builder.ai.agent import loop
+from builder.ai.agent.artifact import generate_page_markup
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.session import AISession, page_home
-from builder.ai.test_page_changes import ScriptedModel, heading, make_page, texts
+from builder.ai.test_page_changes import ScriptedModel, chunk, heading, make_page, texts
 
 EDIT = [("edit_page", {"ops": '@txhead "Hello"'})]
 PREVIEW = "/files/written-elsewhere.webp"
@@ -50,6 +52,17 @@ class TestTurnTransactions(IntegrationTestCase):
 			frappe.local.db.close()
 			frappe.local.db = job
 
+	def model_while_the_page_changes(self, *rounds):
+		"""The scripted model, whose first step streams while another request writes the page."""
+		model = ScriptedModel(*rounds)
+
+		def stream(*args, **kwargs):
+			if len(model.rounds) == len(rounds):
+				self.write_the_page_elsewhere()
+			return model(*args, **kwargs)
+
+		return stream
+
 	def turn(self, model) -> AgentRunner:
 		runner = AgentRunner(
 			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
@@ -80,6 +93,16 @@ class TestTurnTransactions(IntegrationTestCase):
 		token = locks.acquire(locks.page_key(self.page), 30)
 		self.assertIsNotNone(token)
 		locks.release(locks.page_key(self.page), token)
+
+	def test_an_edit_lands_on_a_page_written_elsewhere_while_the_model_streamed(self):
+		self.turn(self.model_while_the_page_changes(EDIT, "Done."))
+
+		# saved on the snapshot from before the stream, the edit fails: could not serialize access
+		self.assertEqual(self.logged, [])
+		self.assertEqual(texts(self.page)["txhead"], "Hello")
+		self.assertEqual(frappe.db.get_value("Builder Page", self.page, "preview"), PREVIEW)
+		self.assertEqual(self.last_message()["metadata"]["status"], "complete")
+		self.assert_turn_let_go()
 
 	def test_a_save_that_fails_mid_round_ends_the_turn_in_the_chat(self):
 		save = page_writer.save_draft_blocks
@@ -112,3 +135,25 @@ class TestTurnTransactions(IntegrationTestCase):
 		# sent at once: no commit is coming to send it
 		self.assertEqual(self.error_events(), [False])
 		self.assert_turn_let_go()
+
+	def test_a_generated_page_is_saved_when_the_page_was_written_elsewhere_meanwhile(self):
+		runner = AgentRunner(
+			"build it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
+		runner.workspace.open(runner)
+		self.addCleanup(runner.workspace.close, runner)
+		# the generator keeps its raw output there
+		self.addCleanup(
+			Path(frappe.get_site_path("private", "files", f"ai-generation-{self.page}.txt")).unlink,
+			missing_ok=True,
+		)
+
+		def stream(*args, **kwargs):
+			self.write_the_page_elsewhere()
+			return iter([chunk(content='section\n  h1 "Crumb"\n', finish_reason="stop")])
+
+		with patch.object(llm, "complete", stream), patch("frappe.publish_realtime"):
+			generate_page_markup(runner, {"brief": "A page for a bakery"}, {"id": 0, "kind": "tool"})
+
+		self.assertIn("Crumb", frappe.db.get_value("Builder Page", self.page, "draft_blocks"))
+		self.assertEqual(frappe.db.get_value("Builder Page", self.page, "preview"), PREVIEW)

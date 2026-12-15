@@ -206,6 +206,10 @@ class TestRefusal(IntegrationTestCase):
 	the round it cut off."""
 
 	def setUp(self):
+		# the turn commits (AgentRunner.checkpoint); patched out so the test's rollback removes what it made
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		self.tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"refusal-{self.tag}", [heading("head1", "Welcome")])
 		self.session_id = AISession.create({"home": page_home(self.page)}).name
@@ -256,6 +260,10 @@ class TestPageGenerationThinking(IntegrationTestCase):
 	streams into a thinking step meanwhile, so neither the chat nor the canvas sits silent."""
 
 	def setUp(self):
+		# the turn commits (AgentRunner.checkpoint); patched out so the test's rollback removes what it made
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		self.tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"thinking-{self.tag}", [heading("head1", "Welcome")])
 		self.session_id = AISession.create({"home": page_home(self.page)}).name
