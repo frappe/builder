@@ -4,7 +4,6 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm, locks
-from builder.ai.agent import loop
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
@@ -19,10 +18,6 @@ class TestPageWorkspace(IntegrationTestCase):
 		commit = patch.object(frappe.db, "commit")
 		commit.start()
 		self.addCleanup(commit.stop)
-		# and a failed turn's rollback, which with no commits would take this test's page and chat
-		rollback = patch.object(loop, "rollback_quietly")
-		rollback.start()
-		self.addCleanup(rollback.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"pc-home-{tag}", [heading("pchead", "Welcome")])
 		self.session_id = AISession.create({"home": page_home(self.page)}).name

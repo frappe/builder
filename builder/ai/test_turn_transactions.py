@@ -22,11 +22,12 @@ PREVIEW = "/files/written-elsewhere.webp"
 class TestTurnTransactions(IntegrationTestCase):
 	"""A turn's job reads the page, then holds its transaction open while the model streams. Frappe
 	runs Postgres at REPEATABLE READ, so when another request commits a change to the page meanwhile
-	(the preview job, the editor's autosave), the job can't write the page on its old snapshot. On
-	Postgres the failed query aborts the transaction: every later query fails until a rollback.
+	(the preview job, the editor's autosave), the job can't write the page on its old snapshot; nor
+	can it on MariaDB with innodb_snapshot_isolation, on by default from 11.6.2. On Postgres the
+	failed query aborts the transaction: every later query fails until a rollback.
 
-	A failed turn rolls back, and the other request works on a connection of its own, so what these
-	tests make is committed, and deleted again in tearDown."""
+	The turn commits, and the other request works on a connection of its own, so what these tests
+	make is committed, and deleted again in tearDown."""
 
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
@@ -173,15 +174,27 @@ class TestTurnTransactions(IntegrationTestCase):
 		self.assert_turn_let_go()
 
 	def test_a_turn_that_lost_its_database_connection_still_ends_in_the_chat(self):
-		# Postgres restarted mid-turn: every query, the rollback too, raises
-		gone = frappe.db.OperationalError("server closed the connection unexpectedly")
-		with (
-			patch.object(frappe.db, "rollback", side_effect=gone),
-			patch.object(AISession, "try_append_message", side_effect=gone),
-		):
-			self.turn(ScriptedModel(RuntimeError("model down")), log_error=gone)
+		def model_while_the_database_restarts(*args, **kwargs):
+			# every later query raises, the rollback's too
+			frappe.db._conn.close()
+			raise RuntimeError("model down")
+
+		gone = (frappe.db.OperationalError, frappe.db.InterfaceError)
+		# the job's own commit fails too, once the turn has ended
+		with self.assertRaises(gone):
+			self.turn(model_while_the_database_restarts, log_error=frappe.db.OperationalError("gone"))
+		frappe.db.connect()
 
 		self.assertEqual(self.error_events(), [False])
+		self.assertEqual(
+			self.logged[1:],
+			[
+				"Rollback failed",
+				"Could not write the Error Log",
+				"Could not save the turn's error message",
+				"Rollback failed",
+			],
+		)
 		self.assert_turn_let_go()
 
 	def test_a_reply_offers_no_revert_to_a_snapshot_a_failed_edit_took_back(self):

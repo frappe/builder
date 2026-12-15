@@ -83,6 +83,16 @@ def rollback_quietly() -> None:
 		logger.error("Rollback failed", exc_info=True)
 
 
+def rollback_if_aborted() -> None:
+	"""Roll back a transaction a failed query aborted (Postgres), where every later query
+	raises until the rollback. One that still works, as on MariaDB, keeps the failed round's
+	work."""
+	try:
+		frappe.db.sql("select 1")
+	except Exception:
+		rollback_quietly()
+
+
 class CancelledError(Exception):
 	"""Raised inside the stream loops when the user cancels the turn."""
 
@@ -837,11 +847,9 @@ class AgentRunner:
 		except Exception as e:
 			if not llm.is_job_timeout(e):
 				logger.error(f"Agent LLM call failed: {e!s}", exc_info=True)
-				# A failed query aborts a Postgres transaction, and every later query raises until
-				# it rolls back: without this the error log and the message below fail too, and
-				# the chat waits on the turn forever. Earlier rounds are committed (checkpoint);
-				# only this round's writes go.
-				rollback_quietly()
+				# without this, a transaction a failed query aborted fails the error log and the
+				# message below too, and the chat waits on the turn forever
+				rollback_if_aborted()
 				try:
 					frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
 				except Exception:
