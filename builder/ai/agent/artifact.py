@@ -100,8 +100,10 @@ def brief_image_parts(brief: str, skip: set[str] | None = None, web: bool = True
 
 
 def may_reach_web(ctx) -> bool:
-	"""Whether this run may request outside addresses: not once a hosting app withheld a web tool."""
-	return not (WEB_TOOLS & ctx.tools.withheld)
+	"""Whether this run may request outside addresses: not once a hosting app withheld a web tool. A turn
+	(ToolContext or AgentRunner) has `tools`; a caller without them, such as a test's stub, may."""
+	tools = getattr(ctx, "tools", None)
+	return tools is None or not (WEB_TOOLS & tools.withheld)
 
 
 def read_site_image(file_url: str) -> str | None:
