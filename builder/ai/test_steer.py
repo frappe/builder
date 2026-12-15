@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner, CancelledError, NotesSentNow
+from builder.ai.agent.workspace import Workspace
 from builder.ai.api import steer, take_back_notes
 from builder.ai.session import AISession
 
@@ -31,7 +32,14 @@ class TestSteer(IntegrationTestCase):
 	def test_the_loop_reads_notes_in_and_saves_them(self):
 		for note in ("first", "second"):
 			AISession.queue_note(self.session_id, note)
-		runner = AgentRunner("hi", model="m", api_key="k", session_id=self.session_id, effort="high")
+		runner = AgentRunner(
+			"hi",
+			model="m",
+			api_key="k",
+			session_id=self.session_id,
+			effort="high",
+			workspace=Workspace("test"),
+		)
 		messages = []
 
 		runner.read_notes(messages)
@@ -65,7 +73,9 @@ class TestSteer(IntegrationTestCase):
 		self.assertFalse(AISession.notes_wanted_now(self.session_id))
 
 	def test_a_cancel_ends_the_turn_and_notes_sent_now_end_the_step(self):
-		runner = AgentRunner("hi", model="m", api_key="k", session_id=self.session_id)
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", session_id=self.session_id, workspace=Workspace("test")
+		)
 		self.assertIsNone(runner.stop_requested())
 
 		AISession.send_notes_now(self.session_id)
@@ -78,7 +88,9 @@ class TestSteer(IntegrationTestCase):
 			runner.clear_cancel_flag()
 
 	def test_notes_sent_now_drop_the_step_being_streamed(self):
-		runner = AgentRunner("hi", model="m", api_key="k", session_id=self.session_id)
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", session_id=self.session_id, workspace=Workspace("test")
+		)
 		stream = MagicMock()
 		stream.__iter__.return_value = iter([MagicMock()])
 		AISession.send_notes_now(self.session_id)

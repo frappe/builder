@@ -20,17 +20,15 @@ from builder.ai.agent.tree import WorkingTree
 from builder.ai.session import AISession
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def run_generate_page(ctx: "AgentRunner", args: dict) -> tuple[str, list[dict]]:
+def run_generate_page(ctx: "ToolContext", args: dict) -> str:
 	"""Run generate_page as one STEP of the turn. The generator persists the page
 	server-side; point the working tree at the result so the model can read back —
 	and build on — what it just made (scripts, surgical fixes, one verify pass)."""
-	if not ctx.workspace:
-		return ("FAILED: no page is open.", [])
 	if missing := ctx.require_skill("new-page"):
-		return missing, []
+		return missing
 	ctx.clock.start_generation()
 	entry = ctx.events.begin_activity("generate_page", *generate_page.step_labels(ctx, args))
 	ctx.workspace.ensure_revert_snapshot()  # generation replaces the block tree
@@ -39,13 +37,16 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> tuple[str, list[dict]]:
 	cut_short = AISession.notes_wanted_now(ctx.session_id)
 	if not ops:
 		if cut_short:
-			return (
-				"The user sent a note before the page built. Read it (next message) and act on it.",
-				[],
-			)
-		return ("FAILED: generation produced nothing. Retry generate_page with a fuller brief.", [])
+			return "The user sent a note before the page built. Read it (next message) and act on it."
+		return "FAILED: generation produced nothing. Retry generate_page with a fuller brief."
 	root = ops[0]["args"]["blocks"][0]
 	ctx.workspace.tree = WorkingTree(root)
+	# the authoritative op replaces the streamed preview on the canvas, with shared ids
+	ctx.workspace.publish(ctx, ops)
+	# a page built this turn gets a look before the turn ends, so a reply offered
+	# earlier in the round waits too
+	ctx.workspace.unreviewed_build = True
+	ctx.propose_reply("")
 	lead = (
 		"The build stopped early for the user's note (next message), so the page holds only the "
 		"sections written so far. Act on the note first, rebuilding if it changes the page; else "
@@ -57,13 +58,12 @@ def run_generate_page(ctx: "AgentRunner", args: dict) -> tuple[str, list[dict]]:
 		"calls for (set_page_script), preview_page it and fix what's broken with edit_page, "
 		"preview again only to confirm a layout fix, then finish with a short summary."
 		f"{script_hook_gap_note(ctx.workspace.page_id, root)}{composition_notes(root)}{dropped_lines_note(ctx)}\n"
-		f"{render_page_context(root, sets=ctx.style_sets)}",
-		ops,
+		f"{render_page_context(root, sets=ctx.workspace.style_sets)}"
 	)
 
 
-def dropped_lines_note(ctx: "AgentRunner") -> str:
-	if not (errors := ctx.generation_errors):
+def dropped_lines_note(ctx: "ToolContext") -> str:
+	if not (errors := ctx.workspace.generation_errors):
 		return ""
 	listed = "; ".join(errors[:6])
 	return (
@@ -125,7 +125,7 @@ def script_hook_gap_note(page_id: str, root: dict) -> str:
 generate_page = Tool(
 	name="generate_page",
 	label=("Building the page", "Built the page"),
-	side="client",
+	side="server",
 	artifact="page_markup",
 	generator=run_generate_page,
 	description=(
@@ -158,3 +158,4 @@ generate_page = Tool(
 )
 
 TOOLS = [generate_page]
+PAGE_TOOLS = TOOLS

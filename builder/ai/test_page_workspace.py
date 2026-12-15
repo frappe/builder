@@ -133,32 +133,32 @@ class TestPageWorkspace(IntegrationTestCase):
 
 		self.assert_reply_keeps_the_page(runner, "cancelled")
 
-	def test_a_server_tool_that_changes_the_page_is_snapshotted_first(self):
+	def test_a_tool_that_changes_the_page_is_snapshotted_first(self):
 		runner = self.opened()
-
-		runner.workspace.before_tool(runner, runner.registry.get("read_page"))
-		self.assertIsNone(runner.workspace.revert_snapshot)
-		runner.workspace.before_tool(runner, runner.registry.get("set_page_script"))
-		self.assertTrue(runner.workspace.revert_snapshot)
-
-	def test_a_tree_a_tool_queued_lands_after_the_tool(self):
-		runner = self.opened()
-		root = {"blockId": "root", "element": "div", "children": [heading("pchead", "Queued")]}
-		runner.workspace.queue_client_op({"tool_name": "set_page_blocks", "args": {"blocks": root}})
+		args = {"script_type": "CSS", "script": ".hero { color: red; }"}
 
 		with patch("frappe.publish_realtime"):
-			applied = runner.workspace.after_tool(runner, "extract_component")
-
-		self.assertEqual([op["tool_name"] for op in applied], ["set_page_blocks"])
-		self.assertEqual(texts(self.page)["pchead"], "Queued")
+			runner.run_handler(runner.tools.get("read_page"), {"args": {}})
+			self.assertIsNone(runner.workspace.revert_snapshot)
+			runner.run_handler(runner.tools.get("set_page_script"), {"args": args})
 		self.assertTrue(runner.workspace.revert_snapshot)
-		self.assertEqual(runner.workspace.after_tool(runner, "extract_component"), [])
+
+	def test_a_tree_a_tool_wrote_reaches_the_tree_and_the_draft(self):
+		runner = self.opened()
+		root = {"blockId": "root", "element": "div", "children": [heading("pchead", "Replaced")]}
+
+		with patch("frappe.publish_realtime"):
+			runner.workspace.replace_blocks(runner, root)
+
+		self.assertEqual([op["tool_name"] for op in runner.workspace.applied_operations], ["set_page_blocks"])
+		self.assertEqual(texts(self.page)["pchead"], "Replaced")
+		self.assertTrue(runner.workspace.revert_snapshot)
 
 	def test_attached_blocks_go_under_the_prompt(self):
 		runner = self.opened()
 		page = PageContext(runner.workspace)
 		self.assertEqual(page.user_prompt_addon(runner), "")
 
-		runner.selected_block_ids = ["pchead"]
+		runner.workspace.selected_block_ids = ["pchead"]
 		self.assertIn("ATTACHED BLOCKS", page.user_prompt_addon(runner))
 		self.assertIn("pchead (<h1>)", page.user_prompt_addon(runner))

@@ -89,15 +89,23 @@ class TestBriefImageParts(UnitTestCase):
 
 class TestReferenceGeometry(UnitTestCase):
 	def test_no_reads_yields_nothing(self):
-		self.assertEqual(reference_geometry(SimpleNamespace(reference_reads=[])), "")
+		self.assertEqual(
+			reference_geometry(SimpleNamespace(workspace=SimpleNamespace(reference_reads=[]))), ""
+		)
 
 	def test_single_read_stays_unlabelled(self):
-		out = reference_geometry(SimpleNamespace(reference_reads=["Page A: geometry"]))
+		out = reference_geometry(
+			SimpleNamespace(workspace=SimpleNamespace(reference_reads=["Page A: geometry"]))
+		)
 		self.assertIn("Page A: geometry", out)
 		self.assertNotIn("PRIMARY REFERENCE", out)
 
 	def test_first_read_is_primary_and_the_rest_secondary(self):
-		out = reference_geometry(SimpleNamespace(reference_reads=["Page A: geometry", "Page B: geometry"]))
+		out = reference_geometry(
+			SimpleNamespace(
+				workspace=SimpleNamespace(reference_reads=["Page A: geometry", "Page B: geometry"])
+			)
+		)
 		self.assertLess(out.index("PRIMARY REFERENCE"), out.index("Page A: geometry"))
 		self.assertLess(out.index("SECONDARY REFERENCE"), out.index("Page B: geometry"))
 		self.assertEqual(out.count("PRIMARY REFERENCE"), 1)

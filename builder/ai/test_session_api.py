@@ -91,7 +91,7 @@ class TestChatHomes(IntegrationTestCase):
 			self.assertTrue(api.resume_after_action(chat.name, "Deleted 3 entries."))
 
 		job = enqueue.call_args.kwargs
-		self.assertEqual((job["home"], job["page_id"]), ("dashboard", None))
+		self.assertEqual((job["home"], job["workspace_args"]), ("dashboard", None))
 
 	def talked_to(self, home: str) -> str:
 		chat = AISession.create({"home": home})
@@ -120,25 +120,33 @@ class TestChatHomes(IntegrationTestCase):
 
 	def test_the_screen_context_goes_with_the_message_and_the_job(self):
 		session_id, enqueue = self.send(
-			"tidy this", page_home(self.make_page()), context={"entry": "hello-world"}
+			"tidy this", page_home(self.make_page()), screen_context={"entry": "hello-world"}
 		)
 
-		self.assertEqual(enqueue.call_args.kwargs["context"], {"entry": "hello-world"})
-		self.assertEqual(AISession.latest_turn_metadata(session_id)["context"], {"entry": "hello-world"})
+		self.assertEqual(enqueue.call_args.kwargs["screen_context"], {"entry": "hello-world"})
+		self.assertEqual(
+			AISession.latest_turn_metadata(session_id)["screen_context"], {"entry": "hello-world"}
+		)
 
-	def test_a_context_over_the_cap_is_refused_before_anything_is_saved(self):
+	def test_a_screen_context_over_the_cap_is_refused_before_anything_is_saved(self):
 		page = self.make_page()
 		chats = frappe.db.count(AISession.DOCTYPE)
 
 		with self.assertRaises(frappe.ValidationError):
-			self.send("tidy this", page_home(page), context={"body": "x" * api.MAX_CONTEXT_CHARS})
+			self.send(
+				"tidy this", page_home(page), screen_context={"body": "x" * api.MAX_SCREEN_CONTEXT_CHARS}
+			)
 
 		self.assertEqual(frappe.db.count(AISession.DOCTYPE), chats)
 
 	def test_a_home_with_no_workspace_is_refused(self):
 		make_installation("acme/off", enabled=0)
 		for home in ("nowhere:1", "acme/off:1"):
-			with self.subTest(home=home), self.assertRaises(frappe.ValidationError):
+			with (
+				self.subTest(home=home),
+				patch.dict(frappe.conf, {"developer_mode": 0}),
+				self.assertRaises(frappe.ValidationError),
+			):
 				self.send("hi", home)
 
 	def test_another_users_chat_never_opens(self):

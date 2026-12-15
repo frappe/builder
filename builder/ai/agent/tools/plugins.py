@@ -20,7 +20,7 @@ from builder.plugins import bob
 from builder.plugins.access import INSTALLATION_DOCTYPE, find_installation, is_plugin_manager
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 # long enough for a cold editor to fetch and import the module, short enough to give up
 # on a closed tab before the user wonders what Bob is doing
@@ -39,7 +39,7 @@ SURFACES = {
 }
 
 
-def run_write_plugin(ctx: "AgentRunner", args: dict) -> str:
+def run_write_plugin(ctx: "ToolContext", args: dict) -> str:
 	if not is_plugin_manager():
 		return (
 			"DECLINED: only a System Manager or a Website Manager can add plugins, so nothing was "
@@ -61,14 +61,14 @@ def run_write_plugin(ctx: "AgentRunner", args: dict) -> str:
 	)
 	if doc.plugin not in ctx.plugins_written:
 		ctx.plugins_written.append(doc.plugin)
-	if not (ctx.workspace and page_of(ctx.workspace.home)):
+	if not page_of(ctx.workspace.home):
 		return "Installed. It loads the next time each user opens the editor."
 	if not doc.enabled:
 		return "Saved, but the plugin is turned off on this site. Tell the user to turn it on in Settings, under Plugins."
 	return load_in_editor(ctx, doc)
 
 
-def load_in_editor(ctx: "AgentRunner", doc) -> str:
+def load_in_editor(ctx: "ToolContext", doc) -> str:
 	"""The editor loads the plugin in its own request, which must see the row, so this
 	commits early. Nothing after the commit may raise: the loop's savepoint is gone."""
 	from builder.ai.agent.loop import CancelledError
@@ -98,7 +98,7 @@ def load_op(doc, token: str) -> dict:
 	}
 
 
-def wait_for_report(ctx: "AgentRunner", token: str) -> dict | None:
+def wait_for_report(ctx: "ToolContext", token: str) -> dict | None:
 	waited = 0.0
 	while waited < LOAD_REPORT_TIMEOUT:
 		if report := bob.get_load_report(ctx.user, token):
@@ -144,7 +144,7 @@ def describe_report(doc, report: dict | None) -> str:
 	)
 
 
-def run_read_plugin(ctx: "AgentRunner", args: dict) -> str:
+def run_read_plugin(ctx: "ToolContext", args: dict) -> str:
 	name = (args.get("name") or "").strip()
 	if not name:
 		return list_plugins()
@@ -221,6 +221,7 @@ write_plugin_tool = Tool(
 
 read_plugin_tool = Tool(
 	name="read_plugin",
+	reads_only=True,
 	label=("Reading the editor plugins", "Read the editor plugins"),
 	side="server",
 	description=(
@@ -240,7 +241,7 @@ read_plugin_tool = Tool(
 )
 
 
-def run_read_editor_source(ctx: "AgentRunner", args: dict) -> str:
+def run_read_editor_source(ctx: "ToolContext", args: dict) -> str:
 	root = editor_source_root()
 	if not root.is_dir():
 		return "FAILED: the editor's source is not on this server. Use the documented imports only."
@@ -293,6 +294,7 @@ def read_module(root: Path, name: str) -> str:
 
 read_editor_source_tool = Tool(
 	name="read_editor_source",
+	reads_only=True,
 	label=("Reading the editor's code", "Read the editor's code"),
 	skill="editor-plugin",
 	side="server",

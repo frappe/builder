@@ -14,11 +14,10 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 logger = frappe.logger("builder.ai.agent.preview")
 logger.setLevel(logging.INFO)
@@ -229,7 +228,7 @@ def refresh_page_thumbnail(page) -> None:
 	)
 
 
-def attach_to_model(ctx: "AgentRunner", page, image: bytes, variant: str) -> tuple[int, bool]:
+def attach_to_model(ctx: "ToolContext", page, image: bytes, variant: str) -> tuple[int, bool]:
 	"""Attach the page as a run of readable screenfuls, top to bottom. Returns
 	(tiles attached, whether they cover the whole page)."""
 	try:
@@ -253,7 +252,7 @@ def attach_to_model(ctx: "AgentRunner", page, image: bytes, variant: str) -> tup
 	return attached, complete and attached == len(tiles)
 
 
-def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
+def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	from builder.ai.agent.tools.query import resolve_page_reference
 
 	page_id = ctx.workspace.page_id
@@ -263,7 +262,8 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 			return f"FAILED: {why}."
 	if not page_id or not frappe.db.exists("Builder Page", page_id):
 		return "FAILED: no page in context — open or create a page first."
-	if ctx.preview_count >= MAX_PREVIEWS_PER_TURN:
+	if ctx.workspace.preview_count >= MAX_PREVIEWS_PER_TURN:
+		ctx.workspace.unreviewed_build = False
 		return "Preview limit reached for this turn — proceed with what you have."
 	page = frappe.get_doc("Builder Page", page_id)
 	viewport = args.get("viewport") if args.get("viewport") in VIEWPORTS else "desktop"
@@ -274,7 +274,9 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 	except Exception as error:
 		logger.warning("preview_page: %s failed to render", page_id, exc_info=True)
 		return page_error(page, error)
-	ctx.preview_count += 1
+	# a look at the page, even one the renderer can't finish, lets the turn end
+	ctx.workspace.unreviewed_build = False
+	ctx.workspace.preview_count += 1
 	try:
 		image, unreadable = capture_with_contrast(markup, viewport)
 	except Exception:
@@ -345,9 +347,9 @@ def run_preview_page(ctx: "AgentRunner", args: dict) -> str:
 
 preview_page = Tool(
 	name="preview_page",
+	reads_only=True,
 	label=("Checking how it looks", "Checked how it looks"),
 	side="server",
-	available=on_pages,
 	handler=run_preview_page,
 	description=(
 		"Render a page's draft to a screenshot attached to you so you can SEE what you "
@@ -449,7 +451,7 @@ def render_block_images(sources: dict[str, str]) -> list[dict] | None:
 	return attachments
 
 
-def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
+def attach_block_images(ctx: "ToolContext", block: dict) -> str:
 	"""Render an image block's picture, and its dark-mode variant, for the model to
 	look at. Goes through the page renderer, so SVG, data: and remote images work
 	too. Returns a line for the read_page result saying what was attached."""
@@ -462,12 +464,12 @@ def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
 		return "This block has no image to show."
 	if not ModelRegistry.supports_vision(ctx.loop_model):
 		return "Your selected model can't view images."
-	if ctx.image_views >= MAX_IMAGE_VIEWS_PER_TURN:
+	if ctx.workspace.image_views >= MAX_IMAGE_VIEWS_PER_TURN:
 		return "Image view limit reached for this turn."
 	sources = {label: renderable_source(src) for label, src in sources.items()}
 	if None in sources.values():
 		return "This image's address is private, internal or unreachable, so it can't be shown to you."
-	ctx.image_views += 1
+	ctx.workspace.image_views += 1
 	attachments = render_block_images(sources)
 	if attachments is None:
 		return "The image could not be rendered; don't describe what you haven't seen."
@@ -476,3 +478,4 @@ def attach_block_images(ctx: "AgentRunner", block: dict) -> str:
 
 
 TOOLS = [preview_page]
+PAGE_TOOLS = TOOLS
