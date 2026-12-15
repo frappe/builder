@@ -108,9 +108,9 @@ class PageWorkspace(Workspace):
 		# or write it, so edits made this turn are visible to later rounds.
 		self.tree: WorkingTree | None = None
 		self.lock: tuple[str, str] | None = None
-		# The page's state before the turn, not yet snapshotted, and the snapshot doc
-		# once the turn changes the page.
-		self.pending_state: dict | None = None
+		# The page's state before the turn, and the snapshot doc of it once the turn
+		# changes the page.
+		self.pre_turn_state: dict | None = None
 		self.revert_snapshot: str | None = None
 		# Client ops a server tool queued mid-handler (extract_component's new page tree).
 
@@ -169,7 +169,7 @@ class PageWorkspace(Workspace):
 			raise TurnBlocked("Another AI request is still working on this page. Try again in a moment.")
 		self.lock = (key, token)
 		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
-		self.pending_state = capture_page_state(self.page_id)
+		self.pre_turn_state = capture_page_state(self.page_id)
 
 	def new_page_skill(self, turn: "ToolContext") -> str:
 		"""The build guide, when the working page is empty."""
@@ -213,12 +213,16 @@ class PageWorkspace(Workspace):
 	def ensure_revert_snapshot(self) -> None:
 		"""Snapshot the page's pre-turn state the first time the turn changes it, before
 		the change lands, so even a cancelled multi-round edit stays revertable. One
-		snapshot per turn."""
-		if self.pending_state is None:
+		snapshot per turn, taken again if a rollback took it."""
+		if self.pre_turn_state is None or self.has_revert_snapshot:
 			return
-		state, self.pending_state = self.pending_state, None
-		if snapshot := save_revert_snapshot(self.page_id, state):
-			self.revert_snapshot = snapshot
+		self.revert_snapshot = save_revert_snapshot(self.page_id, self.pre_turn_state)
+
+	@property
+	def has_revert_snapshot(self) -> bool:
+		"""A rollback, a failed tool's savepoint or a failed turn's, takes the snapshot it made
+		with it."""
+		return bool(self.revert_snapshot and frappe.db.exists("Builder Snapshot", self.revert_snapshot))
 
 	def edit(self, turn: "ToolContext", script: str) -> str:
 		"""Run an edit_page script on the tree, the source of truth. The block ops it
@@ -298,13 +302,8 @@ class PageWorkspace(Workspace):
 		and the snapshot that Revert restores."""
 		metadata = {"pageMarks": {self.page_id: self.saved_mark}} if self.tree else {}
 		# Revert restores onto the open canvas, and a page built off screen isn't on it.
-		# A chat goes on across pages, and a snapshot only restores onto its own. A rollback
-		# (a failed turn's, or a failed tool's savepoint) takes the snapshot it made with it.
-		if (
-			self.revert_snapshot
-			and not self.build_page
-			and frappe.db.exists("Builder Snapshot", self.revert_snapshot)
-		):
+		# A chat goes on across pages, and a snapshot only restores onto its own.
+		if not self.build_page and self.has_revert_snapshot:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
 		if self.page_id and not self.open_page_id and not self.build_page:
 			# the next turn off the editor starts with no page again, and is told of this one

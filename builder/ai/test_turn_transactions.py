@@ -221,3 +221,6 @@ class TestTurnTransactions(IntegrationTestCase):
 		self.assertEqual(load_page_root(self.page)["children"][0]["baseStyles"]["color"], "red")
 		[batch] = self.canvas_batches()
 		self.assertNotIn("Hello", json.dumps(batch))
+		# the failed edit's snapshot went with its savepoint: the second edit took it again
+		snapshot = self.last_message()["metadata"]["revertSnapshot"]
+		self.assertIn("Welcome", frappe.db.get_value("Builder Snapshot", snapshot, "data"))
