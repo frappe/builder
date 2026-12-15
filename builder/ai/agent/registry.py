@@ -84,6 +84,12 @@ class ToolContext:
 	# The final reply a tool offered this round, which the model wrote with its call.
 	proposed_reply: str = ""
 
+	@property
+	def sees_images(self) -> bool:
+		from builder.ai.models import ModelRegistry
+
+		return ModelRegistry.supports_vision(self.loop_model)
+
 	def propose_reply(self, text: str) -> None:
 		self.proposed_reply = text.strip()
 

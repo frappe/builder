@@ -143,9 +143,9 @@ class PageWorkspace(AgentWorkspace):
 		turn.events.tags.update(self.event_tags)
 		if not self.page_id:
 			turn.tool_context.held_back.update(dict.fromkeys(PAGE_CHANGING_TOOLS, NO_PAGE))
-		self.open_working_page(turn)
+		self.open_working_page(turn, turn.effort.lock_ttl)
 
-	def open_working_page(self, turn: "ToolContext") -> None:
+	def open_working_page(self, turn: "ToolContext", lock_ttl: int) -> None:
 		"""Take the page lock for the rest of the turn, so two AI turns can't fight over
 		one page, load the tree, and capture the state before any edit for Revert."""
 		from builder.ai import page_writer
@@ -153,7 +153,7 @@ class PageWorkspace(AgentWorkspace):
 		if not self.page_id:
 			return
 		key = locks.page_key(self.page_id)
-		token = locks.acquire(key, turn.effort.lock_ttl)
+		token = locks.acquire(key, lock_ttl)
 		if token is None:
 			raise TurnBlocked("Another AI request is still working on this page. Try again in a moment.")
 		self.lock = (key, token)
@@ -178,7 +178,7 @@ class PageWorkspace(AgentWorkspace):
 			return "FAILED: this turn has its working page. Finish there; the next turn can take another."
 		self.page_id = page_id
 		try:
-			self.open_working_page(turn)
+			self.open_working_page(turn, turn.effort.lock_ttl)
 		except TurnBlocked as blocked:
 			self.page_id = None
 			return f"FAILED: {blocked}"

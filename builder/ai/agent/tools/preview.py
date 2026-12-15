@@ -290,9 +290,7 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	# A text-only model can't receive the image — attaching it kills the whole turn
 	# (OpenRouter: "No endpoints found that support image input"). The screenshot
 	# still refreshed the page thumbnail above; just skip the visual review.
-	from builder.ai.models import ModelRegistry
-
-	if not ModelRegistry.supports_vision(ctx.loop_model):
+	if not ctx.sees_images:
 		return (
 			"Screenshot saved as the page's thumbnail, but your selected model can't view "
 			"images — skip the visual check and continue."
@@ -455,14 +453,12 @@ def attach_block_images(ctx: "ToolContext", block: dict) -> str:
 	"""Render an image block's picture, and its dark-mode variant, for the model to
 	look at. Goes through the page renderer, so SVG, data: and remote images work
 	too. Returns a line for the read_page result saying what was attached."""
-	from builder.ai.models import ModelRegistry
-
 	attributes = block.get("attributes") or {}
 	sources = {"image": attributes.get("src"), "dark-mode image": attributes.get("darkSrc")}
 	sources = {label: src for label, src in sources.items() if src}
 	if block.get("element") != "img" or not sources:
 		return "This block has no image to show."
-	if not ModelRegistry.supports_vision(ctx.loop_model):
+	if not ctx.sees_images:
 		return "Your selected model can't view images."
 	if ctx.workspace.image_views >= MAX_IMAGE_VIEWS_PER_TURN:
 		return "Image view limit reached for this turn."
