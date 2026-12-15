@@ -197,6 +197,14 @@ class TestTurnTransactions(IntegrationTestCase):
 		)
 		self.assert_turn_let_go()
 
+	def test_a_revert_snapshot_that_cannot_be_saved_is_tried_once(self):
+		model = ScriptedModel(EDIT, [("edit_page", {"ops": "@txhead {color:red}"})], "Done.")
+		with patch("builder.ai.agent.page.workspace.save_revert_snapshot", return_value=None) as save:
+			self.turn(model)
+
+		self.assertEqual(save.call_count, 1)
+		self.assertNotIn("revertSnapshot", self.last_message()["metadata"])
+
 	def test_a_reply_offers_no_revert_to_a_snapshot_a_failed_edit_took_back(self):
 		with patch.object(page_writer, "save_draft_blocks", self.failing_once(page_writer.save_draft_blocks)):
 			self.turn(ScriptedModel(EDIT, "Done."))

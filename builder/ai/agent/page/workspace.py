@@ -217,6 +217,10 @@ class PageWorkspace(Workspace):
 		if self.pre_turn_state is None or self.has_revert_snapshot:
 			return
 		self.revert_snapshot = save_revert_snapshot(self.page_id, self.pre_turn_state)
+		if not self.revert_snapshot:
+			# A snapshot that can't be saved isn't tried again on every change: on Postgres
+			# its failure aborts the transaction, which would fail each of them too.
+			self.pre_turn_state = None
 
 	@property
 	def has_revert_snapshot(self) -> bool:
