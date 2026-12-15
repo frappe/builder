@@ -115,7 +115,7 @@ const usePageStore = defineStore("pageStore", {
 			canvasStore.clearVersionPreview();
 			canvasStore.activeCanvas?.setRootBlock(this.pageBlocks[0], resetCanvas, true, keepViewport);
 
-			await this.loadPageScripts(page);
+			await this.loadPageClientScripts(page);
 
 			nextTick(() => {
 				const componentStore = useComponentStore();
@@ -140,7 +140,7 @@ const usePageStore = defineStore("pageStore", {
 			});
 		},
 
-		async loadPageScripts(page: BuilderPage) {
+		async loadPageClientScripts(page: BuilderPage) {
 			if (!page.client_scripts?.length) {
 				this.activePageScripts = [];
 				return;
@@ -181,12 +181,12 @@ const usePageStore = defineStore("pageStore", {
 			}
 		},
 
-		// a script of this page was saved outside the script manager
-		async reloadPageScripts() {
+		// a client script of this page was saved outside the client script manager
+		async reloadPageClientScripts() {
 			if (!this.activePage) return;
 			const scriptText = () => this.activePageScripts.map((script) => script.name + script.script).join();
 			const before = scriptText();
-			await this.loadPageScripts(this.activePage);
+			await this.loadPageClientScripts(this.activePage);
 			if (scriptText() !== before) this.scriptsVersion++;
 		},
 

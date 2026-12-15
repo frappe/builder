@@ -258,10 +258,11 @@ async function saveExpandedEditorContent(val: string) {
 
 type RealtimeUpdate = { doctype: string; name: string };
 const { syncToken } = useBuilderToken();
-const isPageScript = (name: string) => pageStore.activePageScripts.some((script) => script.name === name);
+const isPageClientScript = (name: string) =>
+	pageStore.activePageScripts.some((script) => script.name === name);
 const syncOutsideChange = ({ doctype, name }: RealtimeUpdate) => {
 	if (doctype === "Builder Token") syncToken(name);
-	if (doctype === "Builder Client Script" && isPageScript(name)) pageStore.reloadPageScripts();
+	if (doctype === "Builder Client Script" && isPageClientScript(name)) pageStore.reloadPageClientScripts();
 };
 const reloadOutsidePageSave = ({ doctype, name }: RealtimeUpdate) => {
 	if (doctype === "Builder Page" && name === pageStore.activePage?.name) pageStore.reloadIfChangedOutside();
