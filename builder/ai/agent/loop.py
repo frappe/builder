@@ -74,6 +74,15 @@ def redact_secrets(text: str) -> str:
 	return SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", text)
 
 
+def rollback_quietly() -> None:
+	"""Roll back a failed turn's transaction. With the database connection gone (Postgres
+	restarted mid-turn) the rollback raises too, and the turn must still end in the chat."""
+	try:
+		frappe.db.rollback()
+	except Exception:
+		logger.error("Rollback failed", exc_info=True)
+
+
 class CancelledError(Exception):
 	"""Raised inside the stream loops when the user cancels the turn."""
 
@@ -694,17 +703,25 @@ class AgentRunner:
 		self.events.emit("complete", message=msg, after_commit=True)
 
 	def fail_turn(self, message: str) -> None:
-		"""End the turn with a persisted error message + error event."""
-		message, metadata, card = self.workspace.reply(self, message, "error")
-		self.events.finish_running_steps()
-		AISession.try_append_message(
-			self.session_id,
-			"assistant",
-			message,
-			message_type="status",
-			metadata={"status": "error", **metadata, **self.events.timeline_metadata},
-		)
-		self.post_card(card)
+		"""End the turn with a persisted error message + error event. The event goes out
+		even when the message can't be saved: the chat waits for it to end the turn."""
+		try:
+			message, metadata, card = self.workspace.reply(self, message, "error")
+			self.events.finish_running_steps()
+			AISession.try_append_message(
+				self.session_id,
+				"assistant",
+				message,
+				message_type="status",
+				metadata={"status": "error", **metadata, **self.events.timeline_metadata},
+			)
+			self.post_card(card)
+		except Exception:
+			logger.error("Could not save the turn's error message", exc_info=True)
+			# sent at once: after a failed save, no commit may come to send it
+			self.events.emit("error", message=message)
+			rollback_quietly()
+			return
 		self.events.emit("error", message=message, after_commit=True)
 
 	def run(self):
@@ -811,7 +828,15 @@ class AgentRunner:
 		except Exception as e:
 			if not llm.is_job_timeout(e):
 				logger.error(f"Agent LLM call failed: {e!s}", exc_info=True)
-				frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+				# A failed query aborts a Postgres transaction, and every later query raises until
+				# it rolls back: without this the error log and the message below fail too, and
+				# the chat waits on the turn forever. Earlier rounds are committed (checkpoint);
+				# only this round's writes go.
+				rollback_quietly()
+				try:
+					frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
+				except Exception:
+					logger.error("Could not write the Error Log", exc_info=True)
 				# Never the raw provider/exception string: it can leak internals (keys, model
 				# ids, stack detail). Full error is logged above.
 				self.fail_turn(llm.user_facing_error(e))

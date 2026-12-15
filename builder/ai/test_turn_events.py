@@ -5,6 +5,7 @@ import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai import llm
+from builder.ai.agent import loop
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
@@ -83,6 +84,10 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 		commit = patch.object(frappe.db, "commit")
 		commit.start()
 		self.addCleanup(commit.stop)
+		# and a failed turn's rollback, which with no commits would take this test's page and chat
+		rollback = patch.object(loop, "rollback_quietly")
+		rollback.start()
+		self.addCleanup(rollback.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
 		self.session_id = AISession.create({"home": page_home(self.page)}).name
