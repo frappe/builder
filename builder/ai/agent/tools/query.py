@@ -583,4 +583,3 @@ read_page = Tool(
 )
 
 TOOLS = [read_page]
-PAGE_TOOLS = TOOLS

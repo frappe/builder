@@ -12,9 +12,8 @@ from builder.ai import locks
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.page.summary import describe_changes
 from builder.ai.agent.page_changes import PageChanges, page_row
-from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
-from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
+from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked
 from builder.ai.session import page_home, page_of
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
@@ -45,12 +44,7 @@ NO_PAGE = (
 )
 
 
-def build_page_registry() -> ToolRegistry:
-	"""The shared tools and the page tools: every tool Builder has."""
-	return build_default_registry(page_tools=True)
-
-
-class PageWorkspace(Workspace):
+class PageWorkspace(AgentWorkspace):
 	# The screen_context keys this workspace's own providers tell in words, so the screen's JSON
 	# leaves them out. The editor's are told by the page context. A subclass adds its own.
 	explained_screen: tuple[str, ...] = ("selected_blocks", "canvas_theme")
@@ -120,21 +114,11 @@ class PageWorkspace(Workspace):
 
 	@property
 	def context_providers(self) -> tuple:
-		from builder.ai.agent.context import AgentContext, ScreenContext
+		from builder.ai.agent.context import ScreenContext
 		from builder.ai.agent.page.context import PageContext
 
 		rest = {key: value for key, value in self.screen_context.items() if key not in self.explained_screen}
-		return (PageContext(self), ScreenContext(rest), AgentContext(self.page_id))
-
-	@property
-	def system_prompt(self) -> str:
-		from builder.ai.prompts import Prompts
-
-		return Prompts.AGENT_SYSTEM
-
-	@property
-	def tools(self) -> ToolRegistry:
-		return build_page_registry()
+		return (PageContext(self), ScreenContext(rest))
 
 	@property
 	def event_tags(self) -> dict:
@@ -180,7 +164,7 @@ class PageWorkspace(Workspace):
 	def take(self, turn: "ToolContext", page_id: str) -> str:
 		"""Take a page as the working page of a turn off the editor, and return what the model
 		reads about it. A turn keeps one Revert snapshot, so it takes one page."""
-		from builder.ai.agent.context import AgentContext
+		from builder.ai.agent.context import GuideContext
 		from builder.ai.agent.page.context import PageContext
 
 		if self.page_id == page_id:
@@ -196,7 +180,7 @@ class PageWorkspace(Workspace):
 		# the page's own tools work from here on
 		for name in PAGE_CHANGING_TOOLS:
 			turn.held_back.pop(name, None)
-		parts = (PageContext(self).text(turn), AgentContext(page_id).text(turn))
+		parts = (PageContext(self).text(turn), GuideContext(page_id).text(turn))
 		return "\n\n".join(part for part in parts if part)
 
 	def close(self, turn: "AgentRunner") -> None:

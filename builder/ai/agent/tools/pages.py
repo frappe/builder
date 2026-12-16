@@ -94,4 +94,3 @@ work_on_page = Tool(
 )
 
 TOOLS = [create_page, work_on_page]
-PAGE_TOOLS = TOOLS

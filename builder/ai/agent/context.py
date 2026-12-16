@@ -24,10 +24,8 @@ class ContextProvider:
 		return ""
 
 
-class AgentContext(ContextProvider):
-	"""The context of every installed app's workspace (Workspace.get_app_context): about the
-	app, and about the turn's page, or with None for a chat with no page. The open workspace
-	gives the page."""
+class GuideContext(ContextProvider):
+	"""Every installed app's guide (AgentWorkspace.get_guide), about the turn's page."""
 
 	def __init__(self, page_id: str | None = None):
 		self.page_id = page_id
@@ -39,8 +37,8 @@ class AgentContext(ContextProvider):
 		legacy = [
 			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
 		]
-		contexts = [workspace.get_app_context(self.page_id) for workspace in get_installed_workspaces()]
-		return "\n\n".join(text for text in (*legacy, *contexts) if text)
+		guides = [workspace.get_guide(self.page_id) for workspace in get_installed_workspaces()]
+		return "\n\n".join(text for text in (*legacy, *guides) if text)
 
 
 class MemoryContext(ContextProvider):
@@ -76,6 +74,5 @@ class ScreenContext(ContextProvider):
 		return f"The chat panel describes the user's screen:\n{json.dumps(self.screen, indent=1)}"
 
 
-# Every turn has these. The turn's workspace puts its own (Workspace.context_providers) before
-# them, the apps' AgentContext included.
+# Every turn has these, after the home's context (AgentWorkspace.context_providers) and every app's guide.
 CONTEXT_PROVIDERS = (MemoryContext(), PluginsContext())

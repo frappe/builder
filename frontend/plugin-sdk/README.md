@@ -122,12 +122,16 @@ An app gives Bob one workspace, through the `builder_agent_workspace` hook in it
 builder_agent_workspace = "acme_notes.bob.NotesWorkspace"
 ```
 
-The workspace is a subclass of `builder.ai.agent.workspace.Workspace`. To keep the page tools, subclass `builder.ai.agent.page.workspace.PageWorkspace`. It works at two levels:
+The workspace is a subclass of `builder.ai.agent.workspace.AgentWorkspace`. It works at two levels:
 
 | Level | When | Members |
 | --- | --- | --- |
-| Installed | In every turn, at every home, while the app is installed | `get_app_tools()`: the app's tools. `get_app_context(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a chat without a page |
-| Open | While a chat is at one of the homes of the app's plugin | `system_prompt`, `tools`, `context_providers`, such as the panel's `screenContext` in words, `open`, `close` and `reply`. Start `tools` and `context_providers` from `super()`: it holds every installed workspace's tools and context |
+| The app | In every turn, at every home, while the app is installed. An agent outside Builder gets these too | `get_tools()`: the app's tools. `get_guide(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a turn without a page. Both are class methods |
+| The app's home | While a chat is at one of the homes of the app's plugin | `context_providers`: what Bob reads about the home, such as the panel's `screenContext` in words. `open`, `reply` and `close`: how a turn there starts and ends |
+
+Bob has one system prompt, and the same tools at every home: Builder's, then every installed app's, in the order of the installed apps. His context starts with the home's `context_providers`, then every app's guide. A workspace changes none of these, so a chat keeps its prompt cache when it moves from one home to another.
+
+A workspace that opens at a chat home must be a subclass of `builder.ai.agent.page.workspace.PageWorkspace`. Every turn has Builder's page tools, and they work on its working page. An app without a plugin home can subclass `AgentWorkspace` and give only tools and a guide.
 
 Builder finds the app of a plugin from the plugin's row, or from the app's manifests for a plugin in development.
 

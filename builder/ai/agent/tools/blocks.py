@@ -105,4 +105,3 @@ edit_other_page = Tool(
 )
 
 TOOLS = [edit_page, edit_other_page]
-PAGE_TOOLS = TOOLS

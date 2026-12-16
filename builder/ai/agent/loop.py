@@ -23,15 +23,16 @@ import frappe
 from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
-from builder.ai.agent.context import CONTEXT_PROVIDERS
+from builder.ai.agent.context import CONTEXT_PROVIDERS, GuideContext
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
-from builder.ai.agent.registry import ToolContext, ToolRegistry
-from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
+from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry
+from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_workspace_class
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.documents import TurnDocuments
 from builder.ai.models import ModelRegistry
+from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
 from builder.ai.skills import Skills
 
@@ -137,7 +138,7 @@ class AgentRunner:
 		api_key: str,
 		*,
 		user: str | None = None,
-		workspace: Workspace,
+		workspace: AgentWorkspace,
 		session_id: str | None = None,
 		images: list[dict] | None = None,
 		documents: list[dict] | None = None,
@@ -152,19 +153,23 @@ class AgentRunner:
 		self.workspace = workspace
 		self.session_id = session_id
 		self.events = TurnEvents(self.user, session_id, workspace.home)
-		self.context_providers = (*workspace.context_providers, *CONTEXT_PROVIDERS)
+		self.context_providers = (
+			*workspace.context_providers,
+			GuideContext(workspace.page_id),
+			*CONTEXT_PROVIDERS,
+		)
 		self.images = TurnImages.from_payload(images)
 		self.documents = TurnDocuments.from_payload(documents)
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
 		self.clock = TurnClock(self.effort.turn_budget)
-		self.tools = tools or workspace.tools
+		self.tools = tools or build_default_registry()
 		# Skills in context, including read_skill results; reset on every turn.
 		self.attached_skills: set[str] = set()
 		self.round_skills: set[str] = set()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
-		self.system_prompt = (system_prompt or workspace.system_prompt).replace(
+		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
 			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 		)
 		# Successful WRITE-side server-tool calls this turn (settings, scripts, data,

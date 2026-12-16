@@ -651,4 +651,3 @@ TOOLS = [
 	create_doctype_tool,
 	seed_sample_data_tool,
 ]
-PAGE_TOOLS = [write_page_data_script_tool]

@@ -321,4 +321,3 @@ get_page_scripts = Tool(
 )
 
 TOOLS = [set_page_script, attach_page_script, update_script, detach_page_script, get_page_scripts]
-PAGE_TOOLS = TOOLS
