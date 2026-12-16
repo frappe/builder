@@ -2,15 +2,15 @@
 # See license.txt
 
 import json
-import threading
-import time
 from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.cache_manager import clear_defaults_cache, clear_user_cache
 from frappe.tests import IntegrationTestCase, UnitTestCase
 from frappe.utils.password import get_decrypted_password
+from requests.exceptions import Timeout
 
+from builder.builder.patches.disable_idle_clone_keys import execute as disable_idle_clone_keys
 from builder.clone_onboarding import (
 	CLONE_USER,
 	START_LOCK,
@@ -33,7 +33,6 @@ SERVICE = "builder.clone_onboarding.call_service"
 SESSION = "builder.clone_onboarding.public_session"
 HEALTH = "builder.clone_onboarding.live_service_api"
 MOUNTED = "builder.clone_onboarding.is_mounted"
-LOCK_SECONDS = "builder.clone_onboarding.START_LOCK_SECONDS"
 RUNNING = {"clone": "m0", "token": "t0", "api": "clone.api"}
 
 
@@ -62,6 +61,13 @@ class CloneTestCase(IntegrationTestCase):
 		mounted.start()
 		self.addCleanup(mounted.stop)
 		frappe.db.set_default(STATE_KEY, "")
+
+	def hold_the_start_lock(self):
+		"""As another web worker would. The lock outlives the full cache clear that saving a default runs."""
+		held = frappe.cache.make_key(START_LOCK)
+		frappe.cache.set(held, "another worker", ex=5)
+		self.addCleanup(frappe.cache.delete, held)
+		frappe.clear_cache()
 
 	def tearDown(self):
 		user = clone_user_id()
@@ -165,8 +171,7 @@ class TestStartClone(CloneTestCase):
 			if endpoint == "status":
 				return {"status": "Queued"}
 			# a double click: the second request comes while the first is at the service
-			with patch(LOCK_SECONDS, 0.2):
-				self.assertRaisesRegex(frappe.ValidationError, "starting", start_clone, "example.com")
+			self.assertRaisesRegex(frappe.ValidationError, "starting", start_clone, "example.com")
 			confirm_clone_request(payload["nonce"])
 			return {"move": "m1", "token": "t1"}
 
@@ -174,21 +179,48 @@ class TestStartClone(CloneTestCase):
 			start_clone("example.com")
 		self.assertEqual([call.args[1] for call in called.call_args_list], ["start_into", "status"])
 
-	def test_a_start_waits_for_another_then_returns_its_clone(self):
-		held = frappe.cache.make_key(START_LOCK)
-		frappe.cache.set(held, "another worker", ex=5)
-		self.addCleanup(frappe.cache.delete, held)
-		# what the other start saved before it let go; saving clears the site's cache, which must keep the lock
+	def test_a_start_while_another_holds_the_lock_is_refused_at_once(self):
+		key = clone_user_keys()["api_key"]
+		self.hold_the_start_lock()
+		with patch(HEALTH, return_value="clone.api"), patch(SERVICE) as service:
+			self.assertRaisesRegex(frappe.ValidationError, "starting", start_clone, "example.com")
+		service.assert_not_called()
+		self.assertEqual(clone_key(), (1, key))
+
+	def test_a_lost_clone_makes_way_for_a_new_one(self):
 		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
-		threading.Timer(0.3, frappe.cache.delete, [held]).start()
-		began = time.monotonic()
-		with (
-			patch(HEALTH, return_value="clone.api"),
-			patch(SERVICE, return_value={"status": "Importing"}) as service,
-		):
-			self.assertEqual(start_clone("example.com")["status"], "Importing")
-		self.assertGreaterEqual(time.monotonic() - began, 0.3)
-		service.assert_called_once_with("clone.api", "status", {"move": "m0", "token": "t0"}, http="GET")
+		old_key = clone_user_keys()["api_key"]
+
+		def service(api: str, endpoint: str, payload: dict, http: str = "POST") -> dict:
+			if endpoint == "start_into":
+				confirm_clone_request(payload["nonce"])
+				return {"move": "m1", "token": "t1"}
+			if payload["move"] == "m0":
+				# the service lost it, or the site now uses another service
+				frappe.throw("We couldn't find that copy.", frappe.DoesNotExistError)
+			return {"status": "Queued"}
+
+		messages = len(frappe.message_log)
+		with patch(HEALTH, return_value="clone.api"), patch(SERVICE, side_effect=service):
+			self.assertEqual(start_clone("example.com")["status"], "Queued")
+		self.assertEqual(saved_clone()["clone"], "m1")
+		self.assertNotIn(clone_key()[1], (None, old_key))
+		# not left for a later error to hide behind
+		self.assertEqual(len(frappe.message_log), messages)
+
+	def test_a_clone_without_a_live_key_is_not_asked_about(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+
+		def service(api: str, endpoint: str, payload: dict, http: str = "POST") -> dict:
+			if endpoint == "start_into":
+				confirm_clone_request(payload["nonce"])
+				return {"move": "m1", "token": "t1"}
+			self.assertEqual(payload["move"], "m1")
+			return {"status": "Queued"}
+
+		with patch(HEALTH, return_value="clone.api"), patch(SERVICE, side_effect=service) as called:
+			start_clone("example.com")
+		self.assertEqual([call.args[1] for call in called.call_args_list], ["start_into", "status"])
 
 	def test_a_failed_start_takes_its_fresh_key_back(self):
 		def refuse(api: str, endpoint: str, payload: dict, http: str = "POST"):
@@ -272,6 +304,68 @@ class TestCloneStatus(CloneTestCase):
 		service.assert_called_once_with("moveday.api", "status", {"move": "m1", "token": "t1"}, http="GET")
 		self.assertEqual(clone_key(), (0, None))
 
+	def test_a_finished_clone_leaves_the_key_to_a_start_in_flight(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		key = clone_user_keys()["api_key"]
+		self.hold_the_start_lock()
+		with patch(SERVICE, return_value={"status": "Done"}):
+			self.assertEqual(clone_status()["status"], "Done")
+		self.assertEqual(clone_key(), (1, key))
+
+	def test_a_finished_clone_leaves_the_key_of_the_one_that_replaced_it(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+
+		def service(*args, **kwargs) -> dict:
+			# a start saved a new clone, with a fresh key, while the service answered for the old one
+			frappe.db.set_default(STATE_KEY, json.dumps({"clone": "m1", "token": "t1", "api": "clone.api"}))
+			return {"status": "Done"}
+
+		key = clone_user_keys()["api_key"]
+		with patch(SERVICE, side_effect=service):
+			clone_status()
+		self.assertEqual(clone_key(), (1, key))
+
+
+class TestDisableIdleCloneKeys(CloneTestCase):
+	def test_a_key_no_clone_holds_goes(self):
+		clone_user_keys()
+		with patch(SERVICE) as service:
+			disable_idle_clone_keys()
+		service.assert_not_called()
+		self.assertEqual(clone_key(), (0, None))
+		self.assertIsNone(clone_secret())
+
+	def test_the_key_of_a_running_clone_stays(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		key = clone_user_keys()["api_key"]
+		with patch(SERVICE, return_value={"status": "Importing"}):
+			disable_idle_clone_keys()
+		self.assertEqual(clone_key(), (1, key))
+
+	def test_the_key_of_a_finished_clone_goes(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		clone_user_keys()
+		with patch(SERVICE, return_value={"status": "Failed"}):
+			disable_idle_clone_keys()
+		self.assertEqual(clone_key(), (0, None))
+
+	def test_the_key_stays_when_the_service_cannot_say_or_a_start_holds_the_lock(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		key = clone_user_keys()["api_key"]
+		for error in (frappe.ValidationError("down"), Timeout("unreachable"), ValueError("not JSON")):
+			with self.subTest(error=error), patch(SERVICE, side_effect=error):
+				disable_idle_clone_keys()
+		frappe.db.set_default(STATE_KEY, "")
+		self.hold_the_start_lock()
+		disable_idle_clone_keys()
+		self.assertEqual(clone_key(), (1, key))
+
+	def test_a_site_without_a_clone_user_is_untouched(self):
+		with patch(SERVICE) as service:
+			disable_idle_clone_keys()
+		service.assert_not_called()
+		self.assertIsNone(clone_user_id())
+
 
 class TestCloneFinished(CloneTestCase):
 	def test_only_the_clone_user_may_report(self):
@@ -337,3 +431,12 @@ class TestCallService(UnitTestCase):
 	def test_falls_back_without_a_reason(self):
 		with patch(SESSION, return_value=self.service(502, {})):
 			self.assertRaises(frappe.ValidationError, call_service, "clone.api", "status", {}, "GET")
+
+	def test_a_clone_the_service_does_not_have_is_not_found(self):
+		messages = json.dumps([json.dumps({"message": "We couldn't find that copy."})])
+		with patch(SESSION, return_value=self.service(404, {"_server_messages": messages})):
+			self.assertRaises(frappe.DoesNotExistError, call_service, "clone.api", "status", {}, "GET")
+		with patch(SESSION, return_value=self.service(503, {"_server_messages": messages})):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				call_service("clone.api", "status", {}, "GET")
+		self.assertNotIsInstance(caught.exception, frappe.DoesNotExistError)

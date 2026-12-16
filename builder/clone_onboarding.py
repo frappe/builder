@@ -89,7 +89,9 @@ def start_clone(url: str, look: str = "clean_up") -> dict | None:
 		frappe.throw(_("Cloning a website is available on Frappe Cloud sites."))
 	if look not in LOOKS:
 		frappe.throw(_("Pick how the copy should look."))
-	with start_lock():
+	with start_lock() as held:
+		if not held:
+			frappe.throw(_("A clone into this site is starting. Try again in a minute."))
 		if (running := running_clone()) is not None:
 			return running
 		start_new_clone(url, look)
@@ -100,7 +102,12 @@ def start_clone(url: str, look: str = "clean_up") -> dict | None:
 def clone_status() -> dict | None:
 	only_site_managers()
 	saved = saved_clone()
-	return clone_view(saved) if saved else None
+	if not saved:
+		return None
+	view = clone_view(saved)
+	if view.get("status") in FINISHED:
+		take_back_key(saved)
+	return view
 
 
 @frappe.whitelist(methods=["POST"])
@@ -125,27 +132,49 @@ def confirm_clone_request(nonce: str) -> bool:
 
 @contextmanager
 def start_lock():
-	"""One start at a time per site, across web workers: another (a double click) waits, then finds its clone."""
-	lock = frappe.cache.lock(
-		frappe.cache.make_key(START_LOCK), timeout=START_LOCK_SECONDS, blocking_timeout=START_LOCK_SECONDS
-	)
-	if not lock.acquire():
-		frappe.throw(_("A clone into this site is starting. Try again in a minute."))
+	"""One start at a time per site, across web workers. Yields whether this request holds it: another start (a double
+	click) is refused at once rather than hold a web thread, and the first one's answer brings the page to its clone."""
+	lock = frappe.cache.lock(frappe.cache.make_key(START_LOCK), timeout=START_LOCK_SECONDS)
+	held = lock.acquire(blocking=False)
 	try:
-		# end the snapshot taken before the wait, in which a clone the last holder saved doesn't show
-		frappe.db.commit()  # nosemgrep
-		yield
+		if held:
+			# end the snapshot taken before the lock, in which a clone the last holder saved doesn't show
+			frappe.db.commit()  # nosemgrep
+		yield held
 	finally:
-		with suppress(LockError):  # it outlived START_LOCK_SECONDS
-			lock.release()
+		if held:
+			with suppress(LockError):  # it outlived START_LOCK_SECONDS
+				lock.release()
 
 
 def running_clone() -> dict | None:
-	"""The service's view of the saved clone, unless it has finished. A status call that fails raises, rather than
-	let a fresh key cut off a clone the service couldn't report on."""
+	"""The service's view of the clone holding the key, while it runs. Otherwise no clone needs the key, so it goes.
+	A status call that fails for a while raises instead, since a fresh key would cut off a clone that may run."""
+	view = saved_view() if live_key() else None
+	if view is not None and view.get("status") not in FINISHED:
+		return view
+	disable_clone_user()
+	return None
+
+
+def saved_view() -> dict | None:
+	"""None if nothing is saved or the service has no such clone: it lost it, or the site now uses another service."""
 	saved = saved_clone()
-	view = clone_view(saved) if saved else None
-	return None if view is None or view.get("status") in FINISHED else view
+	if not saved:
+		return None
+	try:
+		return clone_view(saved)
+	except frappe.DoesNotExistError:
+		# or a failed start would show this instead of its own error
+		frappe.clear_last_message()
+		return None
+
+
+def take_back_key(finished: dict):
+	"""Unless a start holds the lock or has since saved another clone: the key is that start's."""
+	with start_lock() as held:
+		if held and saved_clone() == finished:
+			disable_clone_user()
 
 
 def start_new_clone(url: str, look: str):
@@ -188,12 +217,9 @@ def saved_clone() -> dict | None:
 
 
 def clone_view(saved: dict) -> dict:
-	view = call_service(
+	return call_service(
 		saved.get("api", LEGACY_API), "status", {"move": saved["clone"], "token": saved["token"]}, http="GET"
 	)
-	if view.get("status") in FINISHED:
-		disable_clone_user()
-	return view
 
 
 def only_site_managers():
@@ -231,6 +257,10 @@ def clone_user() -> str | None:
 	return frappe.db.get_value("User", {"email": CLONE_USER})
 
 
+def live_key() -> bool:
+	return bool(frappe.db.exists("User", {"email": CLONE_USER, "enabled": 1, "api_key": ("is", "set")}))
+
+
 def new_clone_user():
 	return frappe.get_doc(
 		{
@@ -262,7 +292,9 @@ def call_service(api: str, endpoint: str, payload: dict, http: str = "POST") -> 
 		frappe.throw(_("The clone service couldn't do that right now."))
 	data = response.json()
 	if response.status_code >= 400:
-		frappe.throw(service_error(data) or _("The clone service couldn't do that right now."))
+		# a 404 from the service: it has no such clone
+		error = frappe.DoesNotExistError if response.status_code == 404 else frappe.ValidationError
+		frappe.throw(service_error(data) or _("The clone service couldn't do that right now."), error)
 	return data.get("message") or {}
 
 
