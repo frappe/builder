@@ -2,19 +2,22 @@
 frappe.page sites only.
 
 The service needs a key to write into this site, so a dedicated user holds a short-lived one: it is created for the
-clone and disabled as soon as the clone finishes.
+clone and disabled as soon as the clone finishes, which the service reports itself (clone_finished) and clone_status
+notices too. A start never replaces the key of a clone that is still running.
 
 A frappe.page site has no System Manager at all, so there the clone user is a Website Manager. The service calls
 /api/... at the root of the address it is given, so a host that serves the editor under a path of a shared host
 (frappe.page/<sub>) names the site's own origin through the `builder_clone_site_url` hook."""
 
 import json
+from contextlib import contextmanager, suppress
 
 import frappe
 from frappe import _
 from frappe.utils import get_email_address
 from frappe.utils.caching import redis_cache
 from frappe.utils.password import remove_encrypted_password
+from redis.exceptions import LockError
 from requests.exceptions import RequestException
 
 from builder.public_fetch import public_session
@@ -30,6 +33,10 @@ CLONE_ROLES = ("System Manager", "Website Manager")
 # a frappe.page member is a Website Manager, which covers everything the clone writes there
 MOUNTED_CLONE_ROLES = ("Website Manager",)
 STATE_KEY = "builder_clone"
+# hooks.persistent_cache_keys keeps it through a full clear_cache
+START_LOCK = "builder_clone_start"
+# outlasts a start: the status call (30 s), the probes and start_into (120 s)
+START_LOCK_SECONDS = 180
 NONCE_SECONDS = 10 * 60
 LOOKS = {"clean_up", "as_is", "redesign"}
 FINISHED = {"Done", "Failed", "Expired"}
@@ -82,6 +89,66 @@ def start_clone(url: str, look: str = "clean_up") -> dict | None:
 		frappe.throw(_("Cloning a website is available on Frappe Cloud sites."))
 	if look not in LOOKS:
 		frappe.throw(_("Pick how the copy should look."))
+	with start_lock():
+		if (running := running_clone()) is not None:
+			return running
+		start_new_clone(url, look)
+	return clone_status()
+
+
+@frappe.whitelist()
+def clone_status() -> dict | None:
+	only_site_managers()
+	saved = saved_clone()
+	return clone_view(saved) if saved else None
+
+
+@frappe.whitelist(methods=["POST"])
+def clone_finished(clone: str, status: str) -> dict:
+	"""The clone service is done with its key. `clone` and `status` are only its word, so nothing acts on them."""
+	if frappe.session.user != clone_user():
+		frappe.throw(_("Only the clone service can report a finished clone."), frappe.PermissionError)
+	disable_clone_user()
+	frappe.db.commit()  # nosemgrep
+	return {"ok": True}
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep
+def confirm_clone_request(nonce: str) -> bool:
+	"""The clone service calls back here: only this site knows the nonce it sent."""
+	key = nonce_key(nonce)
+	if not frappe.cache.get_value(key):
+		return False
+	frappe.cache.delete_value(key)
+	return True
+
+
+@contextmanager
+def start_lock():
+	"""One start at a time per site, across web workers: another (a double click) waits, then finds its clone."""
+	lock = frappe.cache.lock(
+		frappe.cache.make_key(START_LOCK), timeout=START_LOCK_SECONDS, blocking_timeout=START_LOCK_SECONDS
+	)
+	if not lock.acquire():
+		frappe.throw(_("A clone into this site is starting. Try again in a minute."))
+	try:
+		# end the snapshot taken before the wait, in which a clone the last holder saved doesn't show
+		frappe.db.commit()  # nosemgrep
+		yield
+	finally:
+		with suppress(LockError):  # it outlived START_LOCK_SECONDS
+			lock.release()
+
+
+def running_clone() -> dict | None:
+	"""The service's view of the saved clone, unless it has finished. A status call that fails raises, rather than
+	let a fresh key cut off a clone the service couldn't report on."""
+	saved = saved_clone()
+	view = clone_view(saved) if saved else None
+	return None if view is None or view.get("status") in FINISHED else view
+
+
+def start_new_clone(url: str, look: str):
 	api = live_service_api(service_url())
 	if not api:
 		frappe.throw(_("The clone service is unavailable. Try again later or start another way."))
@@ -95,35 +162,38 @@ def start_clone(url: str, look: str = "clean_up") -> dict | None:
 		"email": get_email_address(),
 		**clone_user_keys(),
 	}
-	started = call_service(api, "start_into", payload)
+	started = start_into(api, payload)
 	frappe.db.set_default(
 		STATE_KEY, json.dumps({"clone": started["move"], "token": started["token"], "api": api})
 	)
-	return clone_status()
+	# before the lock goes, so a start waiting on it finds this clone
+	frappe.db.commit()  # nosemgrep
 
 
-@frappe.whitelist()
-def clone_status() -> dict | None:
-	only_site_managers()
-	saved = json.loads(frappe.db.get_default(STATE_KEY) or "null")
-	if not saved:
-		return None
+def start_into(api: str, payload: dict) -> dict:
+	"""The key in the payload is committed already, so a start that fails takes it back."""
+	try:
+		return call_service(api, "start_into", payload)
+	except Exception:
+		disable_clone_user()
+		# the failed request rolls back
+		frappe.db.commit()  # nosemgrep
+		raise
+
+
+def saved_clone() -> dict | None:
+	"""From the table: the defaults cache can hold what a request with an older snapshot read before a start."""
+	saved = frappe.db.get_value("DefaultValue", {"parent": "__default", "defkey": STATE_KEY}, "defvalue")
+	return json.loads(saved or "null")
+
+
+def clone_view(saved: dict) -> dict:
 	view = call_service(
 		saved.get("api", LEGACY_API), "status", {"move": saved["clone"], "token": saved["token"]}, http="GET"
 	)
 	if view.get("status") in FINISHED:
 		disable_clone_user()
 	return view
-
-
-@frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep
-def confirm_clone_request(nonce: str) -> bool:
-	"""The clone service calls back here: only this site knows the nonce it sent."""
-	key = nonce_key(nonce)
-	if not frappe.cache.get_value(key):
-		return False
-	frappe.cache.delete_value(key)
-	return True
 
 
 def only_site_managers():
@@ -145,7 +215,7 @@ def design_for(look: str) -> dict:
 
 def clone_user_keys() -> dict:
 	"""A fresh key for the clone service user. Committed now, since the service starts writing before this request ends."""
-	user_id = frappe.db.get_value("User", {"email": CLONE_USER})
+	user_id = clone_user()
 	user = frappe.get_doc("User", user_id) if user_id else new_clone_user()
 	secret = frappe.generate_hash(length=15)
 	user.append_roles(*(MOUNTED_CLONE_ROLES if is_mounted() else CLONE_ROLES))
@@ -155,6 +225,10 @@ def clone_user_keys() -> dict:
 	user.save(ignore_permissions=True)
 	frappe.db.commit()  # nosemgrep
 	return {"api_key": user.api_key, "api_secret": secret}
+
+
+def clone_user() -> str | None:
+	return frappe.db.get_value("User", {"email": CLONE_USER})
 
 
 def new_clone_user():

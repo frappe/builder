@@ -2,23 +2,29 @@
 # See license.txt
 
 import json
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import frappe
+from frappe.cache_manager import clear_defaults_cache, clear_user_cache
 from frappe.tests import IntegrationTestCase, UnitTestCase
+from frappe.utils.password import get_decrypted_password
 
 from builder.clone_onboarding import (
 	CLONE_USER,
+	START_LOCK,
 	STATE_KEY,
 	call_service,
 	clone_available,
+	clone_finished,
 	clone_status,
 	clone_user_keys,
 	confirm_clone_request,
 	design_for,
-	disable_clone_user,
 	live_service_api,
 	nonce_key,
+	saved_clone,
 	start_clone,
 )
 
@@ -26,24 +32,48 @@ CLOUD = "builder.clone_onboarding.get_cloud_settings"
 SERVICE = "builder.clone_onboarding.call_service"
 SESSION = "builder.clone_onboarding.public_session"
 HEALTH = "builder.clone_onboarding.live_service_api"
+MOUNTED = "builder.clone_onboarding.is_mounted"
+LOCK_SECONDS = "builder.clone_onboarding.START_LOCK_SECONDS"
+RUNNING = {"clone": "m0", "token": "t0", "api": "clone.api"}
 
 
 def clone_user_id() -> str | None:
 	return frappe.db.get_value("User", {"email": CLONE_USER})
 
 
+def clone_key() -> tuple | None:
+	return frappe.db.get_value("User", {"email": CLONE_USER}, ["enabled", "api_key"])
+
+
+def clone_secret() -> str | None:
+	return get_decrypted_password("User", clone_user_id(), "api_secret", raise_exception=False)
+
+
 class CloneTestCase(IntegrationTestCase):
+	"""Commits nothing, and leaves no clone user, key or saved clone behind, nor a cache that remembers one."""
+
 	def setUp(self):
-		frappe.db.set_default(STATE_KEY, "")
-		# the module commits so the service can use the key mid-request; the class rollback must still undo it
+		# the module commits so the service can use the key mid-request
 		commit = patch.object(frappe.db, "commit")
-		commit.start()
+		self.commit = commit.start()
 		self.addCleanup(commit.stop)
+		# a frappe.page request, whose clone user is a Website Manager: a tenant can't give System Manager
+		mounted = patch(MOUNTED, return_value=True)
+		mounted.start()
+		self.addCleanup(mounted.stop)
+		frappe.db.set_default(STATE_KEY, "")
+
+	def tearDown(self):
+		user = clone_user_id()
+		frappe.db.rollback()
+		if user:
+			clear_user_cache(user)
+		clear_defaults_cache("__default")
 
 
 class TestStartClone(CloneTestCase):
 	def test_refuses_outside_frappe_cloud(self):
-		with patch(CLOUD, return_value={"enabled": False}):
+		with patch(MOUNTED, return_value=False), patch(CLOUD, return_value={"enabled": False}):
 			self.assertRaises(frappe.ValidationError, start_clone, "example.com")
 
 	def test_refuses_an_unknown_look(self):
@@ -70,7 +100,7 @@ class TestStartClone(CloneTestCase):
 		self.assertEqual(view["status"], "Queued")
 		self.assertEqual(confirmed, [True])
 		self.assertEqual(frappe.db.get_value("User", clone_user_id(), "api_key"), payload["api_key"])
-		self.assertTrue({"System Manager", "Website Manager"} <= set(frappe.get_roles(clone_user_id())))
+		self.assertIn("Website Manager", frappe.get_roles(clone_user_id()))
 		self.assertEqual(json.loads(payload["design"])["mode"], "redesign")
 		self.assertEqual(
 			json.loads(frappe.db.get_default(STATE_KEY)), {"clone": "m1", "token": "t1", "api": "clone.api"}
@@ -89,6 +119,90 @@ class TestStartClone(CloneTestCase):
 			self.assertRaisesRegex(frappe.ValidationError, "unavailable", start_clone, "example.com")
 		keys.assert_not_called()
 		nonce.assert_not_called()
+
+	def test_a_running_clone_comes_back_instead_of_a_second_start(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		key = clone_user_keys()["api_key"]
+		with (
+			patch(HEALTH, return_value="clone.api"),
+			patch(SERVICE, return_value={"status": "Importing"}) as service,
+		):
+			self.assertEqual(start_clone("example.com")["status"], "Importing")
+		service.assert_called_once_with("clone.api", "status", {"move": "m0", "token": "t0"}, http="GET")
+		self.assertEqual(clone_key(), (1, key))
+
+	def test_a_clone_the_service_cannot_report_on_keeps_its_key(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		key = clone_user_keys()["api_key"]
+		with (
+			patch(HEALTH, return_value="clone.api"),
+			patch(SERVICE, side_effect=frappe.ValidationError("down")) as service,
+		):
+			self.assertRaises(frappe.ValidationError, start_clone, "example.com")
+		service.assert_called_once()
+		self.assertEqual(service.call_args.args[1], "status")
+		self.assertEqual(clone_key(), (1, key))
+
+	def test_a_finished_clone_makes_way_for_a_new_one(self):
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		old_key = clone_user_keys()["api_key"]
+
+		def service(api: str, endpoint: str, payload: dict, http: str = "POST") -> dict:
+			if endpoint == "start_into":
+				confirm_clone_request(payload["nonce"])
+				return {"move": "m1", "token": "t1"}
+			return {"status": "Done" if payload["move"] == "m0" else "Queued"}
+
+		with patch(HEALTH, return_value="clone.api"), patch(SERVICE, side_effect=service):
+			self.assertEqual(start_clone("example.com")["status"], "Queued")
+		self.assertEqual(saved_clone()["clone"], "m1")
+		enabled, key = clone_key()
+		self.assertEqual(enabled, 1)
+		self.assertNotIn(key, (None, old_key))
+
+	def test_a_start_during_another_never_reaches_the_service(self):
+		def service(api: str, endpoint: str, payload: dict, http: str = "POST") -> dict:
+			if endpoint == "status":
+				return {"status": "Queued"}
+			# a double click: the second request comes while the first is at the service
+			with patch(LOCK_SECONDS, 0.2):
+				self.assertRaisesRegex(frappe.ValidationError, "starting", start_clone, "example.com")
+			confirm_clone_request(payload["nonce"])
+			return {"move": "m1", "token": "t1"}
+
+		with patch(HEALTH, return_value="clone.api"), patch(SERVICE, side_effect=service) as called:
+			start_clone("example.com")
+		self.assertEqual([call.args[1] for call in called.call_args_list], ["start_into", "status"])
+
+	def test_a_start_waits_for_another_then_returns_its_clone(self):
+		held = frappe.cache.make_key(START_LOCK)
+		frappe.cache.set(held, "another worker", ex=5)
+		self.addCleanup(frappe.cache.delete, held)
+		# what the other start saved before it let go; saving clears the site's cache, which must keep the lock
+		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
+		threading.Timer(0.3, frappe.cache.delete, [held]).start()
+		began = time.monotonic()
+		with (
+			patch(HEALTH, return_value="clone.api"),
+			patch(SERVICE, return_value={"status": "Importing"}) as service,
+		):
+			self.assertEqual(start_clone("example.com")["status"], "Importing")
+		self.assertGreaterEqual(time.monotonic() - began, 0.3)
+		service.assert_called_once_with("clone.api", "status", {"move": "m0", "token": "t0"}, http="GET")
+
+	def test_a_failed_start_takes_its_fresh_key_back(self):
+		def refuse(api: str, endpoint: str, payload: dict, http: str = "POST"):
+			confirm_clone_request(payload["nonce"])
+			raise frappe.ValidationError("A clone into this site is already running.")
+
+		committed = []
+		self.commit.side_effect = lambda: committed.append(clone_key())
+		with patch(HEALTH, return_value="clone.api"), patch(SERVICE, side_effect=refuse):
+			self.assertRaisesRegex(frappe.ValidationError, "already running", start_clone, "example.com")
+		self.assertEqual(clone_key(), (0, None))
+		self.assertIsNone(clone_secret())
+		# committed, as the failed request rolls back
+		self.assertEqual(committed[-1], (0, None))
 
 
 class TestServiceHealth(IntegrationTestCase):
@@ -156,8 +270,29 @@ class TestCloneStatus(CloneTestCase):
 		with patch(SERVICE, return_value={"status": "Done"}) as service:
 			self.assertEqual(clone_status()["status"], "Done")
 		service.assert_called_once_with("moveday.api", "status", {"move": "m1", "token": "t1"}, http="GET")
-		self.assertEqual(frappe.db.get_value("User", clone_user_id(), ["enabled", "api_key"]), (0, None))
-		disable_clone_user()
+		self.assertEqual(clone_key(), (0, None))
+
+
+class TestCloneFinished(CloneTestCase):
+	def test_only_the_clone_user_may_report(self):
+		key = clone_user_keys()["api_key"]
+		self.assertRaises(frappe.PermissionError, clone_finished, "m1", "Done")
+		self.assertEqual(clone_key(), (1, key))
+
+	def test_the_clone_service_gives_its_key_back(self):
+		clone_user_keys()
+		self.addCleanup(frappe.set_user, frappe.session.user)
+		frappe.set_user(clone_user_id())
+		self.commit.reset_mock()
+		for _ in range(2):
+			# the clone id is only the caller's word: any will do
+			self.assertEqual(clone_finished("not-a-clone", "Failed"), {"ok": True})
+		self.assertEqual(clone_key(), (0, None))
+		self.assertIsNone(clone_secret())
+		self.commit.assert_called()
+
+	def test_is_a_post(self):
+		self.assertEqual(list(frappe.allowed_http_methods_for_whitelisted_func[clone_finished]), ["POST"])
 
 
 class TestConfirmCloneRequest(UnitTestCase):
