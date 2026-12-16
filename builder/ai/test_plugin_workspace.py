@@ -7,13 +7,17 @@ from builder.ai import llm
 from builder.ai.agent.context import ScreenContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.workspace import Workspace, get_installed_workspaces, get_workspace_class
-from builder.ai.session import AISession
+from builder.ai.agent.workspace import AgentWorkspace, get_installed_workspaces, get_workspace_class
+from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel
 from builder.builder.tests.plugin_fixtures import INSTALLATION_DOCTYPE, make_installation
 from builder.plugins.app_plugins import get_plugin_app
 
 PLUGIN = "acme/notes"
+
+
+class NotesWorkspace(PageWorkspace):
+	pass
 
 
 class TestPluginWorkspace(IntegrationTestCase):
@@ -33,13 +37,16 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 	def test_the_app_that_ships_a_plugin_gives_its_homes_a_workspace(self):
 		frappe.db.set_value(INSTALLATION_DOCTYPE, {"plugin": PLUGIN}, "source_app", "acme_app")
-		with self.workspace_hook("builder.ai.agent.workspace.Workspace"):
-			self.assertIs(get_workspace_class(PLUGIN), Workspace)
-		with (
-			self.workspace_hook("builder.ai.agent.workspace.Card"),
-			self.assertRaises(frappe.ValidationError),
-		):
-			get_workspace_class(PLUGIN)
+		with self.workspace_hook(f"{__name__}.NotesWorkspace"):
+			self.assertIs(get_workspace_class(PLUGIN), NotesWorkspace)
+		# the base class has no working page for Builder's page tools, and a Card is no workspace
+		for path in ("builder.ai.agent.workspace.AgentWorkspace", "builder.ai.agent.workspace.Card"):
+			with (
+				self.subTest(path=path),
+				self.workspace_hook(path),
+				self.assertRaises(frappe.ValidationError),
+			):
+				get_workspace_class(PLUGIN)
 
 	def test_a_plugin_in_development_is_found_in_the_apps_manifests(self):
 		with (
@@ -56,7 +63,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 	def test_installed_workspaces_come_in_the_order_of_the_installed_apps(self):
 		paths = {
 			"b_app": ["builder.ai.agent.page.workspace.PageWorkspace"],
-			"a_app": ["builder.ai.agent.workspace.Workspace"],
+			"a_app": ["builder.ai.agent.workspace.AgentWorkspace"],
 		}
 		with (
 			patch(
@@ -68,7 +75,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 				side_effect=lambda hook, app_name: paths.get(app_name, []),
 			),
 		):
-			self.assertEqual(get_installed_workspaces(), [PageWorkspace, Workspace])
+			self.assertEqual(get_installed_workspaces(), [PageWorkspace, AgentWorkspace])
 
 	def workspace_hook(self, path: str):
 		get_hooks = frappe.get_hooks
@@ -102,15 +109,16 @@ class TestPluginWorkspace(IntegrationTestCase):
 		self.assertIn('"tab": "drafts"', told)
 		self.assertEqual((workspace.selected_block_ids, workspace.canvas_theme), (["hero"], "dark"))
 
-	def test_a_workspace_with_no_pages_has_no_page_tools(self):
-		names = set(Workspace(PLUGIN).tools.names())
+	def test_every_home_gets_the_same_system_prompt_and_tools_in_the_same_order(self):
+		# the provider caches the prompt from its start, so a chat that moves home keeps its cache
+		homes = (PageWorkspace(page_home("missing-page")), PageWorkspace("dashboard"), NotesWorkspace(PLUGIN))
+		runners = [self.runner(workspace) for workspace in homes]
 
-		self.assertIn("query_records", names)
-		self.assertFalse({"edit_page", "read_page", "create_page", "set_home_page"} & names)
-
-	def test_a_workspace_with_no_pages_gets_no_page_rules(self):
-		self.assertNotIn("edit_page", self.runner(Workspace(PLUGIN)).system_prompt)
-		self.assertIn("edit_page", self.runner(PageWorkspace(PLUGIN)).system_prompt)
+		self.assertEqual({runner.system_prompt for runner in runners}, {runners[0].system_prompt})
+		self.assertEqual(
+			{tuple(runner.tools.names()) for runner in runners}, {tuple(runners[0].tools.names())}
+		)
+		self.assertTrue({"edit_page", "query_records"} <= set(runners[0].tools.names()))
 
 	def test_a_turn_runs_at_a_plugin_home(self):
 		session_id = AISession.create({"home": PLUGIN}).name

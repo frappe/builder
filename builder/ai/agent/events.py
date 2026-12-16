@@ -2,7 +2,7 @@
 with the reply, and the answer text streamed so far.
 
 Realtime event contract (consumed by the frontend). Every event name is
-suffixed with the CHANNEL, the chat's home (Workspace.home), such as
+suffixed with the CHANNEL, the chat's home (AgentWorkspace.home), such as
 `page:<page id>`, `dashboard` or a plugin's home, e.g. `ai_chat_stream_<channel>`:
 
     ai_chat_progress       {message}

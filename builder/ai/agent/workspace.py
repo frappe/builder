@@ -1,12 +1,14 @@
-"""What a turn works on and changes. A turn has one workspace: the runner opens it before
-the turn and closes it when the turn ends, however the turn ends.
+"""What each app gives Bob, through the builder_agent_workspace hook. An AgentWorkspace works at
+two levels:
 
-Each installed app may give one workspace through the builder_agent_workspace hook. Every
-turn gets the tools and the context of every installed workspace, whichever one is open.
+- The app (class methods): its tools and its guide. Every turn gets those of every installed app,
+  at every home, after Builder's own. An agent outside Builder gets them too.
+- The app's home (an instance): what the user's screen shows and how a turn there starts and ends.
+  A chat's home decides the one open in a turn. Builder's homes, and a plugin whose app gives no
+  workspace, open a PageWorkspace.
 
-A chat's home decides the open workspace. Builder's own kinds map to their Workspace class.
-Any other kind is the name of an enabled plugin: the workspace of the app that ships it, or a
-PageWorkspace, so its homes work as the dashboard does."""
+The runner puts the turn together: Bob's system prompt, every app's tools, then the home's context
+before every app's guide."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -21,11 +23,11 @@ from builder.plugins.app_plugins import get_plugin_app
 if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.registry import Tool, ToolRegistry
+	from builder.ai.agent.registry import Tool
 
 
 class TurnBlocked(Exception):
-	"""Raised by Workspace.open when the turn can't start. The message is shown to the user."""
+	"""Raised by AgentWorkspace.open when the turn can't start. The message is shown to the user."""
 
 
 @dataclass
@@ -42,7 +44,7 @@ WORKSPACES = {PAGE_KIND: PAGE_WORKSPACE, "dashboard": PAGE_WORKSPACE}
 PLUGIN_WORKSPACE = PAGE_WORKSPACE
 
 
-def get_workspace_class(home: str) -> type["Workspace"]:
+def get_workspace_class(home: str) -> type["AgentWorkspace"]:
 	kind = home_kind(home)
 	path = WORKSPACES.get(kind)
 	# a dev server loads its plugin only while the installation is disabled (plugins/development.py)
@@ -50,7 +52,11 @@ def get_workspace_class(home: str) -> type["Workspace"]:
 		path = get_plugin_workspace_path(kind)
 	if not path:
 		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
-	return load_workspace_class(path)
+	workspace_class = load_workspace_class(path)
+	# every turn has Builder's page tools, which work on a PageWorkspace's working page
+	if not issubclass(workspace_class, frappe.get_attr(PAGE_WORKSPACE)):
+		frappe.throw(_("{0} opens at a chat home, so it must be a PageWorkspace").format(path))
+	return workspace_class
 
 
 def get_plugin_workspace_path(plugin: str) -> str:
@@ -59,7 +65,7 @@ def get_plugin_workspace_path(plugin: str) -> str:
 	return (paths or [PLUGIN_WORKSPACE])[-1]
 
 
-def get_installed_workspaces() -> list[type["Workspace"]]:
+def get_installed_workspaces() -> list[type["AgentWorkspace"]]:
 	"""The workspace of each installed app, in the order of the installed apps. Their tools open
 	the prompt the provider caches, so the order must stay fixed."""
 	return [
@@ -69,24 +75,31 @@ def get_installed_workspaces() -> list[type["Workspace"]]:
 	]
 
 
-def load_workspace_class(path: str) -> type["Workspace"]:
+def load_workspace_class(path: str) -> type["AgentWorkspace"]:
 	workspace_class = frappe.get_attr(path)
-	if not issubclass(workspace_class, Workspace):
+	if not issubclass(workspace_class, AgentWorkspace):
 		frappe.throw(_("{0} is not a Bob workspace").format(path))
 	return workspace_class
 
 
-class Workspace:
+class AgentWorkspace:
+	# The app: every turn, at every home.
+
 	@classmethod
-	def get_app_tools(cls) -> list["Tool"]:
-		"""The tools this app gives Bob in every turn, whichever workspace is open."""
+	def get_tools(cls) -> list["Tool"]:
+		"""The app's tools."""
 		return []
 
 	@classmethod
-	def get_app_context(cls, page_id: str | None) -> str | None:
-		"""What Bob reads in every turn about this app: what it is for and how to use its tools,
-		and the turn's page if it is one of the app's. None for nothing."""
+	def get_guide(cls, page_id: str | None) -> str | None:
+		"""What the app is for and how to use its tools, and the turn's page if it is one of
+		the app's. `page_id` is None for a turn without a page. None for nothing."""
 		return None
+
+	# The app's home: one per turn.
+
+	# The page the turn works on: every app's guide is about it.
+	page_id: str | None = None
 
 	def __init__(self, home: str, screen_context: dict | None = None):
 		self.home = home
@@ -95,26 +108,11 @@ class Workspace:
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
-		"""What the model reads while this workspace is open, such as the page tree or the
-		screen in words, before the context every turn has. An override starts from super(),
-		which holds the screen and every installed workspace's context."""
-		from builder.ai.agent.context import AgentContext, ScreenContext
+		"""What the model reads about this home, such as the screen in words. Every app's
+		guide comes after it."""
+		from builder.ai.agent.context import ScreenContext
 
-		return (ScreenContext(self.screen_context), AgentContext())
-
-	@property
-	def system_prompt(self) -> str:
-		"""Bob's system prompt at this home: who Bob is, how Bob works, what the home is for."""
-		from builder.ai.prompts import Prompts
-
-		return Prompts.AGENT_CORE
-
-	@property
-	def tools(self) -> "ToolRegistry":
-		"""The tools Bob may call at this home."""
-		from builder.ai.agent.registry import build_default_registry
-
-		return build_default_registry()
+		return (ScreenContext(self.screen_context),)
 
 	def open(self, turn: "AgentRunner") -> None:
 		"""Take what the turn needs, such as a lock and a working copy. Raise TurnBlocked

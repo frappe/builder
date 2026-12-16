@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 	# pending imports this module, so its PendingAction is for type checkers only
 	from builder.ai.agent.pending import PendingAction
-	from builder.ai.agent.workspace import Workspace
+	from builder.ai.agent.workspace import AgentWorkspace
 	from builder.ai.attachments import TurnImages
 	from builder.ai.documents import TurnDocuments
 	from builder.ai.llm import Effort
@@ -47,7 +47,7 @@ class ToolContext:
 	"""What a tool gets of its turn: where it works, who asked, the model, and the turn's
 	services. The runner builds one per turn, and reads back what the tools leave on it."""
 
-	workspace: "Workspace"
+	workspace: "AgentWorkspace"
 	events: "TurnEvents"
 	tools: "ToolRegistry"
 	user: str
@@ -200,19 +200,19 @@ TOOL_MODULES = (
 )
 
 
-def build_default_registry(page_tools: bool = False) -> ToolRegistry:
-	"""Every tool module's tools, without its PAGE_TOOLS unless asked, then the tools of every
-	installed app's workspace. Imported lazily, as tool handlers import the loop."""
+def build_default_registry() -> ToolRegistry:
+	"""Every tool a turn has, at every home: Builder's, then every installed app's. The order is
+	fixed, as the tools open the prompt the provider caches. Imported lazily, as tool handlers
+	import the loop."""
 	from builder.ai.agent.workspace import get_installed_workspaces
 
 	registry = ToolRegistry()
 	for name in TOOL_MODULES:
 		module = importlib.import_module(f"builder.ai.agent.tools.{name}")
-		left_out = set() if page_tools else {tool.name for tool in getattr(module, "PAGE_TOOLS", ())}
-		registry.extend(tool for tool in module.TOOLS if tool.name not in left_out)
+		registry.extend(module.TOOLS)
 	# deprecated: builder_agent_tools. Phase it out once apps moved to their workspace.
 	for method in frappe.get_hooks("builder_agent_tools"):
 		registry.extend(frappe.get_attr(method)())
 	for workspace in get_installed_workspaces():
-		registry.extend(workspace.get_app_tools())
+		registry.extend(workspace.get_tools())
 	return registry
