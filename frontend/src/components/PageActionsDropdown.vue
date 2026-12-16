@@ -1,10 +1,19 @@
 <template>
-	<Dropdown
+	<AdaptiveDropdown
+		v-model:open="open"
+		:title="page.page_title || page.page_name"
 		:options="[
 			{
 				group: 'Actions',
 				hideLabel: true,
 				options: [
+					{
+						// the editor does not open on a small screen, so the page opens as a preview
+						label: __('Preview'),
+						onClick: () => router.push({ name: 'preview', params: { pageId: page.name } }),
+						icon: 'lucide-eye',
+						condition: () => builderStore.isSmallScreen,
+					},
 					{
 						label: __('Rename'),
 						onClick: () => promptRenamePage(props.page),
@@ -48,7 +57,7 @@
 		<template #default="triggerProps">
 			<slot v-bind="triggerProps" />
 		</template>
-	</Dropdown>
+	</AdaptiveDropdown>
 </template>
 
 <script setup lang="ts">
@@ -57,9 +66,14 @@ import usePageStore from "@/stores/pageStore";
 import { BuilderPage } from "@/types/doctypes";
 import { promptRenamePage } from "@/utils/dialogs";
 import { openInDesk } from "@/utils/helpers";
-import { Dropdown } from "frappe-ui";
+import AdaptiveDropdown from "@/components/Controls/AdaptiveDropdown.vue";
+import useBuilderStore from "@/stores/builderStore";
+import { useRouter } from "vue-router";
 
 const pageStore = usePageStore();
+const builderStore = useBuilderStore();
+const router = useRouter();
+const open = defineModel<boolean>("open", { default: false });
 
 const props = withDefaults(
 	defineProps<{

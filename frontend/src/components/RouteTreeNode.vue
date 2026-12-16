@@ -74,7 +74,7 @@
 						icon="lucide-more-horizontal"
 						size="sm"
 						variant="ghost"
-						class="!text-ink-gray-5 opacity-0 hover:!text-ink-gray-9 focus-visible:opacity-100 group-hover:opacity-100"
+						class="relative !text-ink-gray-5 hover:!text-ink-gray-9 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-2.5"
 						:class="{ '!opacity-100': focusedNodeId === node.id || open }"
 						@click.stop></Button>
 				</PageActionsDropdown>

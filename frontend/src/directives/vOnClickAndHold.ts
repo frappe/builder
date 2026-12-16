@@ -1,20 +1,10 @@
+import { onLongPress } from "@vueuse/core";
 import { DirectiveBinding } from "vue";
 
+// pointer events, so a finger's hold counts too. A scroll cancels the hold, as it ends with pointerleave
 const vOnClickAndHold = {
 	mounted(el: HTMLElement, binding: DirectiveBinding) {
-		let timer: ReturnType<typeof setTimeout>;
-		el.addEventListener("mousedown", () => {
-			timer = setTimeout(() => {
-				binding.value();
-			}, 300);
-			document.addEventListener(
-				"mouseup",
-				() => {
-					clearTimeout(timer);
-				},
-				{ once: true },
-			);
-		});
+		onLongPress(el, () => binding.value(), { delay: 300 });
 	},
 };
 

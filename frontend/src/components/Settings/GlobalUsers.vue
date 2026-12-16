@@ -3,7 +3,7 @@
 		<div class="flex items-center justify-between gap-2">
 			<BuilderInput
 				type="text"
-				class="w-72"
+				class="w-full max-w-72"
 				:placeholder="__('Search by name or email')"
 				icon-left="lucide-search"
 				:modelValue="searchQuery"

@@ -1,11 +1,10 @@
 <template>
 	<div class="flex flex-col gap-5">
-		<div class="flex justify-between">
-			<label class="text-p-base-medium w-fit shrink-0 text-ink-gray-8">
-				{{ __("Execute Block Client Scripts in Editor") }}
-			</label>
+		<SettingsRow
+			:title="__('Execute Block Client Scripts in Editor')"
+			class="max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
 			<Select
-				class="!w-[200px]"
+				class="!w-[200px] max-sm:!w-full"
 				:modelValue="builderSettings.doc?.execute_block_scripts_in_editor"
 				@update:modelValue="
 					(value) => builderStore.updateBuilderSettings('execute_block_scripts_in_editor', value)
@@ -15,7 +14,7 @@
 					{ label: __('Restricted'), value: 'Restricted' },
 					{ label: __('Unrestricted'), value: 'Unrestricted' },
 				]" />
-		</div>
+		</SettingsRow>
 		<Switch
 			size="sm"
 			:label="__('Prevent Click Emulation')"
@@ -41,7 +40,7 @@
 import { __ } from "@/translation";
 import { builderSettings } from "@/data/builderSettings";
 import useBuilderStore from "@/stores/builderStore";
-import { Select, Switch } from "frappe-ui";
+import { Select, SettingsRow, Switch } from "frappe-ui";
 
 const builderStore = useBuilderStore();
 </script>

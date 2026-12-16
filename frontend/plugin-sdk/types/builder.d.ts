@@ -124,6 +124,35 @@ declare module "builder" {
 
 	export const dashboardItems: Registry<DashboardItem>;
 
+	export type DashboardItemCrumb = { label: string; path?: string[] };
+
+	/** A button, or a menu when it has options. */
+	export type DashboardItemAction = {
+		label: string;
+		/** a lucide class name, or a component, such as `lucideIcon()` */
+		icon?: string | Component;
+		onClick?: () => void;
+		options?: unknown[];
+		loading?: boolean;
+		disabled?: boolean;
+	};
+
+	/**
+	 * What a dashboard item's header shows. Builder draws the header of every dashboard item, so all of
+	 * them look the same: breadcrumbs and buttons on desktop, Builder's phone header on a phone, where the
+	 * actions share one sheet.
+	 */
+	export type DashboardItemHeader = {
+		/** A crumb with a path links to it. The last crumb is the open view. Defaults to the item's label. */
+		crumbs?: DashboardItemCrumb[];
+		actions?: DashboardItemAction[];
+		/** The main button, last and solid. It stays in the header on a phone. */
+		primaryAction?: Omit<DashboardItemAction, "options">;
+	};
+
+	/** Call in the setup of a dashboard item's view. The header follows the getter until the view unmounts. */
+	export function setDashboardItemHeader(getter: () => DashboardItemHeader): void;
+
 	/** One block of the page tree. */
 	export class Block {
 		constructor(options: Record<string, unknown>);

@@ -55,9 +55,12 @@
 					</span>
 				</div>
 				<div class="flex justify-end">
-					<span
-						class="lucide-trash size-3.5 cursor-pointer text-ink-gray-5 opacity-0 hover:text-ink-gray-8 group-hover/row:opacity-100"
-						aria-hidden="true"
+					<Button
+						variant="ghost"
+						size="sm"
+						icon="lucide-trash"
+						:aria-label="__('Delete redirect')"
+						class="relative !text-ink-gray-5 hover:!text-ink-gray-8 focus-visible:opacity-100 group-hover/row:opacity-100 [@media(hover:hover)]:opacity-0 [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-2.5"
 						@click.stop="deleteRedirect(row.id)" />
 				</div>
 			</div>
