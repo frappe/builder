@@ -1,9 +1,17 @@
 import json
+from types import SimpleNamespace
 
 from frappe.tests import UnitTestCase
 
 from builder.ai.eval import ScenarioRun
-from builder.ai.eval.measures import PageMeasure, card_measures, is_reflex, motion_measures, reply_measures
+from builder.ai.eval.measures import (
+	PageMeasure,
+	card_measures,
+	is_reflex,
+	motion_measures,
+	reply_measures,
+	run_measures,
+)
 from builder.ai.eval.scenarios import Scenario
 
 LABEL = {
@@ -50,6 +58,18 @@ class TestPageMeasures(UnitTestCase):
 			motion_measures(css),
 			{"keyframes": 1, "scroll_linked": 0, "reduced_motion_guard": 1, "hidden_start": 1},
 		)
+
+	def test_reads_the_failed_tool_calls_off_the_turns_context(self):
+		runner = SimpleNamespace(
+			usage={"calls": 2, "per_call": [{"completion": 40}, {"completion": 900}]},
+			trace=[{}, {}],
+			stop_reason="end_turn",
+			tool_context=SimpleNamespace(tool_failures=["edit_page: no such block"]),
+		)
+
+		measures = run_measures(runner, 12.4)
+
+		self.assertEqual((measures["tool_failures"], measures["longest_output"]), (1, 900))
 
 	def test_counts_replies_that_narrate_the_turn(self):
 		reply = "I tightened the layout; the latest preview couldn't be refreshed after a rejected edit."

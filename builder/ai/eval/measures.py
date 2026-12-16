@@ -149,7 +149,7 @@ def run_measures(runner, seconds: float = 0.0) -> dict:
 		"longest_output": max((call.get("completion") or 0 for call in per_call), default=0),
 		"calls": usage.get("calls"),
 		"stop_reason": runner.stop_reason,
-		"tool_failures": len(runner.tool_failures or []),
+		"tool_failures": len(runner.tool_context.tool_failures),
 	}
 
 
