@@ -68,13 +68,11 @@ import { watchDebounced } from "@vueuse/core";
 import { useKeyboardShortcut } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
 import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 
 const routeTreeRef = ref<InstanceType<typeof RouteTreeView>>();
 
 const { capture } = useTelemetry();
 const builderStore = useBuilderStore();
-const router = useRouter();
 const {
 	searchFilter,
 	statusFilter,
@@ -234,12 +232,10 @@ const handleClick = (e: MouseEvent, page: BuilderPage) => {
 			selectedPages.value.clear();
 			togglePageSelection(page);
 		}
-	} else if (builderStore.isSmallScreen) {
-		// the editor does not open on a small screen, so a tap opens the preview
+	} else if (showPageActions.value) {
+		// the finger that held the page on a phone lifts while its actions are open
 		e.preventDefault();
 		e.stopPropagation();
-		// the finger that held the page lifts while its actions are open
-		if (!showPageActions.value) router.push({ name: "preview", params: { pageId: page.name } });
 	} else {
 		capture("builder_page_opened", { page_name: page.page_name });
 	}

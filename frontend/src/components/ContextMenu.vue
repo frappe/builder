@@ -1,5 +1,6 @@
 <template>
-	<DropdownMenuRoot v-model:open="visible">
+	<AdaptiveDropdown v-if="builderStore.isSmallScreen" v-model:open="visible" :options="sheetOptions" />
+	<DropdownMenuRoot v-else v-model:open="visible">
 		<DropdownMenuTrigger as-child>
 			<span class="fixed size-0" :style="{ top: currentPosY + 'px', left: currentPosX + 'px' }" />
 		</DropdownMenuTrigger>
@@ -24,6 +25,8 @@
 	</DropdownMenuRoot>
 </template>
 <script setup lang="ts">
+import AdaptiveDropdown from "@/components/Controls/AdaptiveDropdown.vue";
+import useBuilderStore from "@/stores/builderStore";
 import {
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -63,6 +66,17 @@ const emit = defineEmits({
 });
 
 const visible = ref(false);
+const builderStore = useBuilderStore();
+// a phone shows the menu as a sheet, as it shows its other menus.
+// Only while open: the items read a context that show() sets.
+const sheetOptions = computed(() =>
+	(visible.value ? props.options : []).map((option) => ({
+		label: option.label,
+		condition: () => !option.condition || option.condition(props.context),
+		disabled: option.disabled?.(props.context),
+		onClick: () => handleClick(option.action),
+	})),
+);
 const internalPosX = ref(0);
 const internalPosY = ref(0);
 
@@ -93,5 +107,6 @@ const hide = () => {
 defineExpose({
 	show,
 	hide,
+	visible,
 });
 </script>

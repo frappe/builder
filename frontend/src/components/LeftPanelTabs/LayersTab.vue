@@ -87,6 +87,7 @@ watch(
 			blockElement?.classList.add("block-selected");
 		});
 	},
-	{ deep: true },
+	// immediate: a phone opens the layers in a sheet after the selection is made
+	{ deep: true, immediate: true },
 );
 </script>

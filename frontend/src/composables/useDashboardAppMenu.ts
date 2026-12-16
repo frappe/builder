@@ -24,10 +24,9 @@ export function useDashboardAppMenu() {
 		{
 			group: "Builder",
 			hideLabel: true,
-			// the editor does not open on a small screen, so a new page has nowhere to go
-			options: builderStore.isSmallScreen
-				? []
-				: [{ label: __("New Page"), onClick: () => (showTemplatesDialog.value = true), icon: "lucide-plus" }],
+			options: [
+				{ label: __("New Page"), onClick: () => (showTemplatesDialog.value = true), icon: "lucide-plus" },
+			],
 		},
 		{
 			group: "Options",
@@ -42,7 +41,13 @@ export function useDashboardAppMenu() {
 				// a phone has a Settings tab, and shows this menu in it
 				...(builderStore.isSmallScreen
 					? []
-					: [{ label: __("Settings"), onClick: () => (showSettingsDialog.value = true), icon: "lucide-settings" }]),
+					: [
+							{
+								label: __("Settings"),
+								onClick: () => (showSettingsDialog.value = true),
+								icon: "lucide-settings",
+							},
+						]),
 			],
 		},
 		{

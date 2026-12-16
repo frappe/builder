@@ -147,7 +147,8 @@ let pauseId: PauseId | undefined = undefined;
 watch(
 	() => isEditable.value,
 	(editable) => {
-		editor.value?.setEditable(editable);
+		// tiptap emits an update here by default, and onUpdate would save the text: a heading loses its <br>
+		editor.value?.setEditable(editable, false);
 		if (editable) {
 			pauseId = canvasStore.activeCanvas?.history?.pause();
 			editor.value?.commands.focus("all");
@@ -300,7 +301,7 @@ if (!props.preview) {
 				});
 
 				props.block.setEditor(editor.value);
-				editor.value?.setEditable(isEditable.value);
+				editor.value?.setEditable(isEditable.value, false);
 			} else {
 				destroyEditor();
 			}

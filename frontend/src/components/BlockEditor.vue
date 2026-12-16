@@ -41,6 +41,7 @@
 			@resizing="resizing = $event"
 			:target="target" />
 		<PinLines v-if="showPinLines" :block="block" :target="target" />
+		<BlockEditorActions v-if="isBlockSelected && !blockController.multipleBlocksSelected()" :block="block" />
 	</div>
 </template>
 <script setup lang="ts">
@@ -53,6 +54,7 @@ import { isReorderable, startBlockReorder } from "@/utils/useBlockReorder";
 import { Ref, computed, inject, nextTick, onMounted, ref, watch, watchEffect } from "vue";
 import setGuides from "../utils/guidesTracker";
 import trackTarget from "../utils/trackTarget";
+import BlockEditorActions from "./BlockEditorActions.vue";
 import BorderRadiusHandler from "./BorderRadiusHandler.vue";
 import BoxResizer from "./BoxResizer.vue";
 import GapHandler from "./GapHandler.vue";

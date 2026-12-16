@@ -1,24 +1,5 @@
 <template>
-	<div
-		v-if="builderStore.isSmallScreen"
-		class="fixed inset-0 z-[9999] grid place-content-center gap-4 bg-surface-base text-ink-gray-9">
-		<img src="/builder_logo.png" alt="logo" class="h-10" />
-		<div class="flex flex-col">
-			<h1 class="text-p-2xl-semibold">{{ __("Screen too small") }}</h1>
-			<p class="text-p-base">{{ __("Please switch to a larger screen to edit") }}</p>
-		</div>
-		<div v-if="!editorDemo" class="flex gap-2">
-			<Button :label="__('All Pages')" icon-left="lucide-arrow-left" @click="router.push({ name: 'home' })" />
-			<Button
-				variant="solid"
-				:label="__('Preview')"
-				icon-left="lucide-eye"
-				@click="router.push({ name: 'preview', params: { pageId: route.params.pageId } })" />
-		</div>
-	</div>
-	<div
-		v-show="!builderStore.isSmallScreen"
-		class="page-builder relative h-screen overflow-hidden bg-surface-gray-1">
+	<div class="page-builder relative h-screen overflow-hidden bg-surface-gray-1">
 		<!-- Canvas layer (bottom) - comes first in DOM -->
 		<BuilderCanvas
 			ref="fragmentCanvas"
@@ -29,15 +10,7 @@
 				width: (canvasStore.fragmentData.block.getStyle('width') + '').endsWith('px') ? '!fit-content' : null,
 				padding: '40px',
 			}"
-			:style="{
-				top: 'var(--toolbar-height)',
-				left: `${
-					builderStore.showLeftPanel
-						? builderStore.builderLayout.leftPanelWidth + builderStore.builderLayout.optionsPanelWidth
-						: 0
-				}px`,
-				right: `${builderStore.showRightPanel ? builderStore.builderLayout.rightPanelWidth : 0}px`,
-			}"
+			:style="canvasInset"
 			class="canvas-container absolute bottom-0 flex justify-center overflow-hidden bg-surface-gray-2 p-10">
 			<template v-slot:header>
 				<div class="flex items-center justify-between bg-surface-base p-2 text-sm text-ink-gray-8 shadow-sm">
@@ -68,29 +41,27 @@
 			:canvas-styles="{
 				minHeight: '1000px',
 			}"
-			:style="{
-				top: 'var(--toolbar-height)',
-				left: `${
-					builderStore.showLeftPanel
-						? builderStore.builderLayout.leftPanelWidth + builderStore.builderLayout.optionsPanelWidth
-						: 0
-				}px`,
-				right: `${builderStore.showRightPanel ? builderStore.builderLayout.rightPanelWidth : 0}px`,
-			}"
+			:style="canvasInset"
 			class="canvas-container absolute bottom-0 flex justify-center overflow-hidden bg-surface-gray-1 p-10"></BuilderCanvas>
 
 		<!-- Panels layer (middle) - comes after canvas in DOM -->
+		<EditorMobile v-if="builderStore.isSmallScreen" />
 		<BuilderLeftPanel
+			v-else
 			v-show="builderStore.showLeftPanel"
 			data-panel="left"
 			class="absolute bottom-0 left-0 top-[var(--toolbar-height)] w-fit border-r-[1px] border-outline-gray-2 bg-surface-base dark:border-outline-gray-1"></BuilderLeftPanel>
 		<BuilderRightPanel
+			v-if="!builderStore.isSmallScreen"
 			v-show="builderStore.showRightPanel"
 			data-panel="right"
 			class="no-scrollbar absolute bottom-0 right-0 top-[var(--toolbar-height)] overflow-auto border-l-[1px] border-outline-gray-2 bg-surface-base dark:border-outline-gray-1"></BuilderRightPanel>
 
 		<!-- Toolbar layer (top) - comes last in DOM -->
-		<BuilderToolbar data-panel="toolbar" class="absolute left-0 right-0 top-0"></BuilderToolbar>
+		<BuilderToolbar
+			v-if="!builderStore.isSmallScreen"
+			data-panel="toolbar"
+			class="absolute left-0 right-0 top-0"></BuilderToolbar>
 	</div>
 	<PageListModal v-model="pageListDialog" :pages="componentUsedInPages"></PageListModal>
 	<Dialog
@@ -128,6 +99,7 @@ import BuilderRightPanel from "@/components/BuilderRightPanel.vue";
 import BuilderToolbar from "@/components/BuilderToolbar.vue";
 import { installEditorDemo } from "@/components/EditorDemo";
 import Dialog from "@/components/Controls/Dialog.vue";
+import EditorMobile from "@/components/EditorMobile.vue";
 import PageListModal from "@/components/Modals/PageListModal.vue";
 import TemplatesDialog from "@/components/Templates/TemplatesDialog.vue";
 import builderTokens from "@/data/builderToken";
@@ -145,6 +117,7 @@ import componentController from "@/utils/componentController.js";
 import { getPageUsageMessage, getRootBlockTemplate } from "@/utils/helpers";
 import { blockLabel, shareScreen } from "@/utils/sharedScreen";
 import { useBuilderEvents } from "@/utils/useBuilderEvents";
+import { useTouchContextMenu } from "@/utils/useTouchContextMenu";
 import { useBuilderToken } from "@/utils/useBuilderToken";
 import { useDebounceFn } from "@vueuse/core";
 import { createResource, KeyboardShortcutsDialog, useKeyboardShortcut } from "frappe-ui";
@@ -219,6 +192,7 @@ if (editorDemo) {
 	installEditorDemo();
 }
 useBuilderEvents(pageCanvas, fragmentCanvas, saveAndExitFragmentMode, route, router);
+useTouchContextMenu();
 
 useKeyboardShortcut([
 	{
@@ -389,6 +363,17 @@ const debouncedPageSave = useDebounceFn((aiEditEpoch: number) => {
 	// a save still in flight clears the flag itself when it lands
 	if (!pageStore.saveId) pageStore.savingPage = false;
 }, 300);
+
+// a phone has no panels around the canvas
+const canvasInset = computed(() => {
+	if (builderStore.isSmallScreen) return { top: 0, left: 0, right: 0 };
+	const { leftPanelWidth, optionsPanelWidth, rightPanelWidth } = builderStore.builderLayout;
+	return {
+		top: "var(--toolbar-height)",
+		left: `${builderStore.showLeftPanel ? leftPanelWidth + optionsPanelWidth : 0}px`,
+		right: `${builderStore.showRightPanel ? rightPanelWidth : 0}px`,
+	};
+});
 
 const usageMessage = computed(() => getPageUsageMessage(usageCount.value));
 

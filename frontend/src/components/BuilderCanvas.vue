@@ -96,7 +96,7 @@
 		<DropIndicator />
 		<div
 			class="text-sm-semibold fixed bottom-12 left-[50%] flex translate-x-[-50%] cursor-default items-center justify-center gap-2 rounded-6 bg-surface-base px-3 py-2 text-center text-ink-gray-7 shadow-md"
-			v-show="!canvasProps.panning && !canvasStore.isDragging">
+			v-show="!canvasProps.panning && !canvasStore.isDragging && !builderStore.isSmallScreen">
 			{{ Math.round(canvasProps.scale * 100) + "%" }}
 			<div class="ml-2 cursor-pointer" @click="setScaleAndTranslate">
 				<FitScreenIcon />
@@ -204,7 +204,7 @@ const block = ref(props.blockData) as Ref<Block>;
 const history = ref(null) as Ref<null> | CanvasHistory;
 const blockClientStyles = computed(() => Array.from(blockStyles.values()).join("\n"));
 
-const activeBreakpoint = ref("desktop") as Ref<string | null>;
+const activeBreakpoint = ref(builderStore.isSmallScreen ? "mobile" : "desktop") as Ref<string | null>;
 const hoveredBreakpoint = ref("desktop") as Ref<string | null>;
 const hoveredBlock = ref(null) as Ref<string | null>;
 const setCanvasZoom = ref<(scale: number, pinchPoint: { x: number; y: number } | "center") => void>();
@@ -235,8 +235,9 @@ const canvasProps = reactive({
 			device: "desktop",
 			displayName: __("Desktop"),
 			width: 1400,
-			visible: true,
-			renderedOnce: true,
+			// a phone starts on its own frame, and the breakpoint toggles show the others
+			visible: !builderStore.isSmallScreen,
+			renderedOnce: !builderStore.isSmallScreen,
 		},
 		{
 			icon: "lucide-tablet",
@@ -250,7 +251,8 @@ const canvasProps = reactive({
 			device: "mobile",
 			displayName: __("Mobile"),
 			width: 420,
-			visible: false,
+			visible: builderStore.isSmallScreen,
+			renderedOnce: builderStore.isSmallScreen,
 		},
 	] as BreakpointConfig[],
 });
@@ -374,7 +376,10 @@ function setHoveredBreakpoint(breakpoint: string | null) {
 	hoveredBreakpoint.value = breakpoint;
 }
 
+// iOS Safari drops a tap's click when its mouseover changes the page, so a screen that cannot hover shows no hover
+const canHover = window.matchMedia("(hover: hover)");
 function setHoveredBlock(blockId: string | null) {
+	if (blockId && !canHover.matches) return;
 	hoveredBlock.value = blockId;
 }
 

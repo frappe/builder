@@ -47,6 +47,8 @@ const useBuilderStore = defineStore("builderStore", {
 		showDataScriptDialog: <"page" | null>null,
 		showBlockTemplateDialog: false,
 		showTokenManager: false,
+		// a phone's sheet in place of the right panel
+		showBlockProperties: false,
 		shortcutsModalOpen: false,
 		realtime: new RealTimeHandler(),
 		readOnlyMode: false,
