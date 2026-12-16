@@ -5,7 +5,7 @@ import { __ } from "./translation";
 import { editorDemo } from "./utils/editorDemo";
 import { appURL, isMounted, loginURL, shortEditorURLs } from "./utils/frappePage";
 import { finishedSurveyRedirect, personaSurveyRedirect } from "./utils/personaSurvey";
-import { pendingStartDescription, promptStartRedirect } from "./utils/promptStart";
+import { hasPendingStart, promptStartRedirect } from "./utils/promptStart";
 
 let hasPermission: null | boolean = null;
 let sessionUser = ref("Guest");
@@ -53,12 +53,13 @@ const validateVisit = async function (
 
 // before the dashboard renders, so a user who owes the persona survey never sees the dashboard first
 const personaSurveyFirst = (to: RouteLocationNormalized) => personaSurveyRedirect(to, sessionUser.value);
-// frappe.page: a site created from a description opens with Bob building from it, ahead of the survey
+// frappe.page: a site created from a description opens with Bob building from it, and one created to copy a website
+// with the copy starting, ahead of the survey
 const promptStartFirst = () => promptStartRedirect();
 // a finished survey doesn't ask again at its own address, which opens the dashboard; it stays while a site's
-// description waits for Bob, as promptStartFirst sends the home page there to start it
+// description waits for Bob or its website for the copy, as promptStartFirst sends the home page there to start it
 const surveyOnce = (to: RouteLocationNormalized) =>
-	pendingStartDescription() ? undefined : finishedSurveyRedirect(to);
+	hasPendingStart() ? undefined : finishedSurveyRedirect(to);
 
 function isUserLoggedIn() {
 	return document.cookie.includes("user_id") && !document.cookie.includes("user_id=Guest");

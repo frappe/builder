@@ -3,11 +3,16 @@ import { isHostEditor, isIsolated, isMounted } from "@/utils/frappePage";
 import { call } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 
+/** The clone service's view of a clone (builder.clone_onboarding.clone_status). */
 export type SiteClone = {
+	name?: string;
 	status: string;
 	source_url: string;
 	events?: { text: string; kind: string }[];
-	error?: string;
+	/** why a Failed clone failed */
+	error?: string | null;
+	/** the look it was started with, on clones started since this site kept it */
+	look?: string;
 };
 
 export type CloneLook = "clean_up" | "as_is" | "redesign";
@@ -36,8 +41,15 @@ async function refresh() {
 }
 
 async function start(url: string, look: CloneLook) {
-	clone.value = await call<SiteClone>("builder.clone_onboarding.start_clone", { url, look });
-	timer = setTimeout(refresh, POLL_MS);
+	clearTimeout(timer);
+	adopt(await call<SiteClone>("builder.clone_onboarding.start_clone", { url, look }));
+}
+
+/** Follows `view`, a clone that another call started or found (take_clone, clone_status), until it finishes. */
+function adopt(view: SiteClone | null) {
+	clearTimeout(timer);
+	clone.value = view;
+	if (running.value) timer = setTimeout(refresh, POLL_MS);
 }
 
 /** The server's own reason, which frappe-ui's call() attaches to the error it rejects with. */
@@ -68,6 +80,7 @@ export function useSiteClone() {
 		progress,
 		latestStep,
 		start,
+		adopt,
 		refresh,
 	};
 }

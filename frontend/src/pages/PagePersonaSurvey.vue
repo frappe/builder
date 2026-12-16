@@ -92,6 +92,17 @@
 					{{ __("Opening a page for Bob") }}
 				</div>
 			</template>
+			<!-- a site created to copy a website: the copy starts at once -->
+			<div
+				v-else-if="step === 'clone-taking' || step === 'clone-waiting'"
+				class="flex items-center gap-2.5 text-p-sm text-ink-gray-7">
+				<LoadingIndicator class="size-4 text-ink-gray-6" />
+				{{
+					step === "clone-taking"
+						? __("Starting the copy")
+						: __("This site's copy is starting in another tab.")
+				}}
+			</div>
 			<template v-else-if="step === 'start'">
 				<StartDescriptionCard
 					v-if="promptStart.pending"
@@ -118,16 +129,23 @@
 				v-else-if="step === 'clone-address'"
 				v-model="cloneAddress"
 				@next="goTo('clone-look')" />
-			<CloneLookStep
-				v-else-if="step === 'clone-look'"
-				v-model="cloneLook"
-				:starting="cloneStarting"
-				:error="cloneError"
-				@start="startCloning" />
-			<CloneProgressStep
-				v-else-if="step === 'clone-progress'"
-				@open="router.push({ name: 'home' })"
-				@retry="retryClone" />
+			<!-- also the site's own copy whose start failed: the same look again, or another way -->
+			<template v-else-if="step === 'clone-look'">
+				<CloneLookStep
+					v-model="cloneLook"
+					:starting="cloneStarting"
+					:error="cloneError"
+					:fixed="failedStart"
+					:action="failedStart ? __('Try again') : undefined"
+					@start="failedStart ? retryStart() : startCloning()" />
+				<Button
+					v-if="failedStart"
+					variant="ghost"
+					:disabled="cloneStarting"
+					:label="__('Start another way')"
+					@click="startAnotherWay" />
+			</template>
+			<CloneProgressStep v-else-if="step === 'clone-progress'" @open="leaveProgress" @retry="retryClone" />
 		</div>
 
 		<Button
@@ -154,16 +172,23 @@ import TemplateGallery from "@/components/Templates/TemplateGallery.vue";
 import { type AIStartOffer, useAIStart } from "@/composables/useAIStart";
 import { useDashboardState } from "@/composables/useDashboardState";
 import { completeAccountPersona } from "@/data/frappePageSite";
-import { type CloneLook, serverMessage, useSiteClone } from "@/composables/useSiteClone";
+import { type CloneLook, type SiteClone, serverMessage, useSiteClone } from "@/composables/useSiteClone";
 import router, { sessionUser } from "@/router";
 import useBuilderStore from "@/stores/builderStore";
 import { getUserInfo } from "@/usersInfo";
 import { isMounted } from "@/utils/frappePage";
+import { asLook, type CloneNext, forgetsStart, takeClone, type TakeClone } from "@/utils/cloneStart";
 import { accountSurveyStep, markPersonaSurveyDone, submitPersonaSurvey } from "@/utils/personaSurvey";
-import { PromptStart, type PromptStartOutcome, type StartNotice } from "@/utils/promptStart";
+import {
+	forgetStart,
+	pendingStartClone,
+	PromptStart,
+	type PromptStartOutcome,
+	type StartNotice,
+} from "@/utils/promptStart";
 import { Button, call, LoadingIndicator, Textarea, toast } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
-import { computed, nextTick, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref } from "vue";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 
 // Every event carries the (anonymized, stable) user id, so this single event can
@@ -225,22 +250,26 @@ const otherText = reactive<Record<QuestionKey, string>>({
 	source: "",
 });
 
-type CloneStep = "clone-address" | "clone-look" | "clone-progress";
+type CloneStep = "clone-taking" | "clone-waiting" | "clone-address" | "clone-look" | "clone-progress";
 type Step =
 	QuestionKey | "checking" | "password" | "starting" | "start" | "describe" | CloneStep | "templates";
 const questionKeys = questions.map((q) => q.key);
 // frappe.page: a site created from a description opens with Bob building from it. The questions wait for the user's
 // next visit to the dashboard: they already said what they want, and came here to watch it built.
 const promptStart = new PromptStart();
+// a site created to copy a website opens with the copy starting, and the questions wait the same way
+const pendingClone = pendingStartClone();
 // Frappe Cloud v2: a first user signed in without a password sets one before anything else
 const step = ref<Step>(
 	window.is_password_needed
 		? "password"
 		: promptStart.pending
 			? "starting"
-			: isMounted && !devForceShow
-				? "checking"
-				: questionKeys[0],
+			: pendingClone
+				? "clone-taking"
+				: isMounted && !devForceShow
+					? "checking"
+					: questionKeys[0],
 );
 const history = ref<Step[]>([]);
 const activeQuestion = computed(() => questions.find((q) => q.key === step.value));
@@ -257,11 +286,21 @@ const {
 	failed: cloneFailed,
 	host: cloneHost,
 	start,
+	adopt,
 } = useSiteClone();
-const cloneAddress = ref("");
-const cloneLook = ref<CloneLook>("clean_up");
+const cloneAddress = ref(pendingClone?.url ?? "");
+const cloneLook = ref<CloneLook>(asLook(pendingClone?.look));
 const cloneStarting = ref(false);
 const cloneError = ref("");
+// the clone-look step offers the site's own copy again, after its start failed
+const failedStart = ref(false);
+const addressHost = computed(() => {
+	try {
+		return new URL(cloneAddress.value).host;
+	} catch {
+		return cloneAddress.value;
+	}
+});
 
 // asked on the first question, so the start step knows by the time it shows
 const { offer: aiStartOffer, loaded: aiStartLoaded, start: startAI } = useAIStart();
@@ -309,6 +348,16 @@ const screen = computed(() => {
 			subtitle: __(
 				"A sentence or two is enough. Bob, Builder's AI, builds your first page from it while you watch.",
 			),
+		};
+	if (step.value === "clone-taking" || step.value === "clone-waiting")
+		return {
+			heading: __("Starting your site"),
+			subtitle: __("We copy the pages, text and images of {0} into Builder.", [addressHost.value]),
+		};
+	if (step.value === "clone-look" && failedStart.value)
+		return {
+			heading: __("That didn't work"),
+			subtitle: __("The copy of {0} didn't start.", [addressHost.value]),
 		};
 	if (step.value === "clone-address")
 		return {
@@ -387,7 +436,7 @@ function hasPages() {
 			.catch(() => false)
 	);
 }
-let siteHasPages = !promptStart.pending && hasPages();
+let siteHasPages: boolean | Promise<boolean> = !promptStart.pending && hasPages();
 
 async function openQuestionsOrStart() {
 	step.value = "checking";
@@ -404,7 +453,100 @@ async function openNewSiteStart() {
 			? "describe"
 			: "start";
 }
-if (step.value === "checking") openQuestionsOrStart();
+
+const WAIT_POLL_MS = 5000;
+// the other tab's hold on the start runs out by then (frappe_page's lease), and take_clone decides
+const WAIT_MS = 6 * 60 * 1000;
+let left = false;
+onBeforeUnmount(() => (left = true));
+
+if (step.value === "checking" || step.value === "clone-taking") openFirstStep();
+
+// A clone this site already runs (this tab's before a reload, or another's) shows its progress before any question.
+// Then the site's own website to copy starts, or the user is asked what they owe and how to start.
+async function openFirstStep() {
+	if (isMounted && !devForceShow && (await showRunningClone())) return;
+	if (pendingClone) return takeStart();
+	openQuestionsOrStart();
+}
+
+async function showRunningClone() {
+	const view = await call<SiteClone | null>("builder.clone_onboarding.clone_status").catch(() => null);
+	// the questions then end on the dashboard, with the copy's pages
+	if (view?.status === "Done") siteHasPages = true;
+	if (!view || ["Done", "Failed", "Expired"].includes(view.status)) return false;
+	showProgress(view);
+	return true;
+}
+
+// this tab follows the copy now: the home route stops sending the user here for the site's own one, as the copy
+// may have started in another tab or before a reload
+function showProgress(view: SiteClone) {
+	forgetStart();
+	adopt(view);
+	history.value = [];
+	step.value = "clone-progress";
+}
+
+/** Starts the site's own copy (take_clone), unless another tab of the user's is starting it. */
+async function takeStart(retry = 0) {
+	const next = await takeClone(() => call<TakeClone>("frappe_page.tenant.start.take_clone", { retry }));
+	// the home route stops sending the user here; a failed start stays the site's until they pick what next
+	if (forgetsStart(next)) forgetStart();
+	follow(next);
+}
+
+function follow(next: CloneNext) {
+	failedStart.value = next.step === "clone-look";
+	history.value = [];
+	if (next.step === "clone-progress") return showProgress(next.clone);
+	if (next.step === "clone-waiting") return waitForStart();
+	if (next.step === "survey") return openQuestionsOrStart();
+	cloneAddress.value = next.url;
+	cloneLook.value = next.look;
+	cloneError.value = next.error;
+	step.value = "clone-look";
+}
+
+/** Another tab is starting the copy, or a start's answer was lost on the way: its progress shows once it has any. */
+async function waitForStart() {
+	step.value = "clone-waiting";
+	const until = Date.now() + WAIT_MS;
+	while (Date.now() < until) {
+		await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
+		const view = await call<SiteClone | null>("builder.clone_onboarding.clone_status").catch(() => null);
+		if (left) return;
+		if (view) return showProgress(view);
+	}
+	step.value = "clone-taking";
+	takeStart();
+}
+
+async function retryStart() {
+	cloneStarting.value = true;
+	cloneError.value = "";
+	await takeStart(1);
+	cloneStarting.value = false;
+}
+
+/** The user starts another way: the site forgets the website it was to copy. */
+async function startAnotherWay() {
+	cloneStarting.value = true;
+	await call("frappe_page.tenant.start.drop_clone").catch(() => {});
+	forgetStart();
+	failedStart.value = false;
+	cloneStarting.value = false;
+	history.value = [];
+	step.value = "start";
+}
+
+// Home, through the questions the user still owes: a site that opened on its copy has asked none yet, and home would
+// only send the user back here.
+function leaveProgress() {
+	siteHasPages = true;
+	history.value = [];
+	openQuestionsOrStart();
+}
 
 if (promptStart.pending) startFromDescription();
 
@@ -524,6 +666,8 @@ function leaveDescription() {
 }
 
 function retryClone() {
+	cloneAddress.value = clone.value?.source_url ?? cloneAddress.value;
+	cloneLook.value = asLook(clone.value?.look);
 	history.value = ["start"];
 	step.value = "clone-address";
 }

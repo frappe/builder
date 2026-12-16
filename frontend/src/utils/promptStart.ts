@@ -1,6 +1,6 @@
 import type { AttachedImage } from "@/components/ai/attachments";
 import type { AIStartOffer } from "@/composables/useAIStart";
-import { fp, isMounted } from "@/utils/frappePage";
+import { fp, isMounted, type PendingClone } from "@/utils/frappePage";
 import { call } from "frappe-ui";
 import type { RouteLocationRaw } from "vue-router";
 
@@ -19,9 +19,24 @@ export function pendingStartDescription(): string {
 	return (isMounted && fp.start?.description) || "";
 }
 
-/** The home route sends an owner with a description to onboarding, which starts Bob on it at once. */
+/** The website this editor still has to copy (onboarding takes it, cloneStart.ts), or null. */
+export function pendingStartClone(): PendingClone | null {
+	return (isMounted && fp.start?.clone) || null;
+}
+
+/** Whether the site still has a description or a website to start from. */
+export function hasPendingStart(): boolean {
+	return Boolean(pendingStartDescription() || pendingStartClone());
+}
+
+/** The home route sends an owner with a description or a website to copy to onboarding, which starts it at once. */
 export function promptStartRedirect(): RouteLocationRaw | undefined {
-	return pendingStartDescription() ? { name: "persona-survey" } : undefined;
+	return hasPendingStart() ? { name: "persona-survey" } : undefined;
+}
+
+/** This tab took the start, or the user started another way: the home route stops sending them to onboarding. */
+export function forgetStart() {
+	delete fp.start;
 }
 
 export type PromptStartOutcome =
@@ -80,7 +95,7 @@ export class PromptStart {
 	async discard() {
 		if (this.hold === "gone" || this.hold === "none") return;
 		this.hold = "gone";
-		delete fp.start;
+		forgetStart();
 		await call("frappe_page.tenant.start.done").catch(() => {});
 	}
 
@@ -88,8 +103,7 @@ export class PromptStart {
 		if (this.hold === "unasked") {
 			const taken = await call<string | null>("frappe_page.tenant.start.take");
 			this.hold = taken ? "held" : "none";
-			// the home route stops sending the user here
-			delete fp.start;
+			forgetStart();
 		}
 		return this.hold !== "none";
 	}

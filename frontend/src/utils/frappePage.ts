@@ -15,8 +15,11 @@ export type FrappePageBoot = {
 	site_subdomain?: string;
 	/** who the editor was rendered for: index.html keeps each member's browser storage apart under it */
 	user?: string;
-	/** the description the site was created from, for its owner until onboarding hands it to Bob (promptStart.ts) */
-	start?: { description: string };
+	/**
+	 * what the site was created from, for its owner until onboarding starts it (promptStart.ts): a description Bob
+	 * builds from, or a website to copy (cloneStart.ts); never both
+	 */
+	start?: { description?: string; clone?: PendingClone };
 	/** stylesheets index.html adds to the editor, such as how the hosting app's own blocks look in the canvas */
 	stylesheets?: string[];
 	/** index.html: forgets what every site's editor kept in this browser for `user`, as Sign Out does */
@@ -34,6 +37,14 @@ export type FrappePageBoot = {
 	preview_method?: string;
 	/** where "View live" goes, when the published page is not what visitors get at its route */
 	view_live_url?: string;
+};
+
+/** A website the site was created to copy. `failed` is why its last start failed; `held` while a tab starts it. */
+export type PendingClone = {
+	url: string;
+	look: "clean_up" | "as_is" | "redesign";
+	failed: string | null;
+	held: boolean;
 };
 
 declare global {

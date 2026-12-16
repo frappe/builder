@@ -5,24 +5,31 @@
 		:theme="failed ? 'red' : 'gray'"
 		:title="title"
 		:description="description"
-		:action="domainAction"
+		:action="failed ? retryAction : domainAction"
 		:dismissible="!running"
-		@dismiss="dismissedFor = clone.source_url" />
+		@dismiss="dismissedFor = clone.name || clone.source_url" />
 </template>
 
 <script setup lang="ts">
-import { useSiteClone } from "@/composables/useSiteClone";
+import { serverMessage, useSiteClone } from "@/composables/useSiteClone";
+import { asLook } from "@/utils/cloneStart";
 import { isMounted } from "@/utils/frappePage";
 import { __ } from "@/translation";
 import { getDomains } from "@frappe/cloud-sdk/api";
 import { useStorage } from "@vueuse/core";
-import { SidebarCard } from "frappe-ui";
+import { SidebarCard, toast } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 
 const emit = defineEmits<{ openDomains: [] }>();
-const { available, clone, done, failed, running, host, latestStep } = useSiteClone();
+const { available, clone, done, failed, running, host, latestStep, start } = useSiteClone();
+// the clone's name; cards dismissed before it was kept stored its address
 const dismissedFor = useStorage("builder_clone_card_dismissed", "");
-const dismissed = computed(() => !running.value && dismissedFor.value === clone.value?.source_url);
+const dismissed = computed(
+	() =>
+		!running.value &&
+		Boolean(dismissedFor.value) &&
+		[clone.value?.name, clone.value?.source_url].includes(dismissedFor.value),
+);
 const offerDomain = ref(false);
 
 const title = computed(() => {
@@ -39,6 +46,16 @@ const description = computed(() => {
 const domainAction = computed(() =>
 	offerDomain.value ? { label: __("Connect your domain"), onClick: connectDomain } : undefined,
 );
+
+// a fresh clone of the same address, in the look it had
+const retryAction = { label: __("Try again"), onClick: retry };
+
+async function retry() {
+	if (!clone.value) return;
+	await start(clone.value.source_url, asLook(clone.value.look)).catch((error) =>
+		toast.error(serverMessage(error, __("Couldn't start cloning. Try again in a moment."))),
+	);
+}
 
 function connectDomain() {
 	// the domains are read again on the next load, so a site that got one there stops being offered it
