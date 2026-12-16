@@ -3,7 +3,7 @@
 		v-model="open"
 		size="lg"
 		:title="__('Restore version')"
-		:message="__('This loads the version into your draft. Your live page changes only when you publish.')"
+		:message="RESTORE_MESSAGES[target]"
 		:actions="actions">
 		<div v-if="loading" class="flex justify-center py-6">
 			<LoadingIndicator class="size-4 text-ink-gray-5" />
@@ -16,11 +16,7 @@
 					:key="`${change.type}-${change.name}`"
 					class="flex items-center gap-3 py-1.5">
 					<div class="flex size-7 shrink-0 items-center justify-center rounded-4 bg-surface-gray-2">
-						<span
-							v-if="getColor(change.version)"
-							class="size-4 rounded-full border border-outline-gray-2"
-							:style="{ background: getColor(change.version) }" />
-						<span v-else class="size-4 text-ink-gray-6" :class="CHANGE_ICONS[change.type]" />
+						<span class="size-4 text-ink-gray-6" :class="CHANGE_ICONS[change.type]" />
 					</div>
 					<div class="min-w-0 flex-1 leading-tight">
 						<div class="truncate text-base text-ink-gray-9">{{ change.label }}</div>
@@ -65,9 +61,29 @@ const CHANGE_TYPES: Record<RestoreChange["type"], string> = {
 	token: __("Token"),
 	script: __("Script"),
 };
+// the same icons as the left rail's Design Tokens and Code tabs
 const CHANGE_ICONS: Record<RestoreChange["type"], string> = {
-	token: "lucide-droplet",
+	token: "lucide-aperture",
 	script: "lucide-code",
+};
+
+// a restore goes where the page is (see BuilderPage.restore_snapshot)
+type RestoreTarget = "live" | "staging" | "draft";
+const target = computed<RestoreTarget>(() => {
+	if (pageStore.activePage?.published) return "live";
+	return pageStore.activePage?.staging ? "staging" : "draft";
+});
+const RESTORE_MESSAGES: Record<RestoreTarget, string> = {
+	live: __("The live page changes to this version now. Your current draft is kept as an Auto-saved version."),
+	staging: __(
+		"The staging page changes to this version now. Your current draft is kept as an Auto-saved version.",
+	),
+	draft: __("This loads the version into your draft. Your current draft is kept as an Auto-saved version."),
+};
+const RESTORE_LABELS: Record<RestoreTarget, string> = {
+	live: __("Restore and publish"),
+	staging: __("Restore to staging"),
+	draft: __("Restore"),
 };
 
 watch(open, async (isOpen) => {
@@ -82,18 +98,19 @@ watch(open, async (isOpen) => {
 	}
 });
 
-// a token's state is its fields; only a color token has a color to show
-const getColor = (state: unknown) => {
-	const token = state as { type?: string; value?: string } | null;
-	return token?.type === "Color" ? token.value : undefined;
-};
+// a token's state is its fields (see TOKEN_VERSION_FIELDS)
+type TokenState = { type: string; value: string; dark_value?: string | null };
+
+const formatToken = (token: TokenState) =>
+	token.dark_value ? `${token.value} / ${token.dark_value}` : token.value;
 
 function getChangeSummary(change: RestoreChange) {
 	const type = CHANGE_TYPES[change.type];
 	if (change.live === null) return __("{0} · deleted since this version", [type]);
-	const version = getColor(change.version);
-	const live = getColor(change.live);
-	if (version && live) return __("{0} · {1}, now {2}", [type, version, live]);
+	if (change.type === "token") {
+		const [version, live] = [change.version, change.live].map((state) => formatToken(state as TokenState));
+		return __("{0} · {1}, now {2}", [type, version, live]);
+	}
 	return __("{0} · changed since this version", [type]);
 }
 
@@ -105,7 +122,7 @@ const getPagesLabel = (change: RestoreChange) => {
 const actions = computed(() => [
 	{ label: __("Cancel") },
 	{
-		label: __("Restore"),
+		label: RESTORE_LABELS[target.value],
 		variant: "solid",
 		disabled: loading.value,
 		onClick: async ({ close }: { close: () => void }) => {

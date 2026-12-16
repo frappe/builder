@@ -386,6 +386,8 @@ const usePageStore = defineStore("pageStore", {
 			this.setPage(this.selectedPage as string, false);
 			// a restore can add token copies or change shared tokens
 			builderTokens.reload();
+			// a restore auto-saves the draft it replaces, and a live page also gets a Publish version
+			this.snapshotsVersion++;
 			toast.success(__("Version restored"));
 		},
 
