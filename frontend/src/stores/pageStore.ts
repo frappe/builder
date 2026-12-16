@@ -197,6 +197,17 @@ const usePageStore = defineStore("pageStore", {
 				Object.assign(this.routeVariables, normalizeRouteVariables(routeParams));
 			}
 		},
+		getPreviewURL(pageName: string, darkMode: boolean) {
+			const queryParams: Record<string, unknown> = {
+				page: pageName,
+				...this.routeVariables,
+				prefers_color_scheme: darkMode ? "dark" : "light",
+				reloaded_at: Date.now(),
+			};
+			return `/api/method/builder.api.get_page_preview_html?${Object.entries(queryParams)
+				.map(([key, value]) => `${key}=${value}`)
+				.join("&")}`;
+		},
 
 		async setActivePage(pageName: string) {
 			this.selectedPage = pageName;

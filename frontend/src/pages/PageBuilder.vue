@@ -1,6 +1,7 @@
 <template>
+	<SmallScreenPreview v-if="builderStore.isSmallScreen && !editorDemo" />
 	<div
-		v-if="builderStore.isSmallScreen"
+		v-else-if="builderStore.isSmallScreen"
 		class="fixed inset-0 z-[9999] grid place-content-center gap-4 bg-surface-base text-ink-gray-9">
 		<img src="/builder_logo.png" alt="logo" class="h-10" />
 		<div class="flex flex-col">
@@ -121,6 +122,7 @@ import BuilderToolbar from "@/components/BuilderToolbar.vue";
 import { installEditorDemo } from "@/components/EditorDemo";
 import Dialog from "@/components/Controls/Dialog.vue";
 import PageListModal from "@/components/Modals/PageListModal.vue";
+import SmallScreenPreview from "@/components/SmallScreenPreview.vue";
 import TemplatesDialog from "@/components/Templates/TemplatesDialog.vue";
 import builderTokens from "@/data/builderToken";
 import { webPages } from "@/data/webPage";

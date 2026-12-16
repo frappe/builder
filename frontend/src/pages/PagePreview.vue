@@ -119,7 +119,11 @@ const actions = computed(() => ({
 		label: __("Full screen"),
 		onClick: () => setFullscreen(true),
 	},
-	exitFullscreen: { icon: "lucide-tablet-smartphone", label: __("Show Breakpoints"), onClick: () => setFullscreen(false) },
+	exitFullscreen: {
+		icon: "lucide-tablet-smartphone",
+		label: __("Show Breakpoints"),
+		onClick: () => setFullscreen(false),
+	},
 	detach: { icon: "lucide-external-link", label: __("Open in New Tab"), onClick: detachPreview },
 	darkMode: {
 		icon: isDark.value ? "lucide-sun" : "lucide-moon",
@@ -304,15 +308,7 @@ const setWidth = (device: string) => {
 };
 
 const setPreviewURL = () => {
-	let queryParams: Record<string, any> = {
-		page: route.params.pageId,
-		...pageStore.routeVariables,
-		prefers_color_scheme: isDark.value ? "dark" : "light",
-		reloaded_at: Date.now(),
-	};
-	previewRoute.value = `/api/method/builder.api.get_page_preview_html?${Object.entries(queryParams)
-		.map(([key, value]) => `${key}=${value}`)
-		.join("&")}`;
+	previewRoute.value = pageStore.getPreviewURL(route.params.pageId as string, isDark.value);
 };
 
 const headerActions = computed(() => [
@@ -363,7 +359,7 @@ onActivated(() => {
 		pageStore.loadRouteVariables(pageId);
 		pageStore.setActivePage(pageId);
 	}
-	
+
 	builderStore.realtime.doc_subscribe("Builder Page", pageId);
 	builderStore.realtime.on("doc_update", reloadOnPageSave);
 	setPreviewURL();
