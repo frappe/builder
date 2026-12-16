@@ -1,5 +1,5 @@
 <template>
-	<FrappePagePane v-slot="{ site, session }">
+	<FrappePagePane v-slot="{ site }">
 		<div class="flex flex-col gap-3">
 			<p v-if="site.primary_domain" class="text-p-sm text-ink-gray-6">
 				{{ __("The live site is served at") }}
@@ -54,9 +54,6 @@
 										"Add these records at your DNS provider, then press Verify. DNS changes can take up to an hour.",
 									)
 								}}
-								<template v-if="session.dev_mode">
-									{{ __("Dev mode: domains ending in .localhost verify without DNS.") }}
-								</template>
 							</p>
 							<div class="overflow-hidden rounded-4 bg-surface-gray-1">
 								<template v-for="(rec, i) in d.records" :key="rec.type">
