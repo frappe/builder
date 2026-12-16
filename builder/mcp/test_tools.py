@@ -222,6 +222,11 @@ class TestTools(IntegrationTestCase):
 
 
 class TestDefinitions(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		# the site's other apps add tools of their own (test_app_tools)
+		self.enterContext(patch("builder.mcp.tools.get_installed_workspaces", return_value=[]))
+
 	def test_a_page_tool_names_its_page_and_takes_no_turn_argument(self):
 		listed = {tool["name"]: tool for tool in tools.definitions()}
 		self.assertEqual(listed["edit_page"]["inputSchema"]["required"], ["page", "ops", "version"])

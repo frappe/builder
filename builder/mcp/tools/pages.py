@@ -3,6 +3,7 @@ calls a model, and his guides come with his prompt."""
 
 from typing import TYPE_CHECKING
 
+from builder.ai.agent.context import GuideContext
 from builder.ai.agent.edits import composition_notes
 from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.page_changes import create_page as insert_page
@@ -21,6 +22,8 @@ GUIDES = {
 	"markup": lambda: f"{Prompts.MARKUP}\n\n{Prompts.STYLING_RULES}\n\n{Prompts.AI_TELLS}",
 	"new-page": lambda: Skills.read("new-page"),
 	"components": lambda: Skills.read("components"),
+	# Each app's guide for a chat with no page, as Bob gets it on the dashboard
+	"apps": lambda: GuideContext().text(None) or "The site has no other app with tools.",
 }
 
 
@@ -94,7 +97,8 @@ read_guide = Tool(
 	handler=run_read_guide,
 	description=(
 		"Read a guide before the work it covers. 'markup': the block markup and styling rules, for any edit. "
-		"'new-page': how to design a whole page. 'components': how to work with shared components."
+		"'new-page': how to design a whole page. 'components': how to work with shared components. "
+		"'apps': the site's other apps and how to use their tools."
 	),
 	parameters={
 		"type": "object",

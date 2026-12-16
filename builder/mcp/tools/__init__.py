@@ -4,11 +4,12 @@ user, so the page lock, the Revert snapshot and the live sync of open editors ho
 
 import frappe
 
+from builder.ai.agent.context import GuideContext
 from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.pending import PendingAction, apply_pending_action
 from builder.ai.agent.registry import Tool, build_default_registry
 from builder.ai.agent.tools.query import resolve_page_reference
-from builder.ai.agent.workspace import TurnBlocked
+from builder.ai.agent.workspace import TurnBlocked, get_installed_workspaces
 from builder.mcp import screen
 from builder.mcp.tools import pages
 from builder.mcp.tools.context import build_context, get_page_version, keep_style_sets, open_page
@@ -17,6 +18,7 @@ INSTRUCTIONS = """These tools read and change the site's pages. A page is a tree
 
 - Find pages with query_records('Builder Page', fields=['name', 'page_title', 'route', 'published']).
 - When the user means what they see in Builder, such as this page or the selected block, call read_screen.
+- The tools after Builder's come from the site's other apps. Call read_guide('apps') before you use one.
 - Call read_guide('markup') before your first edit. read_page gives each block an @ref, and edit_page changes blocks by @ref.
 - New page: create_page, read_guide('new-page'), then write_page. Read the site's other pages first, and match them unless the user wants a new look.
 - After write_page or a large edit, call preview_page and fix what looks broken.
@@ -61,6 +63,8 @@ APPROVAL_TOOLS = {
 	"seed_sample_data": False,
 	"connect_form": True,
 }
+# Their reply tells what the site's apps say about the page.
+GUIDED_READS = ("read_page",)
 # How a handler's reply starts when it changed nothing.
 NOTHING_DONE = ("FAILED", "Applied 0 of", "DECLINED")
 # Bob's own text is about cards and the open page.
@@ -88,7 +92,19 @@ def get_tools(asks_user: bool = False) -> dict[str, tuple[Tool, bool]]:
 			if asks_user
 			else {}
 		),
+		**{tool.name: (tool, False) for tool in get_app_tools(asks_user)},
 	}
+
+
+def get_app_tools(asks_user: bool) -> list[Tool]:
+	"""The tools of each installed app's workspace that run on the site, and with asks_user those that ask
+	first. A tool that streams a model's work or waits in the chat has no counterpart here."""
+	return [
+		tool
+		for workspace in get_installed_workspaces()
+		for tool in workspace.get_tools()
+		if (tool.side == "server" and not tool.artifact) or (asks_user and tool.needs_approval)
+	]
 
 
 def definitions(asks_user: bool = False) -> list[dict]:
@@ -184,8 +200,11 @@ def run_on_page(tool: Tool, ctx, arguments: dict, seen_version: str | None) -> d
 	outcome = get_outcome(ctx, tool.handler(ctx, arguments))
 	version = get_page_version(page_id)
 	keep_style_sets(ctx, version)
-	if "text" in outcome:
-		outcome["text"] += f"\n\nPage version: {version}"
+	if "text" not in outcome:
+		return outcome
+	if tool.name in GUIDED_READS and (guide := GuideContext(page_id).text(None)):
+		outcome["text"] += f"\n\n{guide}"
+	outcome["text"] += f"\n\nPage version: {version}"
 	return outcome
 
 
