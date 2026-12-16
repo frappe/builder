@@ -54,6 +54,12 @@
 				:container="previewContainer"
 				:actions="toolbarActions"
 				:pinned="builderStore.isSmallScreen" />
+			<!-- the panel has its own header -->
+			<BottomSheet v-if="builderStore.isSmallScreen" v-model:open="isChatOpen">
+				<div class="h-[75dvh]">
+					<BuilderAIChatPanel :page="route.params.pageId as string" />
+				</div>
+			</BottomSheet>
 			<div class="relative h-full shrink-0 bg-white" :style="frameStyle">
 				<iframe
 					:src="previewRoute"
@@ -92,10 +98,10 @@ import router from "@/router";
 import useBuilderStore from "@/stores/builderStore";
 import usePageStore, { DETACHED_PREVIEW_CHANNEL } from "@/stores/pageStore";
 import { BuilderPage } from "@/types/doctypes";
-import { Button, useKeyboardShortcut } from "frappe-ui";
+import { BottomSheet, Button, useKeyboardShortcut } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
 import { useDebounceFn, useElementSize, useEventListener, useStorage } from "@vueuse/core";
-import { Ref, computed, onActivated, onDeactivated, ref, watch } from "vue";
+import { Ref, computed, defineAsyncComponent, onActivated, onDeactivated, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 const { capture } = useTelemetry();
@@ -118,6 +124,7 @@ const actions = computed(() => ({
 		onClick: builderStore.isSmallScreen ? leavePreview : goBack,
 	},
 	reload: { icon: "lucide-rotate-cw", label: __("Reload"), onClick: setPreviewURL },
+	chat: { icon: "lucide-sparkle", label: __("Bob AI"), onClick: () => (isChatOpen.value = true) },
 	enterFullscreen: {
 		icon: "lucide-maximize-2",
 		label: __("Full screen"),
@@ -369,10 +376,14 @@ const headerActions = computed(() => [
 const toolbarActions = computed(() => [
 	actions.value.back,
 	...(builderStore.isSmallScreen
-		? [phoneDeviceMenu.value]
+		? [phoneDeviceMenu.value, actions.value.chat]
 		: [actions.value.reload, actions.value.exitFullscreen]),
 	actions.value.darkMode,
 ]);
+
+const isChatOpen = ref(false);
+// the panel brings its own markdown and sanitiser stack, so it waits to be opened
+const BuilderAIChatPanel = defineAsyncComponent(() => import("@/components/BuilderAIChatPanel.vue"));
 
 const reloadOnPageSave = (event: { doctype: string; name: string; modified: string }) => {
 	if (event.doctype !== "Builder Page" || event.name !== route.params.pageId) return;
@@ -392,6 +403,8 @@ const syncPageStore = () => {
 
 onDeactivated(() => {
 	builderStore.realtime.off("doc_update", reloadOnPageSave);
+	builderStore.realtime.off("list_update", reloadOnPageSave);
+	builderStore.realtime.doctype_unsubscribe("Builder Page");
 	// an editor in this tab keeps using the subscription
 	if (!cameFromEditor.value) {
 		builderStore.realtime.doc_unsubscribe("Builder Page", route.params.pageId as string);
@@ -413,6 +426,9 @@ onActivated(() => {
 
 	builderStore.realtime.doc_subscribe("Builder Page", pageId);
 	builderStore.realtime.on("doc_update", reloadOnPageSave);
+	// the site's edits, such as Bob's on the draft, send list_update
+	builderStore.realtime.doctype_subscribe("Builder Page");
+	builderStore.realtime.on("list_update", reloadOnPageSave);
 	setPreviewURL();
 	capture("builder_page_preview_viewed");
 });
