@@ -516,9 +516,11 @@
 				<Transition name="fade">
 					<div
 						v-if="isDragging"
-						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1/60">
-						<div class="flex items-center gap-1.5 text-xs font-medium text-ink-blue-4">
-							<span class="lucide-paperclip h-3.5 w-3.5" />
+						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1 px-6">
+						<!-- the list wraps in a narrow panel: the clip goes above, the lines centred and clear of the border,
+						     on a solid ground so the prompt's placeholder doesn't show through -->
+						<div class="flex flex-col items-center gap-1 text-balance text-center text-xs font-medium text-ink-blue-4">
+							<span class="lucide-paperclip h-3.5 w-3.5 shrink-0" />
 							<template v-if="isVisionModel">
 								{{ __("Drop images, a video, documents or 3D files to attach") }}
 							</template>

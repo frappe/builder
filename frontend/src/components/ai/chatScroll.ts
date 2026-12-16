@@ -1,5 +1,5 @@
 import { useEventListener } from "@vueuse/core";
-import { ref } from "vue";
+import { onActivated, ref } from "vue";
 
 // how close to the bottom still counts as reading the latest output
 const NEAR_BOTTOM = 40;
@@ -16,6 +16,9 @@ export class ChatScroll {
 
 	constructor() {
 		useEventListener(this.container, "scroll", this.onScroll, { passive: true });
+		// KeepAlive detaches the editor while a page preview shows, and a detached
+		// element forgets its scroll: back in the editor the chat opened at the top
+		onActivated(this.restore);
 	}
 
 	/** New output landed: keep the reader on it if they were following. */
@@ -30,9 +33,20 @@ export class ChatScroll {
 	}
 
 	flushPending = () => {
-		if (!this.pending) return;
+		if (this.pending) this.restore();
+	};
+
+	/** The panel shows again: at the latest if the reader was following, else where
+	 * they left off. lastTop still holds it, as detaching fires no scroll event. */
+	private restore = () => {
 		this.pending = false;
-		this.follow();
+		if (this.following) return this.schedule();
+		const el = this.container.value;
+		if (!el || el.clientHeight === 0) {
+			this.pending = true;
+			return;
+		}
+		el.scrollTop = this.lastTop;
 	};
 
 	/** Only scrolling up stops following. Content growing under the reader, or our own
