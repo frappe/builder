@@ -151,14 +151,14 @@
 
 <script setup lang="ts">
 import RestoreVersionDialog from "@/components/Modals/RestoreVersionDialog.vue";
-import builderTokens from "@/data/builderToken";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import usePageStore from "@/stores/pageStore";
-import { BuilderSnapshot, BuilderToken } from "@/types/doctypes";
+import { BuilderSnapshot } from "@/types/doctypes";
 import { getUserInfo } from "@/usersInfo";
 import { saveVersion } from "@/utils/dialogs";
+import { useBuilderToken } from "@/utils/useBuilderToken";
 import { UseTimeAgo } from "@vueuse/components";
 import { Avatar, Button, createListResource, dayjsLocal, TextInput } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -166,6 +166,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 const builderStore = useBuilderStore();
 const canvasStore = useCanvasStore();
 const pageStore = usePageStore();
+const { pickableTokens } = useBuilderToken();
 
 const newLabel = ref("");
 const saving = ref(false);
@@ -272,9 +273,8 @@ function restore(snapshot: BuilderSnapshot) {
 
 // a page-only restore points the page at token and script copies
 const hasPageOverrides = computed(() => {
-	const blocks = pageStore.activePage?.draft_blocks || pageStore.activePage?.blocks || "";
 	return (
-		builderTokens.data?.some((token: BuilderToken) => token.copy_of && blocks.includes(`--${token.name}`)) ||
+		pickableTokens.value.some((token) => token.copy_of) ||
 		pageStore.activePageScripts.some((script) => script.owner_page)
 	);
 });
