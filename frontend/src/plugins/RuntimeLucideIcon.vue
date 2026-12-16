@@ -1,5 +1,5 @@
 <template>
-	<span class="block h-[1em] w-[1em] shrink-0" :style="maskStyle" aria-hidden="true" />
+	<span class="runtime-lucide-icon block shrink-0" :style="maskStyle" aria-hidden="true" />
 </template>
 
 <script setup lang="ts">
@@ -36,3 +36,11 @@ const maskStyle = computed(() => {
 	};
 });
 </script>
+
+<style>
+/* a default with no specificity, so a size class from the caller wins */
+:where(.runtime-lucide-icon) {
+	width: 1em;
+	height: 1em;
+}
+</style>

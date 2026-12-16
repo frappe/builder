@@ -53,7 +53,7 @@
 					:title="__('Created by {0}', [owner.fullname])" />
 				<PageActionsDropdown :page="page" size="sm" align="end" v-slot="{ open }">
 					<span
-						class="lucide-more-horizontal h-4 w-4 font-bold text-ink-gray-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+						class="lucide-more-horizontal h-4 w-4 font-bold text-ink-gray-6 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"
 						:class="{ '!opacity-100': selected || open }"
 						aria-hidden="true"
 						@click.stop />

@@ -84,6 +84,21 @@ const routes = [
 		component: () => import("@/pages/PageBuilderDashboard.vue"),
 	},
 	{
+		path: "/settings",
+		name: "settings",
+		meta: { settings: true },
+		beforeEnter: [validateVisit, personaSurveyFirst],
+		component: () => import("@/pages/PageBuilderDashboard.vue"),
+	},
+	{
+		// a name apart from "settings", so the Settings tab on a pane goes back to the list
+		path: "/settings/:pane",
+		name: "settings-pane",
+		meta: { settings: true },
+		beforeEnter: [validateVisit, personaSurveyFirst],
+		component: () => import("@/pages/PageBuilderDashboard.vue"),
+	},
+	{
 		path: "/page/:pageId",
 		name: "builder",
 		beforeEnter: validateVisit,

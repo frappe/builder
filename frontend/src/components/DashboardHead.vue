@@ -1,18 +1,21 @@
 <template>
 	<div
-		class="m-auto flex w-3/4 max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-3 bg-surface-base px-3.5 py-5 pt-8">
-		<h1
-			class="text-xl-semibold truncate text-ink-gray-9"
-			:title="builderStore.activeFolder || __('All Pages')">
-			{{ builderStore.activeFolder || __("All Pages") }}
+		class="m-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-3 bg-surface-base px-3.5 py-3 lg:w-3/4 lg:py-5 lg:pt-8">
+		<DashboardMobileHeader
+			v-if="builderStore.isSmallScreen"
+			:title="title"
+			:menu="folderOptions"
+			:menu-title="__('Folders')" />
+		<h1 v-else class="text-xl-semibold truncate text-ink-gray-9" :title="title">
+			{{ title }}
 		</h1>
-		<div class="ml-auto flex min-w-0 max-w-full gap-2">
+		<div class="ml-auto flex min-w-0 max-w-full gap-2 max-lg:w-full">
 			<div>
 				<Button variant="solid" v-if="selectionMode && selectedPages.size" @click="promptSelectFolder()">
 					{{ __("Move To Folder") }}
 				</Button>
 			</div>
-			<div class="relative flex w-48 min-w-0 shrink" v-show="!selectionMode">
+			<div class="relative flex w-48 min-w-0 shrink max-lg:flex-1" v-show="!selectionMode">
 				<BuilderInput
 					class="w-full"
 					type="text"
@@ -45,12 +48,12 @@
 				</Button>
 			</div>
 			<div class="max-sm:hidden" v-show="displayType !== 'tree' && !selectionMode">
-				<Dropdown :options="sortOptions" align="end">
+				<AdaptiveDropdown :options="sortOptions" :title="__('Sort')" align="end">
 					<Button icon-left="lucide-arrow-up-down" :label="__('Sort')" />
 					<template #item-suffix="{ item }">
 						<span v-if="item.selected" class="lucide-check size-4 text-ink-gray-7" aria-hidden="true" />
 					</template>
-				</Dropdown>
+				</AdaptiveDropdown>
 			</div>
 			<div class="max-md:hidden">
 				<OptionToggle
@@ -83,12 +86,16 @@
 
 <script setup lang="ts">
 import { __ } from "@/translation";
+import AdaptiveDropdown from "@/components/Controls/AdaptiveDropdown.vue";
 import OptionToggle from "@/components/Controls/OptionToggle.vue";
 import DashboardFilter from "@/components/DashboardFilter.vue";
+import DashboardMobileHeader from "@/components/DashboardMobile/DashboardMobileHeader.vue";
 import { useDashboardState } from "@/composables/useDashboardState";
 import useBuilderStore from "@/stores/builderStore";
 import { promptSelectFolder } from "@/utils/dialogs";
-import { Button, Dropdown } from "frappe-ui";
+import builderProjectFolder from "@/data/builderProjectFolder";
+import { BuilderProjectFolder } from "@/types/doctypes";
+import { Button } from "frappe-ui";
 import { computed } from "vue";
 import ListTreeIcon from "~icons/lucide/list-tree";
 
@@ -117,5 +124,19 @@ const sortOptions = computed(() =>
 		selected: orderBy.value === value,
 		onClick: () => (orderBy.value = value),
 	})),
+);
+
+const title = computed(() => builderStore.activeFolder || __("All Pages"));
+
+// "" is All Pages, as in DashboardSidebar. folder_name is the document name, so it is always set
+const folderOptions = computed(() =>
+	["", ...(builderProjectFolder.data ?? []).map((folder: BuilderProjectFolder) => folder.folder_name!)].map(
+		(folderName) => ({
+			label: folderName || __("All Pages"),
+			icon: folderName ? "lucide-folder" : "lucide-files",
+			selected: builderStore.activeFolder === folderName,
+			onClick: () => (builderStore.activeFolder = folderName),
+		}),
+	),
 );
 </script>
