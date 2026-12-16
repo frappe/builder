@@ -7,7 +7,11 @@ notices too. A start never replaces the key of a clone that is still running.
 
 A frappe.page site has no System Manager at all, so there the clone user is a Website Manager. The service calls
 /api/... at the root of the address it is given, so a host that serves the editor under a path of a shared host
-(frappe.page/<sub>) names the site's own origin through the `builder_clone_site_url` hook."""
+(frappe.page/<sub>) names the site's own origin through the `builder_clone_site_url` hook.
+
+A host app can also screen a start and follow the clone: `builder_clone_report` runs first and may refuse the start, or
+name where the service reports how the clone goes; `builder_clone_started` then hears how that start ended. With
+neither registered, a start is as it always was."""
 
 import json
 from contextlib import contextmanager, suppress
@@ -35,8 +39,9 @@ MOUNTED_CLONE_ROLES = ("Website Manager",)
 STATE_KEY = "builder_clone"
 # hooks.persistent_cache_keys keeps it through a full clear_cache
 START_LOCK = "builder_clone_start"
-# outlasts a start: the status call (30 s), the probes and start_into (120 s)
-START_LOCK_SECONDS = 180
+# outlasts a start: the status call (30 s), a host app's report hook (up to about 40 s), the probes and start_into
+# (120 s)
+START_LOCK_SECONDS = 300
 NONCE_SECONDS = 10 * 60
 LOOKS = {"clean_up", "as_is", "redesign"}
 FINISHED = {"Done", "Failed", "Expired"}
@@ -178,23 +183,44 @@ def take_back_key(finished: dict):
 
 
 def start_new_clone(url: str, look: str):
-	api = live_service_api(service_url())
-	if not api:
-		frappe.throw(_("The clone service is unavailable. Try again later or start another way."))
+	"""A host app may refuse the start (report_target raises) before anything is minted. It hears how every start it
+	gave a report target for ended, at the stage that ended it."""
+	report = report_target(url, look)
+	stage = "probe"
+	try:
+		api = live_service_api(service_url())
+		if not api:
+			frappe.throw(_("The clone service is unavailable. Try again later or start another way."))
+		stage = "keys"
+		payload = {**clone_request(url, look, report), **clone_user_keys()}
+		stage = "start_into"
+		started = start_into(api, payload)
+	except Exception as e:
+		clone_started(report, None, str(e) or type(e).__name__, stage)
+		raise
+	save_clone(started, api, url, look)
+	clone_started(report, started["move"], None, "started")
+
+
+def clone_request(url: str, look: str, report: dict | None) -> dict:
 	nonce = frappe.generate_hash(length=32)
 	frappe.cache.set_value(nonce_key(nonce), 1, expires_in_sec=NONCE_SECONDS)
-	payload = {
+	request = {
 		"url": url,
 		"site": site_url(),
 		"nonce": nonce,
 		"design": json.dumps(design_for(look)),
 		"email": get_email_address(),
-		**clone_user_keys(),
 	}
-	started = start_into(api, payload)
-	frappe.db.set_default(
-		STATE_KEY, json.dumps({"clone": started["move"], "token": started["token"], "api": api})
-	)
+	if report is not None:
+		# a service that doesn't report ignores it
+		request["report"] = json.dumps(report)
+	return request
+
+
+def save_clone(started: dict, api: str, url: str, look: str):
+	state = {"clone": started["move"], "token": started["token"], "api": api, "url": url, "look": look}
+	frappe.db.set_default(STATE_KEY, json.dumps(state))
 	# before the lock goes, so a start waiting on it finds this clone
 	frappe.db.commit()  # nosemgrep
 
@@ -217,9 +243,13 @@ def saved_clone() -> dict | None:
 
 
 def clone_view(saved: dict) -> dict:
-	return call_service(
+	view = call_service(
 		saved.get("api", LEGACY_API), "status", {"move": saved["clone"], "token": saved["token"]}, http="GET"
 	)
+	# what the user picked, for a retry; clones saved before it was kept have none
+	if saved.get("look"):
+		view["look"] = saved["look"]
+	return view
 
 
 def only_site_managers():
@@ -231,6 +261,27 @@ def site_url() -> str:
 	if hook := frappe.get_hooks("builder_clone_site_url"):
 		return frappe.get_attr(hook[-1])()
 	return frappe.utils.get_url()
+
+
+def report_target(url: str, look: str) -> dict | None:
+	"""Where the service reports how the clone goes, {"url", "token"}, from a host app (`builder_clone_report`), or
+	None. The host app may screen the source and refuse the start by raising."""
+	if hook := frappe.get_hooks("builder_clone_report"):
+		return frappe.get_attr(hook[-1])(url, look)
+	return None
+
+
+def clone_started(report: dict | None, clone: str | None, error: str | None, stage: str):
+	"""Tells the host app that gave `report` how the start ended (`builder_clone_started`): "started", or the stage it
+	failed at, "probe", "keys" or "start_into". Never raises, so the start's own outcome stands."""
+	if report is None:
+		return
+	try:
+		if hook := frappe.get_hooks("builder_clone_started"):
+			frappe.get_attr(hook[-1])(report, clone, error, stage)
+	except Exception:
+		# the plain traceback: one with locals would carry the report token
+		frappe.log_error("Builder clone: the started hook failed", frappe.get_traceback())
 
 
 def design_for(look: str) -> dict:

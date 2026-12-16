@@ -13,6 +13,7 @@ from requests.exceptions import Timeout
 from builder.clone_onboarding import (
 	CLONE_USER,
 	START_LOCK,
+	START_LOCK_SECONDS,
 	STATE_KEY,
 	call_service,
 	clone_available,
@@ -25,6 +26,7 @@ from builder.clone_onboarding import (
 	nonce_key,
 	saved_clone,
 	start_clone,
+	start_new_clone,
 )
 
 CLOUD = "builder.clone_onboarding.get_cloud_settings"
@@ -32,7 +34,11 @@ SERVICE = "builder.clone_onboarding.call_service"
 SESSION = "builder.clone_onboarding.public_session"
 HEALTH = "builder.clone_onboarding.live_service_api"
 MOUNTED = "builder.clone_onboarding.is_mounted"
+KEYS = "builder.clone_onboarding.clone_user_keys"
 RUNNING = {"clone": "m0", "token": "t0", "api": "clone.api"}
+REPORT_HOOK = "builder_clone_report"
+STARTED_HOOK = "builder_clone_started"
+REPORT = {"url": "https://host.example/api/method/host.clones.report", "token": "a" * 40}
 
 
 def clone_user_id() -> str | None:
@@ -47,6 +53,22 @@ def clone_secret() -> str | None:
 	return get_decrypted_password("User", clone_user_id(), "api_secret", raise_exception=False)
 
 
+def queued_service(api: str, endpoint: str, payload: dict, http: str = "POST") -> dict:
+	"""A service that takes every start and queues it."""
+	if endpoint == "start_into":
+		confirm_clone_request(payload["nonce"])
+		return {"move": "m1", "token": "t1"}
+	return {"status": "Queued", "source_url": "https://example.com"}
+
+
+def report_hook(url: str, look: str) -> dict | None:
+	"""A host app's builder_clone_report, once a test plugs it in (CloneTestCase.plug_in_host_app)."""
+
+
+def started_hook(report: dict, clone: str | None, error: str | None, stage: str):
+	"""A host app's builder_clone_started, once a test plugs it in."""
+
+
 class CloneTestCase(IntegrationTestCase):
 	"""Commits nothing, and leaves no clone user, key or saved clone behind, nor a cache that remembers one."""
 
@@ -59,7 +81,30 @@ class CloneTestCase(IntegrationTestCase):
 		mounted = patch(MOUNTED, return_value=True)
 		mounted.start()
 		self.addCleanup(mounted.stop)
+		# a host app's hooks (frappe_page's, on a pool site) stay out unless a test plugs its own in
+		self.hooks = {REPORT_HOOK: [], STARTED_HOOK: []}
+		self.real_get_hooks = frappe.get_hooks
+		self.patched(patch.object(frappe, "get_hooks", side_effect=self.get_hooks))
+		# nor does any start reach a real service
+		self.patched(patch(HEALTH, return_value="clone.api"))
+		self.patched(patch(SERVICE, side_effect=queued_service))
 		frappe.db.set_default(STATE_KEY, "")
+
+	def patched(self, patcher) -> MagicMock:
+		mock = patcher.start()
+		self.addCleanup(patcher.stop)
+		return mock
+
+	def get_hooks(self, hook=None, *args, **kwargs):
+		return self.hooks[hook] if hook in self.hooks else self.real_get_hooks(hook, *args, **kwargs)
+
+	def plug_in_host_app(self) -> tuple[MagicMock, MagicMock]:
+		"""Its report hook answers REPORT. The last hook registered wins, as with builder_clone_site_url."""
+		self.hooks[REPORT_HOOK] = ["builder.no_such_hook", f"{__name__}.report_hook"]
+		self.hooks[STARTED_HOOK] = ["builder.no_such_hook", f"{__name__}.started_hook"]
+		report = self.patched(patch(f"{__name__}.report_hook", return_value=REPORT))
+		started = self.patched(patch(f"{__name__}.started_hook"))
+		return report, started
 
 	def hold_the_start_lock(self):
 		"""As another web worker would. The lock outlives the full cache clear that saving a default runs."""
@@ -108,8 +153,10 @@ class TestStartClone(CloneTestCase):
 		self.assertIn("Website Manager", frappe.get_roles(clone_user_id()))
 		self.assertEqual(json.loads(payload["design"])["mode"], "redesign")
 		self.assertEqual(
-			json.loads(frappe.db.get_default(STATE_KEY)), {"clone": "m1", "token": "t1", "api": "clone.api"}
+			json.loads(frappe.db.get_default(STATE_KEY)),
+			{"clone": "m1", "token": "t1", "api": "clone.api", "url": "example.com", "look": "redesign"},
 		)
+		self.assertNotIn("report", payload)
 
 	def test_other_looks_go_through_as_they_are(self):
 		self.assertEqual(design_for("as_is"), {"mode": "as_is"})
@@ -235,6 +282,85 @@ class TestStartClone(CloneTestCase):
 		# committed, as the failed request rolls back
 		self.assertEqual(committed[-1], (0, None))
 
+	def test_the_lock_outlasts_a_host_app_screening_the_start(self):
+		self.assertGreaterEqual(START_LOCK_SECONDS, 300)
+
+
+class TestHostAppHooks(CloneTestCase):
+	def test_the_report_hook_comes_before_the_probe(self):
+		report, _started = self.plug_in_host_app()
+		order = []
+		report.side_effect = lambda *args: order.append("report") or REPORT
+		with (
+			patch(HEALTH, side_effect=lambda *args: order.append("probe") or "clone.api"),
+			patch(KEYS, side_effect=lambda: order.append("keys") or clone_user_keys()),
+		):
+			start_clone("example.com", "as_is")
+		report.assert_called_once_with("example.com", "as_is")
+		self.assertEqual(order, ["report", "probe", "keys"])
+
+	def test_a_refusing_report_hook_mints_nothing(self):
+		report, started = self.plug_in_host_app()
+		report.side_effect = frappe.ValidationError("We can't copy sites like my-bank.com on frappe.page.")
+		user, key = clone_user_id(), clone_key()
+		with patch(HEALTH) as probe, patch(SERVICE) as service:
+			self.assertRaisesRegex(frappe.ValidationError, "my-bank.com", start_clone, "my-bank.com")
+		probe.assert_not_called()
+		service.assert_not_called()
+		started.assert_not_called()
+		self.assertEqual((clone_user_id(), clone_key()), (user, key))
+
+	def test_the_service_gets_a_report_target_only_from_a_host_app(self):
+		def sent_report():
+			with patch(SERVICE, side_effect=queued_service) as service:
+				start_new_clone("example.com", "clean_up")
+			return service.call_args_list[0].args[2].get("report")
+
+		self.assertIsNone(sent_report())
+		report, _started = self.plug_in_host_app()
+		self.assertEqual(json.loads(sent_report()), REPORT)
+		report.return_value = None
+		self.assertIsNone(sent_report())
+
+	def test_the_host_app_hears_once_how_each_start_ended(self):
+		unavailable = patch(HEALTH, return_value=None)
+		no_keys = patch(KEYS, side_effect=RuntimeError)
+		running = "A clone into this site is already running."
+		refused = patch(SERVICE, side_effect=frappe.ValidationError(running))
+		for stage, failure, error in [
+			("probe", unavailable, "The clone service is unavailable. Try again later or start another way."),
+			("keys", no_keys, "RuntimeError"),
+			("start_into", refused, running),
+		]:
+			with self.subTest(stage=stage), failure:
+				_report, started = self.plug_in_host_app()
+				self.assertRaises(Exception, start_new_clone, "example.com", "clean_up")
+				started.assert_called_once_with(REPORT, None, error, stage)
+		_report, started = self.plug_in_host_app()
+		start_new_clone("example.com", "clean_up")
+		started.assert_called_once_with(REPORT, "m1", None, "started")
+
+	def test_the_host_app_hears_of_a_start_after_it_is_saved(self):
+		_report, started = self.plug_in_host_app()
+		started.side_effect = lambda *args: self.assertEqual(saved_clone()["clone"], "m1")
+		start_new_clone("example.com", "clean_up")
+		started.assert_called_once()
+
+	def test_a_failing_started_hook_leaves_the_start_standing(self):
+		_report, started = self.plug_in_host_app()
+		started.side_effect = RuntimeError("the host app is down")
+		with patch.object(frappe, "log_error") as log_error:
+			self.assertEqual(start_clone("example.com")["status"], "Queued")
+		self.assertEqual(saved_clone()["clone"], "m1")
+		log_error.assert_called_once()
+		self.assertNotIn(REPORT["token"], str(log_error.call_args))
+
+	def test_a_start_without_a_report_target_tells_nobody(self):
+		report, started = self.plug_in_host_app()
+		report.return_value = None
+		start_new_clone("example.com", "clean_up")
+		started.assert_not_called()
+
 
 class TestServiceHealth(IntegrationTestCase):
 	def test_probes_the_clone_app_without_credentials_or_redirects(self):
@@ -302,6 +428,13 @@ class TestCloneStatus(CloneTestCase):
 			self.assertEqual(clone_status()["status"], "Done")
 		service.assert_called_once_with("moveday.api", "status", {"move": "m1", "token": "t1"}, http="GET")
 		self.assertEqual(clone_key(), (0, None))
+
+	def test_the_view_says_which_look_was_picked(self):
+		for saved, look in [({**RUNNING, "look": "as_is"}, "as_is"), (RUNNING, None)]:
+			with self.subTest(look=look):
+				frappe.db.set_default(STATE_KEY, json.dumps(saved))
+				with patch(SERVICE, return_value={"status": "Queued"}):
+					self.assertEqual(clone_status().get("look"), look)
 
 	def test_a_finished_clone_leaves_the_key_to_a_start_in_flight(self):
 		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
