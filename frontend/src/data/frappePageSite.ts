@@ -33,13 +33,19 @@ export type SiteInvite = { email: string; role: SiteRole; expires_on: string };
 export type DNSRecord = {
 	type: string;
 	name: string;
+	/** `name` as the provider's Host field wants it, without the zone (`@` for the zone); null when the zone is unknown */
+	host: string | null;
 	value: string;
-	purpose: "verify" | "subdomain" | "apex";
+	/** `point` when the zone is known and only the fitting record is listed, else `subdomain` or `apex` to choose from */
+	purpose: "verify" | "point" | "subdomain" | "apex";
 };
 export type SiteDomain = {
 	domain: string;
 	status: "Pending" | "Active";
 	is_primary: 0 | 1;
+	/** the DNS zone the owner edits, while Pending and when known */
+	zone: string | null;
+	/** while Pending */
 	records: DNSRecord[];
 };
 

@@ -49,11 +49,11 @@
 						</div>
 						<template v-if="d.status === 'Pending'">
 							<p class="text-p-xs text-ink-gray-5">
-								{{
-									__(
-										"Add these records at your DNS provider, then press Verify. DNS changes can take up to an hour.",
-									)
-								}}
+								{{ __("Add these records at your DNS provider, then press Verify.") }}
+								<template v-if="d.zone">
+									{{ __("Enter each host as shown: your provider adds {0} to it.", [d.zone]) }}
+								</template>
+								{{ __("DNS changes can take up to an hour.") }}
 							</p>
 							<div class="overflow-hidden rounded-4 bg-surface-gray-1">
 								<template v-for="(rec, i) in d.records" :key="rec.type">
@@ -72,7 +72,9 @@
 													{{ __("{0} record", [rec.type]) }}
 												</span>
 												<span class="min-w-0 break-all font-mono text-p-xs">
-													<span class="text-ink-gray-5">{{ rec.name }}</span>
+													<span class="text-ink-gray-5" :title="rec.host ? rec.name : undefined">
+														{{ rec.host ?? rec.name }}
+													</span>
 													<span class="px-1 text-ink-gray-4">→</span>
 													<span class="text-ink-gray-9">{{ rec.value }}</span>
 												</span>
@@ -134,6 +136,7 @@ const { change } = useFrappePageSite();
 
 const recordHints: Record<DNSRecord["purpose"], string> = {
 	verify: __("Proves you own the domain"),
+	point: __("Points the domain at this site"),
 	subdomain: __("For a subdomain, like www.example.com"),
 	apex: __("For a root domain, like example.com"),
 };
