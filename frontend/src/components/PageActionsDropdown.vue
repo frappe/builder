@@ -8,7 +8,7 @@
 				hideLabel: true,
 				options: [
 					{
-						// the editor does not open on a small screen, so the page opens as a preview
+						// a tap on a phone opens the editor, so the preview is here
 						label: __('Preview'),
 						onClick: () => router.push({ name: 'preview', params: { pageId: page.name } }),
 						icon: 'lucide-eye',

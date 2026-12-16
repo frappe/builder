@@ -1,5 +1,6 @@
 import type Block from "@/block";
 import { findBlockInTree } from "@/utils/block/tree";
+import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import { CanvasProps } from "@/types/Builder/BuilderCanvas";
 import { getRootBlockTemplate } from "@/utils/helpers";
@@ -10,6 +11,7 @@ import { toast } from "frappe-ui";
 import { __ } from "@/translation";
 
 const canvasStore = useCanvasStore();
+const builderStore = useBuilderStore();
 
 export function useCanvasUtils(
 	canvasProps: CanvasProps,
@@ -181,6 +183,12 @@ export function useCanvasUtils(
 				window.addEventListener("load", resolve);
 			});
 		}
+		if (builderStore.isSmallScreen) {
+			await nextTick();
+			const frame = canvas.value?.querySelector<HTMLElement>('.canvas[data-breakpoint="mobile"]');
+			// a hidden frame has no size, so the canvas then fits the frames that show
+			if (frame?.offsetParent) return fitMobileFrame(frame);
+		}
 		const paddingX = 300;
 		const paddingY = 300;
 
@@ -200,6 +208,20 @@ export function useCanvasUtils(
 		if (diffY !== 0) {
 			canvasProps.translateY = diffY / scale;
 		}
+		canvasProps.settingCanvas = false;
+	};
+
+	// a phone shows its own frame across the screen, between the breakpoint bar and the floating toolbar
+	const fitMobileFrame = async (frame: HTMLElement) => {
+		const area = canvasContainer.value!.getBoundingClientRect();
+		const room = { top: area.top + 80, width: area.width - 32, height: area.height - 80 - 96 };
+		const start = frame.getBoundingClientRect();
+		canvasProps.scale *= Math.min(room.width / start.width, room.height / start.height);
+		await nextTick();
+		const rect = frame.getBoundingClientRect();
+		// the canvas translates in its own scaled units
+		canvasProps.translateX += (area.left + area.width / 2 - (rect.left + rect.width / 2)) / canvasProps.scale;
+		canvasProps.translateY += (room.top + room.height / 2 - (rect.top + rect.height / 2)) / canvasProps.scale;
 		canvasProps.settingCanvas = false;
 	};
 

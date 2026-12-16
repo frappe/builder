@@ -19,7 +19,6 @@ class TestI18n(UnitTestCase):
 			"All Pages": {
 				"frontend/src/components/DashboardHead.vue",
 				"frontend/src/components/DashboardSidebar.vue",
-				"frontend/src/pages/PageBuilder.vue",
 			},
 			"Select (v)": {"frontend/src/components/ToolbarItems/ModeSwitcher.vue"},
 			'Are you sure you want to unpublish "{0}"? It will no longer be accessible on the website.': {

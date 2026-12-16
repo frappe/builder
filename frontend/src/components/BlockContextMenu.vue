@@ -14,7 +14,7 @@ import ContextMenu from "@/components/ContextMenu.vue";
 import NewBlockTemplate from "@/components/Modals/NewBlockTemplate.vue";
 import useBuilderStore from "@/stores/builderStore";
 import type { BlockMenuContext } from "@/types/blockContextMenu";
-import { Ref, ref } from "vue";
+import { Ref, computed, ref } from "vue";
 
 const builderStore = useBuilderStore();
 
@@ -42,5 +42,6 @@ const hideContextMenu = () => {
 defineExpose({
 	showContextMenu,
 	hideContextMenu,
+	isVisible: computed(() => contextMenu.value?.visible ?? false),
 });
 </script>

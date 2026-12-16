@@ -2,8 +2,12 @@
 	<div
 		ref="toolbar"
 		:style="pinned ? undefined : style"
-		class="fixed z-20 flex touch-none select-none items-center gap-1 rounded-6 border border-outline-gray-2 bg-surface-base p-1 shadow-xl"
-		:class="{ 'bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2': pinned }">
+		class="fixed z-20 flex select-none items-center gap-1 rounded-6 border border-outline-gray-2 bg-surface-base p-1 shadow-xl"
+		:class="
+			pinned
+				? 'no-scrollbar bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 max-w-[calc(100vw-1rem)] -translate-x-1/2 touch-pan-x overflow-x-auto'
+				: 'touch-none'
+		">
 		<span
 			v-if="!pinned"
 			ref="dragHandle"
@@ -13,7 +17,7 @@
 		<Button
 			v-for="action in actions"
 			:key="action.label"
-			variant="ghost"
+			:variant="action.active ? 'subtle' : 'ghost'"
 			size="sm"
 			:icon="action.icon"
 			:label="action.label"
@@ -33,11 +37,11 @@ import {
 	useStorage,
 } from "@vueuse/core";
 import { Button } from "frappe-ui";
-import { onMounted, ref, toRef, watch } from "vue";
+import { type Component, onMounted, ref, toRef, watch } from "vue";
 
 const props = defineProps<{
 	container: HTMLElement | null;
-	actions: { icon: string; label: string; onClick: () => void }[];
+	actions: { icon: string | Component; label: string; onClick: () => void; active?: boolean }[];
 	// stays at the bottom center, without the drag handle
 	pinned?: boolean;
 }>();

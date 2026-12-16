@@ -54,12 +54,7 @@
 				:container="previewContainer"
 				:actions="toolbarActions"
 				:pinned="builderStore.isSmallScreen" />
-			<!-- the panel has its own header -->
-			<BottomSheet v-if="builderStore.isSmallScreen" v-model:open="isChatOpen">
-				<div class="h-[75dvh]">
-					<BuilderAIChatPanel :page="route.params.pageId as string" />
-				</div>
-			</BottomSheet>
+			<FloatingTopBar v-if="builderStore.isSmallScreen" @back="leavePreview" />
 			<div class="relative h-full bg-white" :style="{ width: frameWidth }">
 				<iframe
 					:src="previewRoute"
@@ -91,6 +86,7 @@
 <script lang="ts" setup>
 import { __ } from "@/translation";
 import PanelResizer from "@/components/PanelResizer.vue";
+import FloatingTopBar from "@/components/FloatingTopBar.vue";
 import PreviewFloatingToolbar from "@/components/PreviewFloatingToolbar.vue";
 import PublishButton from "@/components/PublishButton.vue";
 import { webPages } from "@/data/webPage";
@@ -98,10 +94,10 @@ import router from "@/router";
 import useBuilderStore from "@/stores/builderStore";
 import usePageStore, { DETACHED_PREVIEW_CHANNEL } from "@/stores/pageStore";
 import { BuilderPage } from "@/types/doctypes";
-import { BottomSheet, Button, useKeyboardShortcut } from "frappe-ui";
+import { Button, useKeyboardShortcut } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
 import { useDebounceFn, useEventListener, useStorage } from "@vueuse/core";
-import { Ref, computed, defineAsyncComponent, onActivated, onDeactivated, ref, watch } from "vue";
+import { Ref, computed, onActivated, onDeactivated, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 const { capture } = useTelemetry();
@@ -119,12 +115,16 @@ const loading = ref(true);
 
 const actions = computed(() => ({
 	back: {
-		icon: canGoBack.value || builderStore.isSmallScreen ? "lucide-arrow-left" : "lucide-pencil",
-		label: canGoBack.value || builderStore.isSmallScreen ? __("Back") : __("Edit"),
-		onClick: builderStore.isSmallScreen ? leavePreview : goBack,
+		icon: canGoBack.value ? "lucide-arrow-left" : "lucide-pencil",
+		label: canGoBack.value ? __("Back") : __("Edit"),
+		onClick: goBack,
 	},
 	reload: { icon: "lucide-rotate-cw", label: __("Reload"), onClick: setPreviewURL },
-	chat: { icon: "lucide-sparkle", label: __("Bob AI"), onClick: () => (isChatOpen.value = true) },
+	edit: {
+		icon: "lucide-pencil",
+		label: __("Edit"),
+		onClick: () => (cameFromEditor.value ? router.back() : goBack()),
+	},
 	enterFullscreen: {
 		icon: "lucide-maximize-2",
 		label: __("Full screen"),
@@ -179,7 +179,7 @@ const goBack = () => {
 	router.push({ name: "builder", params: { pageId: route.params.pageId || "new" } });
 };
 
-// the editor does not open on a phone, so go back to where the preview was opened from
+// a phone's back leaves the page, to where its preview was opened from
 const leavePreview = () => {
 	if (window.history.state?.back) router.back();
 	else router.push({ name: "home" });
@@ -343,16 +343,12 @@ const headerActions = computed(() => [
 	...(cameFromEditor.value ? [actions.value.detach] : []),
 ]);
 
-const toolbarActions = computed(() => [
-	actions.value.back,
-	actions.value.reload,
-	...(builderStore.isSmallScreen ? [actions.value.chat] : [actions.value.exitFullscreen]),
-	actions.value.darkMode,
-]);
-
-const isChatOpen = ref(false);
-// the panel brings its own markdown and sanitiser stack, so it waits to be opened
-const BuilderAIChatPanel = defineAsyncComponent(() => import("@/components/BuilderAIChatPanel.vue"));
+// a phone's back is in the top bar
+const toolbarActions = computed(() =>
+	builderStore.isSmallScreen
+		? [actions.value.reload, actions.value.edit, actions.value.darkMode]
+		: [actions.value.back, actions.value.reload, actions.value.exitFullscreen, actions.value.darkMode],
+);
 
 const reloadOnPageSave = (event: { doctype: string; name: string; modified: string }) => {
 	if (event.doctype !== "Builder Page" || event.name !== route.params.pageId) return;

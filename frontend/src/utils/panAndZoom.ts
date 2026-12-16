@@ -127,6 +127,35 @@ function setPanAndZoom(
 		{ passive: false },
 	);
 
+	// a phone has no wheel: one finger pans, and two fingers pinch to zoom around their midpoint
+	let lastTouch = { x: 0, y: 0 };
+	let pinch = { distance: 1, scale: 1 };
+	const getTouchCenter = (touches: TouchList) => ({
+		x: (touches[0].clientX + touches[touches.length - 1].clientX) / 2,
+		y: (touches[0].clientY + touches[touches.length - 1].clientY) / 2,
+	});
+	const getTouchDistance = (touches: TouchList) =>
+		Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+
+	// also on a lifted finger, so the remaining one does not jump the canvas
+	const startTouch = (e: TouchEvent) => {
+		if (!e.touches.length) return;
+		lastTouch = getTouchCenter(e.touches);
+		if (e.touches.length === 2) pinch = { distance: getTouchDistance(e.touches), scale: props.scale };
+	};
+	const moveTouch = (e: TouchEvent) => {
+		e.preventDefault();
+		const center = getTouchCenter(e.touches);
+		updatePanAndZoom(
+			new WheelEvent("wheel", { deltaX: lastTouch.x - center.x, deltaY: lastTouch.y - center.y }),
+		);
+		lastTouch = center;
+		if (e.touches.length === 2) setZoom((pinch.scale * getTouchDistance(e.touches)) / pinch.distance, center);
+	};
+	panAndZoomAreaElement.addEventListener("touchstart", startTouch, { passive: true });
+	panAndZoomAreaElement.addEventListener("touchend", startTouch, { passive: true });
+	panAndZoomAreaElement.addEventListener("touchmove", moveTouch, { passive: false });
+
 	return { setZoom };
 }
 

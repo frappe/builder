@@ -38,7 +38,7 @@
 							variant="ghost"
 							class="relative !text-ink-gray-5 hover:!text-ink-gray-9 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-2.5"
 							:class="{ '!opacity-100': selected || open }"
-							@click.stop></Button>
+							@click.stop.prevent></Button>
 					</PageActionsDropdown>
 				</div>
 			</div>

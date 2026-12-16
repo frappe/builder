@@ -1,5 +1,22 @@
 <template>
-	<teleport to="#popovers">
+	<!-- a phone has no room to drag a popup around -->
+	<BottomSheet
+		v-if="builderStore.isSmallScreen"
+		:open="modelValue"
+		@update:open="(open: boolean) => emit('update:modelValue', open)">
+		<div class="flex items-center justify-between px-4 pb-2 text-ink-gray-9">
+			<slot name="header"></slot>
+			<Button
+				v-if="actionLabel && actionHandler"
+				@click="actionHandler"
+				:label="actionLabel"
+				variant="solid" />
+		</div>
+		<div class="px-4 pb-6">
+			<slot name="content"></slot>
+		</div>
+	</BottomSheet>
+	<teleport v-else to="#popovers">
 		<div class="relative" ref="popover">
 			<div class="fixed" @mousedown.stop>
 				<div
@@ -37,10 +54,13 @@
 </template>
 
 <script setup lang="ts">
+import useBuilderStore from "@/stores/builderStore";
 import { useEventListener } from "@vueuse/core";
+import { BottomSheet } from "frappe-ui";
 import { nextTick, onMounted, Ref, ref } from "vue";
 
 const popover = ref(null) as Ref<HTMLElement | null>;
+const builderStore = useBuilderStore();
 
 const props = withDefaults(
 	defineProps<{
