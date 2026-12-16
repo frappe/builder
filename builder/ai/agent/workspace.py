@@ -98,21 +98,22 @@ class AgentWorkspace:
 
 	# The app's home: one per turn.
 
+	# The screen_context keys this home takes and tells. save_screen refuses any other key.
+	screen_keys: tuple[str, ...] = ()
+
 	# The page the turn works on: every app's guide is about it.
 	page_id: str | None = None
 
 	def __init__(self, home: str, screen_context: dict | None = None):
 		self.home = home
-		# What the user's screen shows, as the chat panel sent it with the message.
+		# What the user's screen shows, as the chat panel sent it with the message: screen_keys only.
 		self.screen_context = screen_context or {}
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
-		"""What the model reads about this home, such as the screen in words. Every app's
+		"""What the model reads about this home, such as its screen_keys in words. Every app's
 		guide comes after it."""
-		from builder.ai.agent.context import ScreenContext
-
-		return (ScreenContext(self.screen_context),)
+		return ()
 
 	def open(self, turn: "AgentRunner") -> None:
 		"""Take what the turn needs, such as a lock and a working copy. Raise TurnBlocked

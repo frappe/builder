@@ -4,7 +4,6 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
-from builder.ai.agent.context import ScreenContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.workspace import AgentWorkspace, get_installed_workspaces, get_workspace_class
@@ -30,10 +29,9 @@ class TestPluginWorkspace(IntegrationTestCase):
 	def test_a_plugin_home_is_named_by_the_plugin(self):
 		for home in (PLUGIN, f"{PLUGIN}:drafts"):
 			with self.subTest(home=home):
-				workspace = get_workspace_class(home)(home, screen_context={"tab": "drafts"})
+				workspace = get_workspace_class(home)(home)
 				self.assertIs(type(workspace), PageWorkspace)
 				self.assertEqual((workspace.home, workspace.page_id), (home, None))
-				self.assertEqual(workspace.screen_context, {"tab": "drafts"})
 
 	def test_the_app_that_ships_a_plugin_gives_its_homes_a_workspace(self):
 		frappe.db.set_value(INSTALLATION_DOCTYPE, {"plugin": PLUGIN}, "source_app", "acme_app")
@@ -94,20 +92,14 @@ class TestPluginWorkspace(IntegrationTestCase):
 			with self.assertRaises(frappe.ValidationError):
 				get_workspace_class("notes:1")
 
-	def test_the_editors_screen_is_told_by_the_page_context_alone(self):
-		screen = {
-			"selected_blocks": [{"id": "hero", "label": "Hero"}],
-			"canvas_theme": "dark",
-			"tab": "drafts",
-		}
+	def test_the_page_workspace_takes_the_editors_screen_keys(self):
+		screen = {"selected_blocks": [{"id": "hero", "label": "Hero"}], "canvas_theme": "dark"}
 		workspace = PageWorkspace(PLUGIN, screen_context=screen)
-		turn = self.runner(workspace)
 
-		told = next(p for p in workspace.context_providers if isinstance(p, ScreenContext)).text(turn)
-		self.assertNotIn("canvas_theme", told)
-		self.assertNotIn("selected_blocks", told)
-		self.assertIn('"tab": "drafts"', told)
-		self.assertEqual((workspace.selected_block_ids, workspace.canvas_theme), (["hero"], "dark"))
+		self.assertEqual(PageWorkspace.screen_keys, tuple(screen))
+		self.assertEqual(
+			(workspace.selected_blocks, workspace.canvas_theme), (screen["selected_blocks"], "dark")
+		)
 
 	def test_every_home_gets_the_same_system_prompt_and_tools_in_the_same_order(self):
 		# the provider caches the prompt from its start, so a chat that moves home keeps its cache
@@ -122,7 +114,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 	def test_a_turn_runs_at_a_plugin_home(self):
 		session_id = AISession.create({"home": PLUGIN}).name
-		workspace = get_workspace_class(PLUGIN)(PLUGIN, screen_context={"tab": "drafts"})
+		workspace = get_workspace_class(PLUGIN)(PLUGIN)
 		runner = AgentRunner("hi", "m", "k", workspace=workspace, session_id=session_id)
 		model = ScriptedModel("Hello.")
 		sent = []
@@ -140,6 +132,5 @@ class TestPluginWorkspace(IntegrationTestCase):
 		):
 			runner.run()
 
-		context = next(m["content"] for m in sent[0] if '"tab": "drafts"' in str(m["content"]))
-		self.assertIn("No page is open", context)
+		self.assertTrue(any("No page is open" in str(message["content"]) for message in sent[0]))
 		self.assertEqual(AISession.get(session_id).get_messages()[-1]["content"], "Hello.")

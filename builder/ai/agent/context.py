@@ -1,7 +1,6 @@
 """The context a turn starts with. Each provider gives one part of the context message,
 or "" when it has nothing for this turn."""
 
-import json
 from typing import TYPE_CHECKING
 
 import frappe
@@ -60,18 +59,6 @@ class PluginsContext(ContextProvider):
 				"it by that name in the same round as read_skill('editor-plugin')."
 			)
 		return ""
-
-
-class ScreenContext(ContextProvider):
-	"""What the user's screen shows, as the chat panel sent it with the message."""
-
-	def __init__(self, screen: dict):
-		self.screen = screen
-
-	def text(self, turn: "AgentRunner") -> str:
-		if not self.screen:
-			return ""
-		return f"The chat panel describes the user's screen:\n{json.dumps(self.screen, indent=1)}"
 
 
 # Every turn has these, after the home's context (AgentWorkspace.context_providers) and every app's guide.

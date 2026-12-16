@@ -74,6 +74,17 @@ def render_selected_context(
 	return "\n\n".join(parts)
 
 
+def render_selection(root: dict | None, blocks: list[dict]) -> str:
+	"""Blocks the editor names, by the @refs the page markup gives them. A block added since the last save is
+	not in the page yet."""
+	refs = markup.short_refs(root) if root else {}
+	return ", ".join(
+		f"@{refs[block['id']]} ({block.get('label') or 'block'})"
+		for block in blocks
+		if block.get("id") in refs
+	)
+
+
 DASHBOARD_CONTEXT = (
 	"No page is open: the user chats outside the editor, so there is no canvas and no "
 	"selected block. read_page reads any page, create_page proposes a new one, and "
@@ -117,6 +128,7 @@ class PageContext(ContextProvider):
 			return DASHBOARD_CONTEXT + self.last_page_text(turn)
 		parts = (
 			self.open_page_text(turn),
+			self.selection_text(),
 			self.changed_text(turn),
 			self.tree_text(turn),
 			self.home_page_text(turn),
@@ -136,11 +148,11 @@ class PageContext(ContextProvider):
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a
 		bare ref gives the model nothing to anchor the request's nouns to."""
-		if not self.workspace.selected_block_ids:
+		if not self.workspace.attached_block_ids:
 			return ""
 		root = self.workspace.root
 		labelled = []
-		for ref in self.workspace.selected_block_ids:
+		for ref in self.workspace.attached_block_ids:
 			block = find_block(root, ref) if root else None
 			labelled.append(f"{ref} ({block_label(block)})" if block else ref)
 		return (
@@ -180,6 +192,16 @@ class PageContext(ContextProvider):
 			)
 		return context
 
+	def selection_text(self) -> str:
+		"""What the user has selected on the canvas. Unlike attached blocks, it does not limit the request."""
+		if self.workspace.off_screen:
+			return ""
+		attached = set(self.workspace.attached_block_ids)
+		selected = [block for block in self.workspace.selected_blocks if block.get("id") not in attached]
+		if refs := render_selection(self.workspace.root, selected):
+			return f"Selected on the canvas: {refs}."
+		return ""
+
 	def chat_place(self) -> str:
 		"""Where the user is while the turn works on a page that is not on their canvas."""
 		if not self.workspace.open_page_id:
@@ -201,7 +223,7 @@ class PageContext(ContextProvider):
 		root = self.workspace.root
 		if not (root and root.get("children")):
 			return "The open page is empty.\n\n" + self.workspace.new_page_skill(turn)
-		context = render_page_context(root, self.workspace.selected_block_ids, self.workspace.style_sets)
+		context = render_page_context(root, self.workspace.focus_block_ids, self.workspace.style_sets)
 		if any(block.get("extendedFromComponent") for block, _ in walk_blocks(root)):
 			context += "\n\n" + turn.attach_skill("components", "This page embeds components")
 		if context.startswith(PAGE_PREAMBLE):
@@ -209,7 +231,7 @@ class PageContext(ContextProvider):
 		return (
 			f"The open page is large; read_page('{self.page_id}') returns its outline. Editor plugins "
 			"can use the page API at runtime without reading this page's blocks.\n\n"
-			+ render_selected_context(root, self.workspace.selected_block_ids)
+			+ render_selected_context(root, self.workspace.focus_block_ids)
 		)
 
 	def home_page_text(self, turn: "AgentRunner") -> str:

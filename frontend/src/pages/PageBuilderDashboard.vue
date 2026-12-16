@@ -35,10 +35,12 @@ import TemplatesDialog from "@/components/Templates/TemplatesDialog.vue";
 import router from "@/router";
 import { __ } from "@/translation";
 import { prefetchBuilderSettings, prefetchTemplateGallery } from "@/utils/prefetch";
+import { shareScreen } from "@/utils/sharedScreen";
 import { computed, onMounted } from "vue";
 import { useRoute } from "vue-router";
 
 const route = useRoute();
+shareScreen(() => "dashboard");
 const activeItem = computed(() =>
 	dashboardItems.visible.value.find((item) => item.name === route.params.item),
 );

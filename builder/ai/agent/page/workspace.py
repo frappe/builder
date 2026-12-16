@@ -45,9 +45,8 @@ NO_PAGE = (
 
 
 class PageWorkspace(AgentWorkspace):
-	# The screen_context keys this workspace's own providers tell in words, so the screen's JSON
-	# leaves them out. The editor's are told by the page context. A subclass adds its own.
-	explained_screen: tuple[str, ...] = ("selected_blocks", "canvas_theme")
+	# The editor's, told by the page context. A subclass adds its own and a provider that tells them.
+	screen_keys = ("selected_blocks", "canvas_theme")
 
 	def __init__(
 		self,
@@ -55,12 +54,13 @@ class PageWorkspace(AgentWorkspace):
 		screen_context: dict | None = None,
 		page_id: str | None = None,
 		next_builds: list[dict] | None = None,
+		attached_blocks: list[dict] | None = None,
 	):
 		super().__init__(home, screen_context)
+		# The blocks the user attached to the message, which it is about.
+		self.attached_block_ids: list[str] = [block["id"] for block in attached_blocks or []]
 		# The editor's part of the screen, which the page context tells in its own words.
-		self.selected_block_ids: list[str] = [
-			block["id"] for block in self.screen_context.get("selected_blocks") or []
-		]
+		self.selected_blocks: list[dict] = self.screen_context.get("selected_blocks") or []
 		theme = self.screen_context.get("canvas_theme")
 		self.canvas_theme = theme if theme in ("light", "dark") else None
 		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
@@ -109,16 +109,21 @@ class PageWorkspace(AgentWorkspace):
 		# Client ops a server tool queued mid-handler (extract_component's new page tree).
 
 	@property
+	def focus_block_ids(self) -> list[str]:
+		"""The blocks a page too large to show whole shows in full: the attached ones, then the selected ones."""
+		return list(
+			dict.fromkeys([*self.attached_block_ids, *(block["id"] for block in self.selected_blocks)])
+		)
+
+	@property
 	def off_screen(self) -> bool:
 		return self.page_id != self.open_page_id
 
 	@property
 	def context_providers(self) -> tuple:
-		from builder.ai.agent.context import ScreenContext
 		from builder.ai.agent.page.context import PageContext
 
-		rest = {key: value for key, value in self.screen_context.items() if key not in self.explained_screen}
-		return (PageContext(self), ScreenContext(rest))
+		return (PageContext(self),)
 
 	@property
 	def event_tags(self) -> dict:

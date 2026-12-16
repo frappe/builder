@@ -569,6 +569,7 @@ import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
+import { chatHome, shareScreen } from "@/utils/sharedScreen";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
 import { onClickOutside } from "@vueuse/core";
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -583,7 +584,7 @@ const props = defineProps<{
 	placeholder?: string;
 	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
 	home?: string;
-	/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
+	/** Deprecated: call sharePluginScreen in the view instead, so the screen is shared while the chat is closed too. */
 	screenContext?: () => Record<string, unknown>;
 }>();
 
@@ -593,12 +594,11 @@ if (!props.onPage && !plugin)
 	console.warn(
 		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
 	);
-const panelHome = () => {
-	if (!plugin) return "dashboard";
-	return props.home ? `${plugin}:${props.home}` : plugin;
-};
+const panelHome = () => chatHome(plugin, props.home);
 
-const chat = new AIChatController(props.onPage, panelHome, () => props.screenContext?.());
+if (props.screenContext) shareScreen(panelHome, props.screenContext);
+
+const chat = new AIChatController(props.onPage, panelHome);
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
@@ -1120,9 +1120,16 @@ function handleDrop(event: DragEvent) {
 const MAX_VISIBLE_CHIPS = 3;
 const expandedMessages = ref(new Set<string>());
 
-// Messages sent before the blocks moved into the screen context keep them in selectedBlockContext.
+// Every message since attached blocks left the screen context has attached_blocks. Older ones keep them in
+// the screen context, or before that in selectedBlockContext.
 function sentBlocks(message: ChatMessage): { id: string; label: string }[] {
-	return message.metadata?.screen_context?.selected_blocks || message.metadata?.selectedBlockContext || [];
+	const { metadata } = message;
+	return (
+		metadata?.attached_blocks ??
+		metadata?.screen_context?.selected_blocks ??
+		metadata?.selectedBlockContext ??
+		[]
+	);
 }
 
 function getVisibleChips(message: ChatMessage) {
