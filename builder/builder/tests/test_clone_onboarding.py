@@ -355,6 +355,17 @@ class TestHostAppHooks(CloneTestCase):
 		log_error.assert_called_once()
 		self.assertNotIn(REPORT["token"], str(log_error.call_args))
 
+	def test_a_failing_started_hook_is_logged_past_a_failed_start(self):
+		_report, started = self.plug_in_host_app()
+		started.side_effect = RuntimeError("the host app is down")
+		with patch(HEALTH, return_value=None), patch.object(frappe, "log_error") as log_error:
+			# the start's own error, not the hook's
+			self.assertRaisesRegex(
+				frappe.ValidationError, "unavailable", start_new_clone, "example.com", "clean_up"
+			)
+		# in Redis until the scheduler saves it: the failed request rolls back an Error Log inserted now
+		self.assertTrue(log_error.call_args.kwargs.get("defer_insert"))
+
 	def test_a_start_without_a_report_target_tells_nobody(self):
 		report, started = self.plug_in_host_app()
 		report.return_value = None

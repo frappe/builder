@@ -280,8 +280,8 @@ def clone_started(report: dict | None, clone: str | None, error: str | None, sta
 		if hook := frappe.get_hooks("builder_clone_started"):
 			frappe.get_attr(hook[-1])(report, clone, error, stage)
 	except Exception:
-		# the plain traceback: one with locals would carry the report token
-		frappe.log_error("Builder clone: the started hook failed", frappe.get_traceback())
+		# the plain traceback: one with locals would carry the report token. Deferred, as a failed start rolls back
+		frappe.log_error("Builder clone: the started hook failed", frappe.get_traceback(), defer_insert=True)
 
 
 def design_for(look: str) -> dict:

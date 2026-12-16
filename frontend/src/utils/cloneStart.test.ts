@@ -9,12 +9,26 @@ const boot = vi.hoisted(() => {
 vi.mock("frappe-ui", () => ({ call: vi.fn() }));
 
 import type { SiteClone } from "@/composables/useSiteClone";
-import { asLook, type CloneNext, forgetsStart, takeClone, takeOutcome } from "./cloneStart";
+import {
+	answered,
+	asLook,
+	type CloneNext,
+	forgetsStart,
+	refusal,
+	takeClone,
+	takeOutcome,
+} from "./cloneStart";
 import { forgetStart, hasPendingStart, pendingStartClone, promptStartRedirect } from "./promptStart";
 
 const QUEUED: SiteClone = { name: "c1", status: "Queued", source_url: "https://example.com" };
 const PENDING = { url: "https://example.com", look: "as_is", failed: null, held: false };
 const SURVEY = { name: "persona-survey" };
+const SOURCE = { url: "https://example.com", look: "as_is" } as const;
+
+/** What frappe-ui's call() rejects with when the server answers with an error. */
+function serverError(status: number, exc_type?: string, messages = ["Internal Server Error"]) {
+	return Object.assign(new Error(`take_clone ${exc_type ?? ""}`), { status, exc_type, messages });
+}
 
 describe("where the editor goes after take_clone", () => {
 	it("follows a copy that started", () => {
@@ -52,19 +66,39 @@ describe("where the editor goes after take_clone", () => {
 	});
 
 	it("follows the answer of a request that came back", async () => {
-		expect(await takeClone(() => Promise.resolve({ outcome: "elsewhere" }))).toEqual({
+		expect(await takeClone(() => Promise.resolve({ outcome: "elsewhere" }), SOURCE)).toEqual({
 			step: "clone-waiting",
 		});
-		expect(await takeClone(() => Promise.resolve({ outcome: "none" }))).toEqual({ step: "survey" });
+		expect(await takeClone(() => Promise.resolve({ outcome: "none" }), SOURCE)).toEqual({ step: "survey" });
 	});
 
 	// a 504 comes while the server goes on starting the copy: it may well have started
-	it.each([new Error("Gateway Timeout"), new TypeError("Failed to fetch"), "aborted"])(
-		"waits for the copy when the request throws (%s)",
-		async (error) => {
-			expect(await takeClone(() => Promise.reject(error))).toEqual({ step: "clone-waiting" });
-		},
-	);
+	it.each([
+		serverError(504),
+		serverError(502, "ConnectionError"),
+		new Error("Gateway Timeout"),
+		new TypeError("Failed to fetch"),
+		"aborted",
+	])("waits for the copy when the request's answer is lost (%s)", async (error) => {
+		expect(answered(error)).toBe(false);
+		expect(await takeClone(() => Promise.reject(error), SOURCE)).toEqual({ step: "clone-waiting" });
+	});
+
+	// take_clone let go of the start and raised: waiting would only take it again, unasked, in 6 minutes
+	it.each([
+		[serverError(500, "JSONDecodeError"), ""],
+		[serverError(403, "PermissionError", ["Not permitted"]), "Not permitted"],
+		[
+			serverError(429, "TooManyRequestsError", ["This site has tried 6 copies today."]),
+			"This site has tried 6 copies today.",
+		],
+	])("offers the start again when the server refused it (%s)", async (error, message) => {
+		expect(answered(error)).toBe(true);
+		expect(refusal(error)).toBe(message);
+		const next = await takeClone(() => Promise.reject(error), SOURCE);
+		expect(next).toEqual({ step: "clone-look", error: message, ...SOURCE });
+		expect(forgetsStart(next)).toBe(false);
+	});
 });
 
 describe("when the editor forgets the site's start", () => {

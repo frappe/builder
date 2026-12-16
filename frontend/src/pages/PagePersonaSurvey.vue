@@ -490,7 +490,10 @@ function showProgress(view: SiteClone) {
 
 /** Starts the site's own copy (take_clone), unless another tab of the user's is starting it. */
 async function takeStart(retry = 0) {
-	const next = await takeClone(() => call<TakeClone>("frappe_page.tenant.start.take_clone", { retry }));
+	const next = await takeClone(() => call<TakeClone>("frappe_page.tenant.start.take_clone", { retry }), {
+		url: cloneAddress.value,
+		look: cloneLook.value,
+	});
 	// the home route stops sending the user here; a failed start stays the site's until they pick what next
 	if (forgetsStart(next)) forgetStart();
 	follow(next);
@@ -504,7 +507,7 @@ function follow(next: CloneNext) {
 	if (next.step === "survey") return openQuestionsOrStart();
 	cloneAddress.value = next.url;
 	cloneLook.value = next.look;
-	cloneError.value = next.error;
+	cloneError.value = next.error || __("Couldn't start cloning. Try again in a moment.");
 	step.value = "clone-look";
 }
 

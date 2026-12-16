@@ -39,15 +39,38 @@ export function takeOutcome(answer: TakeClone): CloneNext {
 }
 
 /**
- * take_clone through `take`, and where the editor goes next. A request that threw (a 504 while the server goes on, a
- * lost connection) may still have started the copy, so the editor waits for it rather than say it failed.
+ * take_clone through `take` for the copy of `source`, and where the editor goes next. A request the server refused
+ * ended the start, which the user can try again. One whose answer was lost (a 504 while the server goes on, a lost
+ * connection) may still have started the copy, so the editor waits for it rather than say it failed.
  */
-export async function takeClone(take: () => Promise<TakeClone>): Promise<CloneNext> {
+export async function takeClone(
+	take: () => Promise<TakeClone>,
+	source: { url: string; look: CloneLook },
+): Promise<CloneNext> {
 	try {
 		return takeOutcome(await take());
-	} catch {
-		return { step: "clone-waiting" };
+	} catch (error) {
+		if (!answered(error)) return { step: "clone-waiting" };
+		return { step: "clone-look", error: refusal(error), url: source.url, look: source.look };
 	}
+}
+
+const GATEWAY = new Set([502, 503, 504]);
+
+/**
+ * Whether the server itself answered a request with an error (frappe-ui's call() then names its exc_type): the request
+ * ended there. A gateway's 502 to 504, a lost connection or an aborted request say nothing of how it went.
+ */
+export function answered(error: unknown): boolean {
+	const { exc_type, status } = (error ?? {}) as { exc_type?: unknown; status?: number };
+	return typeof exc_type === "string" && !GATEWAY.has(status ?? 0);
+}
+
+/** The server's reason for an error it answered with, or "" when it gave none worth showing (an uncaught 500). */
+export function refusal(error: unknown): string {
+	const { status, messages } = (error ?? {}) as { status?: number; messages?: unknown[] };
+	if (!answered(error) || (status ?? 500) >= 500) return "";
+	return typeof messages?.[0] === "string" ? messages[0] : "";
 }
 
 /** Whether the editor stops offering the site's start (forgetStart): only a failed one is still the user's to settle. */

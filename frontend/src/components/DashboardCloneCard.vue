@@ -11,8 +11,8 @@
 </template>
 
 <script setup lang="ts">
-import { serverMessage, useSiteClone } from "@/composables/useSiteClone";
-import { asLook } from "@/utils/cloneStart";
+import { useSiteClone } from "@/composables/useSiteClone";
+import { answered, asLook, refusal } from "@/utils/cloneStart";
 import { isMounted } from "@/utils/frappePage";
 import { __ } from "@/translation";
 import { getDomains } from "@frappe/cloud-sdk/api";
@@ -21,7 +21,7 @@ import { SidebarCard, toast } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 
 const emit = defineEmits<{ openDomains: [] }>();
-const { available, clone, done, failed, running, host, latestStep, start } = useSiteClone();
+const { available, clone, done, failed, running, host, latestStep, start, followNewClone } = useSiteClone();
 // the clone's name; cards dismissed before it was kept stored its address
 const dismissedFor = useStorage("builder_clone_card_dismissed", "");
 const dismissed = computed(
@@ -47,14 +47,20 @@ const domainAction = computed(() =>
 	offerDomain.value ? { label: __("Connect your domain"), onClick: connectDomain } : undefined,
 );
 
-// a fresh clone of the same address, in the look it had
+// a fresh clone of the same address, in the look it had. SidebarCard shows it loading, and takes no second click,
+// until retry() settles.
 const retryAction = { label: __("Try again"), onClick: retry };
+// a start ends within Builder's START_LOCK_SECONDS (300 s) of the click
+const START_WAIT_MS = 5 * 60 * 1000;
 
 async function retry() {
-	if (!clone.value) return;
-	await start(clone.value.source_url, asLook(clone.value.look)).catch((error) =>
-		toast.error(serverMessage(error, __("Couldn't start cloning. Try again in a moment."))),
-	);
+	const failedClone = clone.value;
+	if (!failedClone) return;
+	await start(failedClone.source_url, asLook(failedClone.look)).catch(async (error) => {
+		// a lost answer (a 504 while the server goes on) may still have started it; a refused start is checked once
+		if (await followNewClone(failedClone.name, answered(error) ? 0 : START_WAIT_MS)) return;
+		toast.error(refusal(error) || __("Couldn't start cloning. Try again in a moment."));
+	});
 }
 
 function connectDomain() {

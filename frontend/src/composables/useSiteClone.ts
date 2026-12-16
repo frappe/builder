@@ -52,6 +52,23 @@ function adopt(view: SiteClone | null) {
 	if (running.value) timer = setTimeout(refresh, POLL_MS);
 }
 
+/**
+ * After a start whose answer was lost (a 504 while the server goes on): follows the clone it made once clone_status
+ * shows one other than `previous`, checking for up to `ms`. Whether one showed.
+ */
+async function followNewClone(previous: string | undefined, ms: number): Promise<boolean> {
+	const until = Date.now() + ms;
+	for (;;) {
+		const view = await call<SiteClone | null>("builder.clone_onboarding.clone_status").catch(() => null);
+		if (view && view.name !== previous) {
+			adopt(view);
+			return true;
+		}
+		if (Date.now() >= until) return false;
+		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+	}
+}
+
 /** The server's own reason, which frappe-ui's call() attaches to the error it rejects with. */
 export function serverMessage(error: unknown, fallback: string): string {
 	if (error instanceof Error && "messages" in error && Array.isArray(error.messages) && typeof error.messages[0] === "string")
@@ -81,6 +98,7 @@ export function useSiteClone() {
 		latestStep,
 		start,
 		adopt,
+		followNewClone,
 		refresh,
 	};
 }
