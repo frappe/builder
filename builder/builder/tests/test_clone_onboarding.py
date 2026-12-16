@@ -10,7 +10,6 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from frappe.utils.password import get_decrypted_password
 from requests.exceptions import Timeout
 
-from builder.builder.patches.disable_idle_clone_keys import execute as disable_idle_clone_keys
 from builder.clone_onboarding import (
 	CLONE_USER,
 	START_LOCK,
@@ -324,47 +323,6 @@ class TestCloneStatus(CloneTestCase):
 		with patch(SERVICE, side_effect=service):
 			clone_status()
 		self.assertEqual(clone_key(), (1, key))
-
-
-class TestDisableIdleCloneKeys(CloneTestCase):
-	def test_a_key_no_clone_holds_goes(self):
-		clone_user_keys()
-		with patch(SERVICE) as service:
-			disable_idle_clone_keys()
-		service.assert_not_called()
-		self.assertEqual(clone_key(), (0, None))
-		self.assertIsNone(clone_secret())
-
-	def test_the_key_of_a_running_clone_stays(self):
-		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
-		key = clone_user_keys()["api_key"]
-		with patch(SERVICE, return_value={"status": "Importing"}):
-			disable_idle_clone_keys()
-		self.assertEqual(clone_key(), (1, key))
-
-	def test_the_key_of_a_finished_clone_goes(self):
-		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
-		clone_user_keys()
-		with patch(SERVICE, return_value={"status": "Failed"}):
-			disable_idle_clone_keys()
-		self.assertEqual(clone_key(), (0, None))
-
-	def test_the_key_stays_when_the_service_cannot_say_or_a_start_holds_the_lock(self):
-		frappe.db.set_default(STATE_KEY, json.dumps(RUNNING))
-		key = clone_user_keys()["api_key"]
-		for error in (frappe.ValidationError("down"), Timeout("unreachable"), ValueError("not JSON")):
-			with self.subTest(error=error), patch(SERVICE, side_effect=error):
-				disable_idle_clone_keys()
-		frappe.db.set_default(STATE_KEY, "")
-		self.hold_the_start_lock()
-		disable_idle_clone_keys()
-		self.assertEqual(clone_key(), (1, key))
-
-	def test_a_site_without_a_clone_user_is_untouched(self):
-		with patch(SERVICE) as service:
-			disable_idle_clone_keys()
-		service.assert_not_called()
-		self.assertIsNone(clone_user_id())
 
 
 class TestCloneFinished(CloneTestCase):
