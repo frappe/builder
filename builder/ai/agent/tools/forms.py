@@ -213,4 +213,3 @@ connect_form_tool = Tool(
 )
 
 TOOLS = [connect_form_tool]
-PAGE_TOOLS = TOOLS

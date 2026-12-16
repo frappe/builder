@@ -183,4 +183,3 @@ extract_component_tool = Tool(
 )
 
 TOOLS = [extract_component_tool, edit_component_tool]
-PAGE_TOOLS = TOOLS

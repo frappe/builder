@@ -502,4 +502,3 @@ def attach_block_images(ctx: "ToolContext", block: dict) -> str:
 
 
 TOOLS = [preview_page]
-PAGE_TOOLS = TOOLS

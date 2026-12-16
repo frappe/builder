@@ -28,7 +28,7 @@ Each round is one present_ui card: a choices group whose options carry a `sketch
 - A request that hands you the look (an image of a design, a site of theirs to keep, picking the look left to you) or asks for the build now skips the rounds: choose the strongest direction yourself and name it in your reply. A named feel isn't the look.
 
 ## 3. Build it simply
-Build the page in the picked mockup. Lock its fonts and colours with set_design_token, and put its screenshot in the brief on its own line as REFERENCE IMAGE: <url>, so the generator sees the first screen it has to match. The brief names the layout system closest to the mockup, the mockup's own device as the signature move with nothing added beyond it, and only the sections their items fill, in the order that matters to them, saying there are no others; plain sections and links are enough. Every picture on the page is one they sent or a marked placeholder in its place, never an imitation and never a search_images pick.
+Build the page in the picked mockup. Lock its fonts and colours with set_design_token, and put its screenshot in the brief on its own line as REFERENCE IMAGE: <url>, so the generator sees the first screen it has to match. The brief names the layout system closest to the mockup, the mockup's own device as the signature move with nothing added beyond it, and only the sections their items fill, in the order that matters to them, saying there are no others; plain sections and links are enough. Every picture on the page is one they sent or a marked placeholder in its place, never an imitation and never a search_images or search_videos pick.
 
 ## 4. Review after preview_page
 1. **Matches the pick:** the first screen reads as the mockup they chose, with every change they asked for.

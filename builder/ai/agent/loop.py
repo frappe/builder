@@ -24,16 +24,17 @@ from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.clock import OutOfTime, TurnClock
-from builder.ai.agent.context import CONTEXT_PROVIDERS
+from builder.ai.agent.context import CONTEXT_PROVIDERS, GuideContext
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
-from builder.ai.agent.registry import ToolContext, ToolRegistry
-from builder.ai.agent.workspace import Card, TurnBlocked, Workspace, get_workspace_class
+from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry
+from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_workspace_class
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.documents import TurnDocuments
 from builder.ai.host_policy import with_rules
 from builder.ai.models import ModelRegistry
+from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
 from builder.ai.site_key import cache_write_tokens, redacted_traceback
 from builder.ai.skills import Skills
@@ -88,6 +89,16 @@ def rollback_quietly() -> None:
 		logger.error(f"Rollback failed: {redacted_traceback()}")
 
 
+def rollback_if_aborted() -> None:
+	"""Roll back a transaction a failed query aborted (Postgres), where every later query
+	raises until the rollback. One that still works, as on MariaDB, keeps the failed round's
+	work."""
+	try:
+		frappe.db.sql("select 1")
+	except Exception:
+		rollback_quietly()
+
+
 class CancelledError(Exception):
 	"""Raised inside the stream loops when the user cancels the turn."""
 
@@ -132,7 +143,7 @@ class AgentRunner:
 		api_key: str,
 		*,
 		user: str | None = None,
-		workspace: Workspace,
+		workspace: AgentWorkspace,
 		session_id: str | None = None,
 		images: list[dict] | None = None,
 		documents: list[dict] | None = None,
@@ -150,20 +161,24 @@ class AgentRunner:
 		self.workspace = workspace
 		self.session_id = session_id
 		self.events = TurnEvents(self.user, session_id, workspace.home)
-		self.context_providers = (*workspace.context_providers, *CONTEXT_PROVIDERS)
+		self.context_providers = (
+			*workspace.context_providers,
+			GuideContext(workspace.page_id),
+			*CONTEXT_PROVIDERS,
+		)
 		self.images = TurnImages.from_payload(images)
 		self.documents = TurnDocuments.from_payload(documents)
 		self.effort = llm.Effort(effort)
 		# Started with the job, whose own timeout lies past this budget.
 		self.clock = TurnClock(self.effort.turn_budget)
-		self.tools = tools or workspace.tools
+		self.tools = tools or build_default_registry()
 		# Skills in context, including read_skill results; reset on every turn.
 		self.attached_skills: set[str] = set()
 		self.round_skills: set[str] = set()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
 		self.system_prompt = with_rules(
-			(system_prompt or workspace.system_prompt).replace(
+			(system_prompt or Prompts.AGENT_SYSTEM).replace(
 				"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 			)
 		)
@@ -228,6 +243,7 @@ class AgentRunner:
 			record_usage=self.record_usage,
 			stop_requested=self.stop_requested,
 			interruptible_sleep=self.interruptible_sleep,
+			checkpoint=self.checkpoint,
 		)
 
 	# --- cancellation -----------------------------------------------------
@@ -811,12 +827,11 @@ class AgentRunner:
 					continue
 				finally:
 					# However the step ended. Frappe runs Postgres at REPEATABLE READ: this
-					# transaction kept the snapshot of its first read all the while the model
-					# streamed, and an UPDATE to a row another request committed meanwhile (the
-					# page, by a preview job or the editor's autosave) fails as a serialization
-					# error. Nothing of the round is written yet (only notes read in since the
-					# last commit), so committing gives the round's writes, or the turn's closing
-					# message, a fresh snapshot, and a round still lands whole.
+					# transaction kept the snapshot of its first read while the model streamed,
+					# and an UPDATE to a row another request committed meanwhile (the page, by a
+					# preview job or the editor's autosave) fails as a serialization error. Only
+					# notes read in since the last commit are unsaved here, so committing gives
+					# the round's writes, or the turn's closing message, a fresh snapshot.
 					self.checkpoint()
 				self.record_round(round_index, tool_operations, summary_text)
 				if self.finish_reasons[-1:] == [llm.REFUSED]:
@@ -878,11 +893,9 @@ class AgentRunner:
 		except Exception as e:
 			if not llm.is_job_timeout(e):
 				logger.error(f"Agent LLM call failed: {redacted_traceback()}")
-				# A failed query aborts a Postgres transaction, and every later one raises
-				# until it rolls back: the error log and message below died that way, and
-				# the chat waited on the turn forever. Earlier rounds are committed
-				# (checkpoint); this round's writes go, as a failed round's should.
-				rollback_quietly()
+				# without this, a transaction a failed query aborted fails the error log and the
+				# message below too, and the chat waits on the turn forever
+				rollback_if_aborted()
 				try:
 					frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
 				except Exception:
@@ -921,8 +934,7 @@ class AgentRunner:
 		and messages written in rounds 1-6. It is also what lets the editor and the
 		chat, both separate requests, see a long turn progress instead of nothing
 		until it ends. The loop also commits after each model stream, and a page
-		generation before it saves the page, so their writes get a fresh snapshot;
-		other tools never commit."""
+		generation before it saves the page, so their writes get a fresh snapshot."""
 		frappe.db.commit()  # nosemgrep
 
 	def finish_turn(self, summary_text: str, started: float):

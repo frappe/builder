@@ -425,4 +425,3 @@ TOOLS = [
 	publish_page_tool,
 	edit_global_settings_tool,
 ]
-PAGE_TOOLS = [set_page_settings_tool, set_home_page_tool, publish_page_tool]

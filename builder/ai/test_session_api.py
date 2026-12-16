@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import api
+from builder.ai.screen import MAX_SCREEN_CONTEXT_CHARS, SCREEN_KEY, get_shared_screen, share_screen
 from builder.ai.session import AISession, page_home
 from builder.ai.test_turns import TurnsTestCase
 from builder.builder.tests.plugin_fixtures import make_installation
@@ -121,12 +122,25 @@ class TestChatHomes(TurnsTestCase):
 
 	def test_the_screen_context_goes_with_the_message_and_the_job(self):
 		session_id, enqueue = self.send(
-			"tidy this", page_home(self.make_page()), screen_context={"entry": "hello-world"}
+			"tidy this", page_home(self.make_page()), screen_context={"canvas_theme": "dark"}
 		)
 
-		self.assertEqual(enqueue.call_args.kwargs["screen_context"], {"entry": "hello-world"})
+		self.assertEqual(enqueue.call_args.kwargs["screen_context"], {"canvas_theme": "dark"})
 		self.assertEqual(
-			AISession.latest_turn_metadata(session_id)["screen_context"], {"entry": "hello-world"}
+			AISession.latest_turn_metadata(session_id)["screen_context"], {"canvas_theme": "dark"}
+		)
+
+	def test_the_screen_is_shared_and_attached_blocks_go_to_the_pages_workspace(self):
+		home = page_home(self.make_page())
+		attached = [{"id": "hero", "label": "Hero"}]
+		screen = {"selected_blocks": [{"id": "cta", "label": "Button"}]}
+		session_id, enqueue = self.send("tidy this", home, screen_context=screen, attached_blocks=attached)
+
+		self.assertEqual(enqueue.call_args.kwargs["workspace_args"], {"attached_blocks": attached})
+		self.assertEqual(AISession.latest_turn_metadata(session_id)["attached_blocks"], attached)
+		self.assertEqual(
+			{key: get_shared_screen()[key] for key in ("home", "screen_context")},
+			{"home": home, "screen_context": screen},
 		)
 
 	def test_a_screen_context_over_the_cap_is_refused_before_anything_is_saved(self):
@@ -135,10 +149,21 @@ class TestChatHomes(TurnsTestCase):
 
 		with self.assertRaises(frappe.ValidationError):
 			self.send(
-				"tidy this", page_home(page), screen_context={"body": "x" * api.MAX_SCREEN_CONTEXT_CHARS}
+				"tidy this", page_home(page), screen_context={"canvas_theme": "x" * MAX_SCREEN_CONTEXT_CHARS}
 			)
 
 		self.assertEqual(frappe.db.count(AISession.DOCTYPE), chats)
+
+	def test_a_screen_is_refused_at_a_home_with_no_workspace_or_with_a_key_its_workspace_does_not_take(
+		self,
+	):
+		frappe.cache.delete_value(SCREEN_KEY.format(user=frappe.session.user))
+		page = page_home(self.make_page())
+		for home, screen in (("nowhere:1", {}), (page, {"canvas_theme": "dark", "entry": "hello-world"})):
+			with self.subTest(home=home), self.assertRaises(frappe.ValidationError):
+				share_screen(home, screen)
+
+		self.assertIsNone(get_shared_screen())
 
 	def test_a_home_with_no_workspace_is_refused(self):
 		make_installation("acme/off", enabled=0)

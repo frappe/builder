@@ -3,7 +3,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from builder.ai import llm, locks
+from builder.ai import llm, locks, markup
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
@@ -163,6 +163,20 @@ class TestPageWorkspace(IntegrationTestCase):
 		page = PageContext(runner.workspace)
 		self.assertEqual(page.user_prompt_addon(runner), "")
 
-		runner.workspace.selected_block_ids = ["pchead"]
+		runner.workspace.attached_block_ids = ["pchead"]
 		self.assertIn("ATTACHED BLOCKS", page.user_prompt_addon(runner))
 		self.assertIn("pchead (<h1>)", page.user_prompt_addon(runner))
+
+	def test_a_block_selected_on_the_canvas_is_told_and_does_not_limit_the_request(self):
+		runner = self.opened()
+		page = PageContext(runner.workspace)
+		runner.workspace.selected_blocks = [
+			{"id": "pchead", "label": "Welcome"},
+			{"id": "unsaved", "label": "New"},
+		]
+
+		ref = markup.short_refs(runner.workspace.root)["pchead"]
+		self.assertIn(f"Selected on the canvas: @{ref} (Welcome).", page.text(runner))
+		self.assertEqual(page.user_prompt_addon(runner), "")
+		runner.workspace.attached_block_ids = ["pchead"]
+		self.assertEqual(page.selection_text(), "")

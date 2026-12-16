@@ -17,6 +17,7 @@ import useCanvasStore from "@/stores/canvasStore";
 import usePageStore from "@/stores/pageStore";
 import { confirm, getErrorMessage } from "@/utils/helpers";
 import { registerCustomFont } from "@/utils/fontManager";
+import { blockLabel, getScreenContext } from "@/utils/sharedScreen";
 import { useBuilderToken } from "@/utils/useBuilderToken";
 import { until, useLocalStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
@@ -185,7 +186,7 @@ export class AIChatController {
 		for (const block of this.attachableBlocks.value) {
 			this.attachedBlocks.value.push({
 				id: block.blockId,
-				label: block.getBlockDescription?.() || block.blockName || block.element || "block",
+				label: blockLabel(block),
 			});
 		}
 	};
@@ -249,12 +250,10 @@ export class AIChatController {
 	);
 
 	/** `onPage`: the chat is on the page open in the editor, and edits its canvas.
-	 * Off the editor, `panelHome` gives the chat's home and `screenContext` what the
-	 * user's screen shows, for Bob. */
+	 * Off the editor, `panelHome` gives the chat's home. */
 	constructor(
 		readonly onPage: boolean,
 		private readonly panelHome: () => string = () => "dashboard",
-		private readonly screenContext?: () => Record<string, unknown> | undefined,
 	) {
 		this.dispatcher = new ToolDispatcher(this.pageStore, this.pageCanvas);
 
@@ -1031,22 +1030,16 @@ export class AIChatController {
 		const userText = this.prompt.value.trim();
 		this.prompt.value = "";
 
-		// Only explicitly attached blocks travel with the message.
-		const selectedBlocks = this.attachedBlocks.value.map((b) => ({ id: b.id, label: b.label }));
+		// the blocks the request is about: a block selected on the canvas is not attached until the user says so
+		const attachedBlocks = this.attachedBlocks.value.map((b) => ({ id: b.id, label: b.label }));
 		this.attachedBlocks.value = [];
-		// what the user's screen shows: the editor's selection and theme, or the panel's own
-		const screen = {
-			...this.screenContext?.(),
-			...(selectedBlocks.length ? { selected_blocks: selectedBlocks } : {}),
-			...(this.onPage ? { canvas_theme: this.builderStore.canvasDarkMode ? "dark" : "light" } : {}),
-		};
-		const screenContext = Object.keys(screen).length ? screen : undefined;
+		const screenContext = getScreenContext(home);
 		const { images, documents } = this.attachments.take();
 
 		const displayText = this.pendingDisplayText;
 		this.pendingDisplayText = null;
 
-		const contextMeta: Record<string, any> = {};
+		const contextMeta: Record<string, any> = { attached_blocks: attachedBlocks };
 		if (screenContext) contextMeta.screen_context = screenContext;
 		if (images.length) contextMeta.attachedImages = sentImages(images);
 		if (documents.length) contextMeta.attachedDocuments = sentDocuments(documents);
@@ -1077,6 +1070,7 @@ export class AIChatController {
 					prompt: userText,
 					home,
 					...(screenContext ? { screen_context: screenContext } : {}),
+					...(attachedBlocks.length ? { attached_blocks: attachedBlocks } : {}),
 					model: this.selectedModel.value,
 					session_id: sessionId,
 					...(images.length ? { images } : {}),

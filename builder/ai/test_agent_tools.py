@@ -21,7 +21,7 @@ from builder.builder.tests.hosting_hooks import hosting_hooks, no_say, page_tool
 def offered(**hooks) -> set[str]:
 	"""The tools a turn on a page is offered: the page workspace's, with its page tools."""
 	with hosting_hooks(**hooks):
-		return set(build_default_registry(page_tools=True).names())
+		return set(build_default_registry().names())
 
 
 class TestAgentToolsHook(IntegrationTestCase):
@@ -40,7 +40,7 @@ class TestAgentToolsHook(IntegrationTestCase):
 
 	def test_the_model_is_sent_only_the_allowed_tools(self):
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
-			registry = build_default_registry(page_tools=True)
+			registry = build_default_registry()
 
 		self.assertEqual(
 			{schema["function"]["name"] for schema in registry.schemas()}, {"read_page", "edit_page"}

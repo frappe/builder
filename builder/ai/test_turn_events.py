@@ -7,7 +7,8 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from builder.ai import llm
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.loop import AgentRunner, CancelledError
-from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.registry import build_default_registry
 from builder.ai.api import get_ai_session
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
@@ -213,7 +214,7 @@ class TestLiveTurn(UnitTestCase):
 
 class TestStepLabels(IntegrationTestCase):
 	def test_every_tool_the_loop_runs_as_a_step_has_a_line_in_the_users_words(self):
-		registry = build_page_registry()
+		registry = build_default_registry()
 		as_steps = [registry.get(name) for name in registry.names()]
 		as_steps = [t for t in as_steps if t.side == "server"]
 
@@ -225,7 +226,7 @@ class TestStepLabels(IntegrationTestCase):
 		open_page = make_page("Landing", f"sl-landing-{tag}", [])
 		other = make_page("Contact", f"sl-contact-{tag}", [])
 		ctx = SimpleNamespace(workspace=SimpleNamespace(page_id=open_page))
-		read_page = build_page_registry().get("read_page")
+		read_page = build_default_registry().get("read_page")
 
 		lines = {
 			repr(args): read_page.step_labels(ctx, args)[1]

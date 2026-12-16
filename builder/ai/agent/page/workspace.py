@@ -12,9 +12,8 @@ from builder.ai import locks
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.page.summary import describe_changes
 from builder.ai.agent.page_changes import PageChanges, page_row
-from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
-from builder.ai.agent.workspace import Card, TurnBlocked, Workspace
+from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked
 from builder.ai.session import page_home, page_of
 from builder.ai.snapshots import capture_page_state, save_revert_snapshot
 
@@ -45,15 +44,9 @@ NO_PAGE = (
 )
 
 
-def build_page_registry() -> ToolRegistry:
-	"""The shared tools and the page tools: every tool Builder has."""
-	return build_default_registry(page_tools=True)
-
-
-class PageWorkspace(Workspace):
-	# The screen_context keys this workspace's own providers tell in words, so the screen's JSON
-	# leaves them out. The editor's are told by the page context. A subclass adds its own.
-	explained_screen: tuple[str, ...] = ("selected_blocks", "canvas_theme")
+class PageWorkspace(AgentWorkspace):
+	# The editor's, told by the page context. A subclass adds its own and a provider that tells them.
+	screen_keys = ("selected_blocks", "canvas_theme")
 
 	def __init__(
 		self,
@@ -61,12 +54,13 @@ class PageWorkspace(Workspace):
 		screen_context: dict | None = None,
 		page_id: str | None = None,
 		next_builds: list[dict] | None = None,
+		attached_blocks: list[dict] | None = None,
 	):
 		super().__init__(home, screen_context)
+		# The blocks the user attached to the message, which it is about.
+		self.attached_block_ids: list[str] = [block["id"] for block in attached_blocks or []]
 		# The editor's part of the screen, which the page context tells in its own words.
-		self.selected_block_ids: list[str] = [
-			block["id"] for block in self.screen_context.get("selected_blocks") or []
-		]
+		self.selected_blocks: list[dict] = self.screen_context.get("selected_blocks") or []
 		theme = self.screen_context.get("canvas_theme")
 		self.canvas_theme = theme if theme in ("light", "dark") else None
 		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
@@ -108,11 +102,18 @@ class PageWorkspace(Workspace):
 		# or write it, so edits made this turn are visible to later rounds.
 		self.tree: WorkingTree | None = None
 		self.lock: tuple[str, str] | None = None
-		# The page's state before the turn, not yet snapshotted, and the snapshot doc
-		# once the turn changes the page.
-		self.pending_state: dict | None = None
+		# The page's state before the turn, and the snapshot doc of it once the turn
+		# changes the page.
+		self.pre_turn_state: dict | None = None
 		self.revert_snapshot: str | None = None
 		# Client ops a server tool queued mid-handler (extract_component's new page tree).
+
+	@property
+	def focus_block_ids(self) -> list[str]:
+		"""The blocks a page too large to show whole shows in full: the attached ones, then the selected ones."""
+		return list(
+			dict.fromkeys([*self.attached_block_ids, *(block["id"] for block in self.selected_blocks)])
+		)
 
 	@property
 	def off_screen(self) -> bool:
@@ -120,21 +121,9 @@ class PageWorkspace(Workspace):
 
 	@property
 	def context_providers(self) -> tuple:
-		from builder.ai.agent.context import AgentContext, ScreenContext
 		from builder.ai.agent.page.context import PageContext
 
-		rest = {key: value for key, value in self.screen_context.items() if key not in self.explained_screen}
-		return (PageContext(self), ScreenContext(rest), AgentContext(self.page_id))
-
-	@property
-	def system_prompt(self) -> str:
-		from builder.ai.prompts import Prompts
-
-		return Prompts.AGENT_SYSTEM
-
-	@property
-	def tools(self) -> ToolRegistry:
-		return build_page_registry()
+		return (PageContext(self),)
 
 	@property
 	def event_tags(self) -> dict:
@@ -169,7 +158,7 @@ class PageWorkspace(Workspace):
 			raise TurnBlocked("Another AI request is still working on this page. Try again in a moment.")
 		self.lock = (key, token)
 		self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
-		self.pending_state = capture_page_state(self.page_id)
+		self.pre_turn_state = capture_page_state(self.page_id)
 
 	def new_page_skill(self, turn: "ToolContext") -> str:
 		"""The build guide, when the working page is empty."""
@@ -180,7 +169,7 @@ class PageWorkspace(Workspace):
 	def take(self, turn: "ToolContext", page_id: str) -> str:
 		"""Take a page as the working page of a turn off the editor, and return what the model
 		reads about it. A turn keeps one Revert snapshot, so it takes one page."""
-		from builder.ai.agent.context import AgentContext
+		from builder.ai.agent.context import GuideContext
 		from builder.ai.agent.page.context import PageContext
 
 		if self.page_id == page_id:
@@ -196,7 +185,7 @@ class PageWorkspace(Workspace):
 		# the page's own tools work from here on
 		for name in PAGE_CHANGING_TOOLS:
 			turn.held_back.pop(name, None)
-		parts = (PageContext(self).text(turn), AgentContext(page_id).text(turn))
+		parts = (PageContext(self).text(turn), GuideContext(page_id).text(turn))
 		return "\n\n".join(part for part in parts if part)
 
 	def close(self, turn: "AgentRunner") -> None:
@@ -215,12 +204,20 @@ class PageWorkspace(Workspace):
 	def ensure_revert_snapshot(self) -> None:
 		"""Snapshot the page's pre-turn state the first time the turn changes it, before
 		the change lands, so even a cancelled multi-round edit stays revertable. One
-		snapshot per turn."""
-		if self.pending_state is None:
+		snapshot per turn, taken again if a rollback took it."""
+		if self.pre_turn_state is None or self.has_revert_snapshot:
 			return
-		state, self.pending_state = self.pending_state, None
-		if snapshot := save_revert_snapshot(self.page_id, state):
-			self.revert_snapshot = snapshot
+		self.revert_snapshot = save_revert_snapshot(self.page_id, self.pre_turn_state)
+		if not self.revert_snapshot:
+			# A snapshot that can't be saved isn't tried again on every change: on Postgres
+			# its failure aborts the transaction, which would fail each of them too.
+			self.pre_turn_state = None
+
+	@property
+	def has_revert_snapshot(self) -> bool:
+		"""A rollback, a failed tool's savepoint or a failed turn's, takes the snapshot it made
+		with it."""
+		return bool(self.revert_snapshot and frappe.db.exists("Builder Snapshot", self.revert_snapshot))
 
 	def edit(self, turn: "ToolContext", script: str) -> str:
 		"""Run an edit_page script on the tree, the source of truth. The block ops it
@@ -249,11 +246,12 @@ class PageWorkspace(Workspace):
 		self.emit_to_canvas(turn, "tool_batch", operations=[op])
 
 	def publish(self, turn: "ToolContext", ops: list[dict]) -> None:
-		"""Save the draft, so a cancel or crash keeps the work so far, then mirror the
-		applied ops to the canvas."""
+		"""Save the draft, so a cancel or crash keeps the work so far, then mirror applied ops
+		to the canvas. Saved first: a tool that fails rolls back to its savepoint, which keeps
+		the events waiting for the round's commit, so the canvas would get an unsaved edit,
+		and a draft the hosting app refuses raises here and never reaches the canvas."""
 		if not ops:
 			return
-		# saved before it is mirrored: a draft the hosting app refuses raises here, and never reaches the canvas
 		self.save_draft()
 		# after_commit: an op can name a doc this round created (a component extract), which
 		# the canvas would fetch before the round's commit and cache as missing
@@ -300,13 +298,8 @@ class PageWorkspace(Workspace):
 		and the snapshot that Revert restores."""
 		metadata = {"pageMarks": {self.page_id: self.saved_mark}} if self.tree else {}
 		# Revert restores onto the open canvas, and a page built off screen isn't on it.
-		# A chat goes on across pages, and a snapshot only restores onto its own. A failed
-		# round's rollback takes the snapshot it made with it.
-		if (
-			self.revert_snapshot
-			and not self.build_page
-			and frappe.db.exists("Builder Snapshot", self.revert_snapshot)
-		):
+		# A chat goes on across pages, and a snapshot only restores onto its own.
+		if not self.build_page and self.has_revert_snapshot:
 			metadata.update(revertSnapshot=self.revert_snapshot, pageId=self.page_id)
 		if self.page_id and not self.open_page_id and not self.build_page:
 			# the next turn off the editor starts with no page again, and is told of this one
@@ -321,8 +314,18 @@ class PageWorkspace(Workspace):
 		return markup.page_mark(page_writer.load_page_root(self.page_id))
 
 	def save_draft(self) -> None:
-		"""Saved after every applied round, so a cancel or crash keeps the work done so far."""
+		"""Saved after every applied round, so a cancel or crash keeps the work done so far.
+		A save that fails puts the tree back as last saved, so the failed change doesn't ride
+		along with the next save."""
 		from builder.ai import page_writer
 
-		if self.root:
+		if not self.root:
+			return
+		frappe.db.savepoint("save_draft")
+		try:
 			page_writer.save_draft_blocks(self.page_id, self.root)
+		except Exception:
+			# a failed query aborts a Postgres transaction: nothing can be read until this rollback
+			frappe.db.rollback(save_point="save_draft")
+			self.tree = WorkingTree(page_writer.load_page_root(self.page_id))
+			raise

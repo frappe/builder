@@ -5,7 +5,6 @@ everything (generation, editing, scripts, clarification). The remaining
 endpoints are flow-agnostic session/model helpers.
 """
 
-import json
 import logging
 import math
 
@@ -23,15 +22,13 @@ from builder.ai.host_policy import check_prompt
 from builder.ai.llm import Effort, resolve_api_key, route, settings_api_key
 from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
 from builder.ai.presets import get_site_ai_key
+from builder.ai.screen import save_screen
 from builder.ai.session import AISession, page_home, page_of
 from builder.ai.turns import TurnQueue
 from builder.utils import has_page_write
 
 logger = frappe.logger("builder.ai.api")
 logger.setLevel(logging.INFO)
-
-# The chat panel's screen context goes into the context of every turn of the chat.
-MAX_SCREEN_CONTEXT_CHARS = 4000
 
 
 @frappe.whitelist()
@@ -46,22 +43,19 @@ def run(
 	effort: str | None = None,
 	screen_context: dict | None = None,
 	documents: list | None = None,
+	attached_blocks: list | None = None,
 ):
 	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
-	"page:<id>" in the editor, "dashboard" or a plugin's home. `screen_context` is what the panel
-	says about the user's screen, for the home's workspace.
+	"page:<id>" in the editor, "dashboard" or a plugin's home. `screen_context` is what the user's
+	screen shows (builder.ai.screen), in the keys the home's workspace takes. `attached_blocks` are the blocks of the
+	open page the user attached to this message, which it is about.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
 	accepted ops to the canvas.
 	"""
 	logger.info(f"run: home={home}, model={model}, session_id={session_id}")
 	get_workspace_class(home)
-	if screen_context and len(json.dumps(screen_context)) > MAX_SCREEN_CONTEXT_CHARS:
-		frappe.throw(
-			_("The chat panel's screen context is too large. Keep it under {0} characters of JSON.").format(
-				MAX_SCREEN_CONTEXT_CHARS
-			)
-		)
+	save_screen(home, screen_context or {})
 	page_id = page_of(home)
 
 	attached = TurnImages.from_request(images)
@@ -108,6 +102,8 @@ def run(
 			msg_meta["page"] = page_row(page_id)
 		if screen_context:
 			msg_meta["screen_context"] = screen_context
+		# the chat tells a message by it from one sent while these blocks were in the screen context
+		msg_meta["attached_blocks"] = attached_blocks or []
 		if thinking.level:
 			msg_meta["effort"] = thinking.level
 		if attached:
@@ -132,6 +128,8 @@ def run(
 		user=frappe.session.user,
 		home=home,
 		screen_context=screen_context,
+		# only the editor attaches blocks, and only a page's workspace takes them
+		**({"workspace_args": {"attached_blocks": attached_blocks}} if attached_blocks else {}),
 		session_id=session_id,
 		images=attached.payload(),
 		effort=thinking.level,
@@ -318,6 +316,8 @@ def continue_session(
 		resolved_model = ModelRegistry.get_default(model or "openrouter")
 		turn = AISession.latest_turn_metadata(session_id)
 		thinking = turn_effort(turn.get("effort"), resolved_model)
+		if attached := turn.get("attached_blocks"):
+			workspace_args = {"attached_blocks": attached, **(workspace_args or {})}
 		# A job that can't find its key fails out of sight, so check before queueing it.
 		ensure_allowance_left(resolve_api_key(resolved_model))
 		if turn_ticket:
