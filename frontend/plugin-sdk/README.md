@@ -70,6 +70,7 @@ export default {
 | `lucideIcon(name)`                                                                              | Any lucide icon, as a component for an `icon` field                                |
 | `insertBlock(options)`, `startBlockDrag(event, options)`                                        | Put a new block on the page, on click or by dragging it onto the canvas            |
 | `AIChatPanel`                                                                                   | Bob's chat panel, for a plugin's own view. See [The chat panel](#the-chat-panel)   |
+| `sharePluginScreen(screenContext, home?)`                                                       | Tell Bob and agents outside Builder what the view shows. See [What the user's screen shows](#what-the-users-screen-shows) |
 | `StylePropertyControl`, `AttributePropertyControl`, `BasePropertyControl`                       | The controls of the property panel, for a plugin's section                     |
 | `OptionToggle`, `ColorInput`, `RangeInput`                                                      | The widgets those controls draw instead of a text input                            |
 
@@ -88,7 +89,6 @@ The `context` gives:
 ```vue
 <AIChatPanel
 	home="blog"
-	:screen-context="() => ({ entry: entry.name })"
 	:suggestions="[{ label: 'List the drafts', prompt: 'List the drafts.' }]">
 	<template #actions>
 		<Button variant="ghost" size="sm" icon="lucide-x" tooltip="Close" @click="isOpen = false" />
@@ -99,7 +99,6 @@ The `context` gives:
 | Prop or slot  | What it gives                                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
 | `home`        | Which of the plugin's places the chat lives at. The panel opens the last chat of this home. Default: the plugin's one home |
-| `screenContext` | A function that returns what the user's screen shows. The panel sends it with each message. A screen context over 4,000 characters of JSON is refused. |
 | `suggestions` | What an empty chat offers. A click puts the suggestion's `prompt` in the composer.                     |
 | `placeholder` | The composer's placeholder                                                                             |
 | `#actions`    | Buttons at the end of the panel's header                                                               |
@@ -112,9 +111,33 @@ A chat's home starts with the plugin's name. Builder adds it, because it knows w
 
 The user's chats are global: the panel lists all of them, wherever they live. A chat lives at one home, and moves to the home where the user goes on with it. Builder's own homes are `page:<page id>` and `dashboard`.
 
+#### What the user's screen shows
+
+Call `sharePluginScreen` in the setup of the view, with a function that returns what the view shows. Give `home` when the view is at one of the plugin's homes, as the panel's `home` prop does:
+
+```ts
+import { sharePluginScreen } from "builder";
+
+sharePluginScreen(() => ({ entry: entry.value?.name }), "blog");
+```
+
+Bob's chat sends the screen with each message. The tab also sends it to Builder one second after it changes, and when the tab gets the focus, so that agents outside Builder can read it.
+
+The screen is a dict of keys that the workspace of the plugin's app takes, in its `screen_keys`. Builder refuses a screen with any other key, or over 4,000 characters of JSON, when it arrives. A plugin without a workspace of its own takes no keys.
+
 #### What Bob gets at the plugin's home
 
-Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. He gets the `screenContext` as JSON, without the keys that the open workspace tells in words. A `PageWorkspace` names those keys in `explained_screen`.
+Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. The open workspace tells him its `screen_keys` in words, with a context provider of its own:
+
+```python
+class NotesWorkspace(PageWorkspace):
+	screen_keys = (*PageWorkspace.screen_keys, "entry")
+
+	@property
+	def context_providers(self):
+		entry = self.screen_context.get("entry")
+		return (EntryScreen(entry), *super().context_providers)
+```
 
 An app gives Bob one workspace, through the `builder_agent_workspace` hook in its `hooks.py`:
 
@@ -122,12 +145,16 @@ An app gives Bob one workspace, through the `builder_agent_workspace` hook in it
 builder_agent_workspace = "acme_notes.bob.NotesWorkspace"
 ```
 
-The workspace is a subclass of `builder.ai.agent.workspace.Workspace`. To keep the page tools, subclass `builder.ai.agent.page.workspace.PageWorkspace`. It works at two levels:
+The workspace is a subclass of `builder.ai.agent.workspace.AgentWorkspace`. It works at two levels:
 
 | Level | When | Members |
 | --- | --- | --- |
-| Installed | In every turn, at every home, while the app is installed | `get_app_tools()`: the app's tools. `get_app_context(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a chat without a page |
-| Open | While a chat is at one of the homes of the app's plugin | `system_prompt`, `tools`, `context_providers`, such as the panel's `screenContext` in words, `open`, `close` and `reply`. Start `tools` and `context_providers` from `super()`: it holds every installed workspace's tools and context |
+| The app | In every turn, at every home, while the app is installed. An agent outside Builder gets these too | `get_tools()`: the app's tools. `get_guide(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a turn without a page. Both are class methods |
+| The app's home | While a chat is at one of the homes of the app's plugin | `screen_keys` and `context_providers`: the keys of the screen it takes, and what Bob reads about the home, such as those keys in words. `open`, `reply` and `close`: how a turn there starts and ends |
+
+Bob has one system prompt, and the same tools at every home: Builder's, then every installed app's, in the order of the installed apps. His context starts with the home's `context_providers`, then every app's guide. A workspace changes none of these, so a chat keeps its prompt cache when it moves from one home to another.
+
+A workspace that opens at a chat home must be a subclass of `builder.ai.agent.page.workspace.PageWorkspace`. Every turn has Builder's page tools, and they work on its working page. An app without a plugin home can subclass `AgentWorkspace` and give only tools and a guide.
 
 Builder finds the app of a plugin from the plugin's row, or from the app's manifests for a plugin in development.
 

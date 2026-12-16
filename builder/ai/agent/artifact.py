@@ -351,6 +351,10 @@ def generate_page_markup(ctx: "ToolContext", args: dict, step: dict) -> list[dic
 
 	from builder.ai import page_writer
 
+	# The stream kept the job's transaction, and its REPEATABLE READ snapshot, open for
+	# minutes, and on Postgres a page another request changed meanwhile can't be saved on
+	# it (a serialization error). Commit, which keeps the round's work so far, for a fresh one.
+	ctx.checkpoint()
 	errors: list[str] = []
 	root, data_script = page_writer.persist_page(ctx.workspace.page_id, text, errors)
 	ctx.workspace.generation_errors = errors

@@ -84,9 +84,7 @@ def run_read_page(ctx: "ToolContext", args: dict) -> str:
 		)
 	if page_id == ctx.workspace.page_id:
 		parts = [
-			render_page_context(
-				ctx.workspace.root, ctx.workspace.selected_block_ids, ctx.workspace.style_sets
-			),
+			render_page_context(ctx.workspace.root, ctx.workspace.focus_block_ids, ctx.workspace.style_sets),
 			render_scripts(page_id),
 			ctx.workspace.new_page_skill(ctx),
 		]
@@ -583,4 +581,3 @@ read_page = Tool(
 )
 
 TOOLS = [read_page]
-PAGE_TOOLS = TOOLS

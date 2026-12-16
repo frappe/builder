@@ -4,8 +4,9 @@ from unittest.mock import patch
 from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
-from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
-from builder.ai.agent.workspace import Workspace
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.session import page_home
 
 
@@ -16,7 +17,7 @@ def turn(model="openrouter/test-model", page_id="page-x"):
 
 
 def offered(ctx, skills=("forms-and-data",)):
-	registry = build_page_registry()
+	registry = build_default_registry()
 	return {s["function"]["name"] for s in registry.schemas(set(skills), registry.unavailable(ctx))}
 
 
@@ -46,7 +47,7 @@ class TestToolAvailability(UnitTestCase):
 		self.assertNotIn("work_on_page", offered(turn()))
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
 		runner.tool_context.unavailable_tools = frozenset({"research"})
 
 		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}})
@@ -58,7 +59,7 @@ class TestCachedToolOrder(UnitTestCase):
 	def test_a_page_turn_offers_the_tools_in_the_order_the_cache_holds(self):
 		# the schemas open the prompt the provider caches, so a new order misses it
 		with patch("frappe.get_hooks", return_value=[]):
-			names = build_page_registry().names()
+			names = build_default_registry().names()
 
 		self.assertEqual(names, CACHED_ORDER)
 
@@ -109,12 +110,12 @@ class TestAppTools(UnitTestCase):
 
 	def test_an_installed_workspace_gives_bob_its_tools(self):
 		from builder.ai.agent import registry
-		from builder.ai.agent.workspace import Workspace
+		from builder.ai.agent.workspace import AgentWorkspace
 
 		tool = registry.Tool(name="app_tool", side="server", description="d", parameters={}, handler=print)
 
-		class AppWorkspace(Workspace):
-			get_app_tools = staticmethod(lambda: [tool])
+		class AppWorkspace(AgentWorkspace):
+			get_tools = staticmethod(lambda: [tool])
 
 		with patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=[AppWorkspace]):
 			built = registry.build_default_registry()

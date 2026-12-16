@@ -3,17 +3,17 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
-from builder.ai.agent.context import AgentContext, ContextProvider
+from builder.ai.agent.context import ContextProvider, GuideContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
-from builder.ai.agent.page.workspace import PageWorkspace, build_page_registry
-from builder.ai.agent.registry import ToolRegistry
+from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
-from builder.ai.agent.workspace import Workspace
+from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.session import page_home
 
 
-def get_app_context(page_id):
+def get_guide(page_id):
 	return f"Instructions for {page_id}"
 
 
@@ -23,40 +23,41 @@ def get_no_context(page_id):
 
 def hooks(hook, *args, **kwargs):
 	if hook == "builder_agent_context":
-		return [f"{__name__}.get_app_context", f"{__name__}.get_no_context"]
+		return [f"{__name__}.get_guide", f"{__name__}.get_no_context"]
 	return []
 
 
-class AppWorkspace(Workspace):
+class AppWorkspace(AgentWorkspace):
 	@classmethod
-	def get_app_context(cls, page_id):
+	def get_guide(cls, page_id):
 		return f"Context for {page_id}"
 
 
 class TestAgentContext(UnitTestCase):
-	def test_every_installed_workspace_gives_its_context_after_the_hooks(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("dashboard"))
+	def test_every_installed_workspace_gives_its_guide_after_the_hooks(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("dashboard"))
 		with (
 			patch("frappe.get_hooks", side_effect=hooks),
 			patch(
-				"builder.ai.agent.workspace.get_installed_workspaces", return_value=[AppWorkspace, Workspace]
+				"builder.ai.agent.workspace.get_installed_workspaces",
+				return_value=[AppWorkspace, AgentWorkspace],
 			),
 		):
 			self.assertEqual(
-				AgentContext("page-x").text(runner), "Instructions for page-x\n\nContext for page-x"
+				GuideContext("page-x").text(runner), "Instructions for page-x\n\nContext for page-x"
 			)
 
-	def test_apps_add_instructions_for_the_open_page(self):
+	def test_the_turn_adds_the_apps_guides_for_its_page_after_the_homes_context(self):
 		workspace = PageWorkspace(page_home("page-x"))
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
-		provider = next(p for p in workspace.context_providers if isinstance(p, AgentContext))
+		provider = runner.context_providers[len(workspace.context_providers)]
 		with patch("frappe.get_hooks", side_effect=hooks):
 			self.assertEqual(provider.text(runner), "Instructions for page-x")
 
 	def test_a_dashboard_chat_asks_apps_with_no_page(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
 		with patch("frappe.get_hooks", side_effect=hooks):
-			self.assertEqual(AgentContext().text(runner), "Instructions for None")
+			self.assertEqual(GuideContext().text(runner), "Instructions for None")
 
 
 class Fixed(ContextProvider):
@@ -69,7 +70,7 @@ class Fixed(ContextProvider):
 
 class TestContextProviders(UnitTestCase):
 	def test_the_context_joins_each_providers_text_in_order(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=Workspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
 		runner.loop_model = "m"
 		runner.context_providers = (Fixed("first"), Fixed(""), Fixed("second"))
 
@@ -121,7 +122,7 @@ class TestHomePageNudge(IntegrationTestCase):
 		self.assertEqual(self.nudge(), "")
 
 	def test_a_registry_without_set_home_page_gets_none(self):
-		default = build_page_registry()
+		default = build_default_registry()
 		registry = ToolRegistry()
 		registry.extend([default.get(name) for name in default.names() if name != "set_home_page"])
 

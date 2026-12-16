@@ -158,4 +158,3 @@ generate_page = Tool(
 )
 
 TOOLS = [generate_page]
-PAGE_TOOLS = TOOLS
