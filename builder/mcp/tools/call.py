@@ -54,7 +54,7 @@ def refusals_as_errors(function):
 def run(offered: OfferedTool, arguments: dict) -> dict:
 	if problem := argument_problem(offered.input_schema, arguments):
 		return {"error": problem}
-	if not offered.works_on_page:
+	if not offered.tool.on_page:
 		return run_off_page(offered.tool, arguments)
 	page_id, why = resolve_page_reference(arguments["page"])
 	if not page_id:

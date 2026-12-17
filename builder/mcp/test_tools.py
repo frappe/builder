@@ -1,6 +1,7 @@
 """Bob's tools over MCP (builder.mcp.tools). Each call is a request of its own, so nothing but the page, the
 lock and the style sets may carry over from one to the next. A change names the page version it was written for."""
 
+from dataclasses import replace
 from unittest.mock import patch
 
 import frappe
@@ -254,11 +255,25 @@ class TestDefinitions(IntegrationTestCase):
 
 	def test_a_host_that_asks_the_user_gets_the_tools_that_ask_first(self):
 		asking = {d["name"]: d for d in tools.definitions(asks_user=True)}
-		self.assertEqual(set(asking) - {d["name"] for d in tools.definitions()}, set(catalog.APPROVAL_TOOLS))
-		for name, on_page in catalog.APPROVAL_TOOLS.items():
-			with self.subTest(tool=name):
-				self.assertTrue(build_default_registry().get(name).needs_approval)
-				self.assertEqual("page" in asking[name]["inputSchema"]["required"], on_page)
+		asked_first = {
+			"set_home_page",
+			"edit_global_settings",
+			"create_doctype",
+			"seed_sample_data",
+			"connect_form",
+		}
+		self.assertEqual(set(asking) - {d["name"] for d in tools.definitions()}, asked_first)
+		self.assertEqual(
+			{name for name in asked_first if "page" in asking[name]["inputSchema"]["required"]},
+			{"connect_form"},
+		)
+
+	def test_on_page_stays_out_of_bobs_schemas(self):
+		# they open the prompt the provider caches
+		registry = build_default_registry()
+		for tool in map(registry.get, registry.names()):
+			with self.subTest(tool=tool.name):
+				self.assertEqual(replace(tool, on_page=not tool.on_page).schema(), tool.schema())
 
 	def test_every_guide_is_there(self):
 		for name in tools.pages.GUIDES:

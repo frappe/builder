@@ -21,6 +21,9 @@ class NotesWorkspace(PageWorkspace):
 	@classmethod
 	def get_tools(cls) -> list[Tool]:
 		return [
+			notes_tool(
+				"notes_pin", handler=lambda ctx, args: f"Pinned on {ctx.workspace.page_id}", on_page=True
+			),
 			notes_tool("notes_list", handler=lambda ctx, args: "2 notes", reads_only=True),
 			# waits for the user in the chat
 			notes_tool("notes_ask", "terminal", handler=lambda ctx, args: "Asked"),
@@ -59,6 +62,14 @@ class TestAppTools(IntegrationTestCase):
 		self.assertEqual(CLEARED, [])
 		self.assertEqual(tools.apply("notes_clear", proposal["args"])["text"], "Cleared")
 		self.assertEqual(CLEARED, [{"all": 1}])
+
+	def test_an_apps_tool_that_works_on_a_page_names_its_page(self):
+		listed = {listed["name"]: listed for listed in tools.definitions()}
+		self.assertEqual(listed["notes_pin"]["inputSchema"]["required"], ["page"])
+		page_id = make_page("Pinned", "mcp-notes-pin", [heading("mcpnotes02", "Hello")])
+		self.assertIn(
+			f"Pinned on {page_id}\n\nPage version: ", tools.run("notes_pin", {"page": page_id})["text"]
+		)
 
 	def test_the_apps_guides_come_with_read_guide_and_with_a_page_read(self):
 		self.assertIn("Notes guide for the site.", tools.run("read_guide", {"name": "apps"})["text"])

@@ -345,6 +345,7 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 
 preview_page = Tool(
 	name="preview_page",
+	on_page=True,
 	reads_only=True,
 	label=("Checking how it looks", "Checked how it looks"),
 	side="server",

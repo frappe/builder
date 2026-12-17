@@ -127,6 +127,8 @@ class Tool:
 	# Only reads. A read is not work the reply may claim, and a round with one goes on, so
 	# the model sees what it read before the turn ends.
 	reads_only: bool = False
+	# Works on the turn's working page. An agent outside a chat names that page with `page`.
+	on_page: bool = False
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs

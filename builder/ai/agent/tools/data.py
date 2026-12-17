@@ -568,6 +568,7 @@ get_document_tool = Tool(
 
 write_page_data_script_tool = Tool(
 	name="write_page_data_script",
+	on_page=True,
 	label=("Connecting the page to data", "Connected the page to data"),
 	skill="forms-and-data",
 	side="server",

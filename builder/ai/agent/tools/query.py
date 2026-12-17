@@ -545,6 +545,7 @@ def describe_read_page(ctx, args: dict) -> tuple[str, str]:
 
 read_page = Tool(
 	name="read_page",
+	on_page=True,
 	reads_only=True,
 	describe=describe_read_page,
 	side="server",

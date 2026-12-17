@@ -7,8 +7,10 @@ from builder.ai.agent.registry import Tool, build_default_registry
 from builder.ai.agent.workspace import get_installed_workspaces
 from builder.mcp.tools import pages, screen
 
-SITE_TOOLS = ("query_records", "set_design_token")
-PAGE_TOOLS = (
+# Bob's tools that work in one call. The ones that ask the user first come only with asks_user.
+BOB_TOOLS = (
+	"query_records",
+	"set_design_token",
 	"read_page",
 	"edit_page",
 	"preview_page",
@@ -19,15 +21,12 @@ PAGE_TOOLS = (
 	"detach_page_script",
 	"set_page_settings",
 	"publish_page",
+	"set_home_page",
+	"edit_global_settings",
+	"create_doctype",
+	"seed_sample_data",
+	"connect_form",
 )
-# The tools Bob asks the user about first, and whether each works on a page.
-APPROVAL_TOOLS = {
-	"set_home_page": False,
-	"edit_global_settings": False,
-	"create_doctype": False,
-	"seed_sample_data": False,
-	"connect_form": True,
-}
 # Arguments of a chat turn: its reply, and the pages it names beside the open one.
 TURN_ARGUMENTS = ("reply", "page_id", "pages")
 PAGE_ARGUMENT = {"type": "string", "description": "The page's id, route or title."}
@@ -51,7 +50,6 @@ class OfferedTool:
 	"""A tool as an agent gets it. A tool that works on a page takes the page as `page`."""
 
 	tool: Tool
-	works_on_page: bool
 
 	@property
 	def definition(self) -> dict:
@@ -72,7 +70,7 @@ class OfferedTool:
 		parameters = self.tool.parameters
 		properties = {k: v for k, v in parameters["properties"].items() if k not in TURN_ARGUMENTS}
 		required = parameters.get("required") or []
-		if self.works_on_page:
+		if self.tool.on_page:
 			properties = {"page": PAGE_ARGUMENT, **properties}
 			required = ["page", *required]
 		if self.tool.name in BLOCK_WRITES:
@@ -89,25 +87,23 @@ class OfferedTool:
 def get_offered_tools(asks_user: bool = False) -> dict[str, OfferedTool]:
 	"""Each tool by name, in the order an agent sees them. The tools that ask first come only with asks_user."""
 	registry = build_default_registry()
-	offered = [
-		*(OfferedTool(registry.get(name), False) for name in SITE_TOOLS),
-		*(OfferedTool(registry.get(name), True) for name in PAGE_TOOLS),
-		OfferedTool(pages.read_guide, False),
-		OfferedTool(screen.read_screen, False),
-		OfferedTool(pages.create_page, False),
-		OfferedTool(pages.write_page, True),
-		*(OfferedTool(registry.get(name), on_page) for name, on_page in APPROVAL_TOOLS.items() if asks_user),
-		*(OfferedTool(tool, False) for tool in get_app_tools(asks_user)),
+	tools = [
+		*(registry.get(name) for name in BOB_TOOLS),
+		pages.read_guide,
+		screen.read_screen,
+		pages.create_page,
+		pages.write_page,
+		*get_app_tools(),
 	]
-	return {offered_tool.tool.name: offered_tool for offered_tool in offered}
+	return {tool.name: OfferedTool(tool) for tool in tools if asks_user or not tool.needs_approval}
 
 
-def get_app_tools(asks_user: bool) -> list[Tool]:
-	"""The tools of each installed app's workspace that run on the site, and with asks_user those that ask
-	first. A tool that streams a model's work or waits in the chat has no counterpart here."""
+def get_app_tools() -> list[Tool]:
+	"""The tools of each installed app's workspace that run on the site or ask first. A tool that streams a
+	model's work or waits in the chat has no counterpart here."""
 	return [
 		tool
 		for workspace in get_installed_workspaces()
 		for tool in workspace.get_tools()
-		if (tool.side == "server" and not tool.artifact) or (asks_user and tool.needs_approval)
+		if (tool.side == "server" and not tool.artifact) or tool.needs_approval
 	]

@@ -76,6 +76,7 @@ create_page = Tool(
 
 write_page = Tool(
 	name="write_page",
+	on_page=True,
 	side="server",
 	handler=run_write_page,
 	description=(
