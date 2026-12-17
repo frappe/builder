@@ -14,7 +14,8 @@ from frappe.utils import get_files_path
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.session import page_home
-from builder.ai.snapshots import capture_page_state, save_revert_snapshot
+from builder.ai.snapshots import save_revert_snapshot
+from builder.builder.page_versions import get_page_state
 from builder.builder.tests.hosting_hooks import hosting_hooks, without_save_hooks
 
 KEPT_LIVE = "This AI edit was already published"
@@ -63,7 +64,7 @@ class TestRevertTurn(IntegrationTestCase):
 	def run_turn(self) -> str:
 		"""A turn as Bob's: the pre-turn state saved as it first writes, then a new section, a script it
 		relies on, an edited script and a new data script"""
-		snapshot = save_revert_snapshot(self.page.name, capture_page_state(self.page.name))
+		snapshot = save_revert_snapshot(self.page.name, get_page_state(self.page.name))
 		page = frappe.get_doc("Builder Page", self.page.name)
 		page.draft_blocks = tree("Old", "New section")
 		page.page_data_script = "data.plans = ['new']"

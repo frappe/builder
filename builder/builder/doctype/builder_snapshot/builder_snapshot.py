@@ -22,46 +22,49 @@ class BuilderSnapshot(Document):
 		reference_name: DF.Data
 		snapshot_type: DF.Data | None
 	# end: auto-generated types
-	pass
+
+	def after_delete(self):
+		if self.reference_doctype == "Builder Page":
+			from builder.builder.page_versions import delete_unpinned_versions
+
+			delete_unpinned_versions(frappe.parse_json(self.data))
 
 
-def take_snapshot(
-	reference_doctype,
-	reference_name,
-	fields,
-	label=None,
-	snapshot_type=None,
-	transform=None,
-):
-	"""Capture the current value of `fields` on a document as a snapshot.
-
-	Stores `{fieldname: value}` as JSON in the snapshot's `data` field.
-	Returns the new snapshot's name, or None when the data matches the latest
-	snapshot of the same `snapshot_type`.
-
-	`transform`, if given, is a callable that receives the captured
-	`{fieldname: value}` dict and returns a (possibly rewritten) dict to store.
-	It lets a consuming app post-process the captured values — e.g. pin
-	dependency versions into a JSON field — without this generic layer needing
-	any domain knowledge.
-	"""
-	# lock the row so concurrent calls can't both pass the unchanged check before either inserts
-	frappe.db.get_value(reference_doctype, reference_name, "name", for_update=True)
-	doc = frappe.get_doc(reference_doctype, reference_name)
-	data = {field: doc.get(field) for field in fields}
-	if transform:
-		data = transform(data)
+def take_snapshot(reference_doctype, reference_name, data: dict, label=None, snapshot_type=None):
+	"""Store `data` as a snapshot. Returns None when it matches the latest snapshot of `snapshot_type`.
+	Lock the reference row before reading `data`, so concurrent calls store in turn."""
 	if get_latest_snapshot_data(reference_doctype, reference_name, snapshot_type) == compact_json(data):
 		return None
 	return create_snapshot(reference_doctype, reference_name, data, label, snapshot_type)
 
 
-def create_snapshot(reference_doctype, reference_name, data: dict, label=None, snapshot_type=None):
-	"""Store an already-captured `{fieldname: value}` dict as a snapshot.
+def ensure_snapshot(
+	reference_doctype, reference_name, data: dict, snapshot_type, keep=None, pinned_in=()
+) -> str:
+	"""Return the latest snapshot of `snapshot_type` when it holds `data`, else store a new one.
 
-	Use this when the data was captured earlier (e.g. before a long async operation)
-	rather than read live from the document. `take_snapshot` is the read-live wrapper.
-	"""
+	After it stores a new one, it prunes the older ones beyond `keep` (see `prune_snapshots`)."""
+	latest = frappe.db.get_value(
+		"Builder Snapshot",
+		{
+			"reference_doctype": reference_doctype,
+			"reference_name": reference_name,
+			"snapshot_type": snapshot_type,
+		},
+		["name", "data"],
+		order_by="creation desc",
+		as_dict=True,
+	)
+	if latest and latest.data == compact_json(data):
+		return latest.name
+	name = create_snapshot(reference_doctype, reference_name, data, snapshot_type=snapshot_type)
+	if keep:
+		prune_snapshots(reference_doctype, reference_name, keep, snapshot_type, pinned_in)
+	return name
+
+
+def create_snapshot(reference_doctype, reference_name, data: dict, label=None, snapshot_type=None):
+	"""Store an already-captured `{fieldname: value}` dict as a snapshot."""
 	snapshot = frappe.get_doc(
 		{
 			"doctype": "Builder Snapshot",
@@ -125,11 +128,12 @@ def restore_snapshot(snapshot_name, save=True):
 	return doc
 
 
-def prune_snapshots(reference_doctype, reference_name, keep, snapshot_type=None):
+def prune_snapshots(reference_doctype, reference_name, keep, snapshot_type=None, pinned_in=()):
 	"""Delete the oldest snapshots beyond `keep` for a document.
 
 	Optionally restrict pruning to a single `snapshot_type` so that other types
-	(e.g. manual checkpoints) are never auto-deleted.
+	(e.g. manual checkpoints) are never auto-deleted. `pinned_in` lists the
+	`(doctype, field)` pairs that can hold snapshot names. A snapshot named there stays.
 	"""
 	filters = {"reference_doctype": reference_doctype, "reference_name": reference_name}
 	if snapshot_type:
@@ -139,6 +143,21 @@ def prune_snapshots(reference_doctype, reference_name, keep, snapshot_type=None)
 		filters=filters,
 		order_by="creation desc",
 		pluck="name",
-	)
-	for name in names[keep:]:
-		frappe.delete_doc("Builder Snapshot", name, ignore_permissions=True)
+	)[keep:]
+	pinned = get_pinned_snapshots(names, pinned_in)
+	for name in names:
+		if name not in pinned:
+			frappe.delete_doc("Builder Snapshot", name, ignore_permissions=True)
+
+
+def get_pinned_snapshots(names: list[str], pinned_in) -> set[str]:
+	"""The names in `names` that a value of a `(doctype, field)` pair in `pinned_in` holds."""
+	pinned = set()
+	if not names:
+		return pinned
+	for doctype, field in pinned_in:
+		values = frappe.get_all(
+			doctype, or_filters=[[field, "like", f"%{name}%"] for name in names], pluck=field
+		)
+		pinned.update(name for name in names if any(name in value for value in values if value))
+	return pinned
