@@ -2,7 +2,6 @@ import { __ } from "@/translation";
 import type Block from "@/block";
 import type BuilderCanvas from "@/components/BuilderCanvas.vue";
 import type { IndicatorGeometry } from "@/utils/dropGeometry";
-import { getVersionedDoc } from "@/data/snapshot";
 import { confirm, getBlockCopy, getBlockInstance } from "@/utils/helpers";
 import { toast } from "frappe-ui";
 import { defineStore } from "pinia";
@@ -68,10 +67,6 @@ const useCanvasStore = defineStore("canvasStore", {
 		// Setting versionPreviewBlock flips the canvas to read-only (PageBuilder.vue
 		// watcher), which hibernates history — so swapping the root in/out never touches
 		// the draft's content or undo stack. We just stash the draft root to restore it.
-		async previewVersion(snapshotName: string) {
-			const doc = await getVersionedDoc(snapshotName);
-			this.previewVersionBlocks((doc?.draft_blocks || doc?.blocks) as string, snapshotName);
-		},
 		// preview raw blocks JSON under a preview key (e.g. the live published version)
 		previewVersionBlocks(blocksJSON: string, previewName: string) {
 			const blocks = JSON.parse(blocksJSON || "[]");

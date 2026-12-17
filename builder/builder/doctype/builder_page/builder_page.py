@@ -495,6 +495,13 @@ class BuilderPage(WebsiteGenerator):
 		return PageVersionRestore(self.name, data).changes
 
 	@frappe.whitelist()
+	def get_version_preview(self, snapshot: str) -> str | None:
+		"""The version's blocks with its token values on the root block, so a preview shows its colors."""
+		data = frappe.parse_json(self.get_own_snapshot(snapshot).data)
+		blocks = data.get("draft_blocks") or data.get("blocks")
+		return PageVersionRestore(self.name, data).add_token_overrides(blocks) if blocks else blocks
+
+	@frappe.whitelist()
 	def restore_snapshot(self, snapshot: str, shared: str = "none"):
 		"""Restore a version and put it where the page is: live, staging or draft only, so
 		the blocks go out with the scripts and page settings, which have no draft. An AI

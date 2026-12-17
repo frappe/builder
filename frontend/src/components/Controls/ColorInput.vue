@@ -88,7 +88,7 @@ const colorInput = ref<typeof Autocomplete | null>(null);
 const colorPickerRef = ref<typeof ColorPicker | null>(null);
 const showVariableDialog = ref(false);
 const newVariable = ref<Partial<BuilderToken> | null>(null);
-const { variables, resolveVariableValue, getVariableName } = useBuilderToken();
+const { pickableTokens, resolveVariableValue, getVariableName } = useBuilderToken();
 
 const handleEnter = () => {
 	const val = props.modelValue;
@@ -254,7 +254,7 @@ const getOptions = async (query: string) => {
 
 	return getColorVariableOptions(
 		query,
-		variables.value,
+		pickableTokens.value,
 		resolveVariableValue,
 		builderStore.canvasDarkMode,
 		(builderToken) => {
@@ -265,7 +265,7 @@ const getOptions = async (query: string) => {
 	);
 };
 
-watch(variables, () => {
+watch(pickableTokens, () => {
 	colorInput.value?.refreshOptions();
 });
 onMounted(() => {
