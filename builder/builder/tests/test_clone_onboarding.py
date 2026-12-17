@@ -282,6 +282,18 @@ class TestStartClone(CloneTestCase):
 		# committed, as the failed request rolls back
 		self.assertEqual(committed[-1], (0, None))
 
+	def test_a_refused_first_start_says_only_why(self):
+		def refuse(api: str, endpoint: str, payload: dict, http: str = "POST"):
+			confirm_clone_request(payload["nonce"])
+			raise frappe.ValidationError("That address goes to go.dev.")
+
+		self.assertIsNone(clone_user_id())
+		frappe.clear_messages()
+		with patch(SERVICE, side_effect=refuse):
+			self.assertRaises(frappe.ValidationError, start_clone, "golang.org")
+		self.assertFalse([m for m in frappe.local.message_log if "no roles" in str(m)])
+		self.assertTrue(frappe.get_roles(clone_user_id()))
+
 	def test_the_lock_outlasts_a_host_app_screening_the_start(self):
 		self.assertGreaterEqual(START_LOCK_SECONDS, 300)
 

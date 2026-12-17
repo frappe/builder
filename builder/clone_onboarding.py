@@ -313,6 +313,8 @@ def live_key() -> bool:
 
 
 def new_clone_user():
+	"""Unsaved: clone_user_keys gives it its roles before it is inserted. A System User inserted without roles gets
+	Frappe's "has no roles enabled" message, which became the first message of a refused first start."""
 	return frappe.get_doc(
 		{
 			"doctype": "User",
@@ -321,7 +323,7 @@ def new_clone_user():
 			"user_type": "System User",
 			"send_welcome_email": 0,
 		}
-	).insert(ignore_permissions=True)
+	)
 
 
 def disable_clone_user():
