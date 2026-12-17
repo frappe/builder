@@ -48,6 +48,9 @@ NO_PAGE = (
 class PageWorkspace(AgentWorkspace):
 	# The editor's, told by the page context. A subclass adds its own and a provider that tells them.
 	screen_keys = ("selected_blocks", "canvas_theme")
+	# The snapshot a change saves first: in a chat, the one the turn's Revert button restores.
+	revert_label = "Before AI edit"
+	revert_snapshot_type = "AI"
 
 	def __init__(
 		self,
@@ -206,7 +209,9 @@ class PageWorkspace(AgentWorkspace):
 		snapshot per turn, taken again if a rollback took it."""
 		if self.pre_turn_state is None or self.has_revert_snapshot:
 			return
-		self.revert_snapshot = self.get_revert_snapshot(self.pre_turn_state)
+		self.revert_snapshot = save_revert_snapshot(
+			self.page_id, self.pre_turn_state, self.revert_label, self.revert_snapshot_type
+		)
 		if not self.revert_snapshot:
 			# A snapshot that can't be saved isn't tried again on every change: on Postgres
 			# its failure aborts the transaction, which would fail each of them too.
@@ -217,9 +222,6 @@ class PageWorkspace(AgentWorkspace):
 		"""A rollback, a failed tool's savepoint or a failed turn's, takes the snapshot it made
 		with it."""
 		return bool(self.revert_snapshot and frappe.db.exists("Builder Snapshot", self.revert_snapshot))
-
-	def get_revert_snapshot(self, state: dict) -> str | None:
-		return save_revert_snapshot(self.page_id, state)
 
 	def edit(self, turn: "ToolContext", script: str) -> str:
 		"""Run an edit_page script on the tree, the source of truth. The block ops it
