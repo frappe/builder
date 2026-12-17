@@ -25,15 +25,17 @@ from builder.builder.component_versions import (
 	collect_restore_warnings,
 	ensure_component_version,
 	is_pin_outdated,
-	pin_components_in_page_data,
 	resolve_component,
 )
 from builder.builder.doctype.builder_project_folder.builder_project_folder import is_system_activity
-from builder.builder.doctype.builder_snapshot.builder_snapshot import (
-	prune_snapshots,
-	take_snapshot,
-)
+from builder.builder.doctype.builder_snapshot.builder_snapshot import prune_snapshots
 from builder.builder.doctype.user_font.user_font import get_all_user_fonts
+from builder.builder.page_versions import (
+	PAGE_VERSION_FIELDS,
+	get_pinned_scripts,
+	restore_scripts,
+	save_page_version,
+)
 from builder.editor_demo import is_demo_page
 from builder.export_import_standard_page import export_page_as_standard
 from builder.html_preview_image import generate_preview
@@ -446,15 +448,7 @@ class BuilderPage(WebsiteGenerator):
 	def promote_draft_blocks(self):
 		if not self.draft_blocks:
 			return
-		# snapshot the content being published; blocks (ideally) already carry componentVersion pins
-		# from when each component was used in the page (pinned at drag-drop), if not they are pinned now
-		take_snapshot(
-			"Builder Page",
-			self.name,
-			fields=["draft_blocks", "page_data_script"],
-			snapshot_type="Publish",
-			transform=pin_components_in_page_data,
-		)
+		save_page_version(self.name, "Publish")
 		prune_snapshots("Builder Page", self.name, keep=KEEP_PUBLISH_SNAPSHOTS, snapshot_type="Publish")
 		self.blocks = self.draft_blocks
 		self.draft_blocks = None
@@ -476,18 +470,7 @@ class BuilderPage(WebsiteGenerator):
 
 	@frappe.whitelist()
 	def create_manual_snapshot(self, label: str | None = None):
-		# snapshot the current working content (unpublished draft if present, else live)
-		field = "draft_blocks" if self.draft_blocks else "blocks"
-		if not self.get(field):
-			return
-		return take_snapshot(
-			"Builder Page",
-			self.name,
-			fields=[field, "page_data_script"],
-			snapshot_type="Manual",
-			label=label,
-			transform=pin_components_in_page_data,
-		)
+		return save_page_version(self.name, "Manual", label)
 
 	@frappe.whitelist()
 	def restore_snapshot(self, snapshot: str):
@@ -502,28 +485,18 @@ class BuilderPage(WebsiteGenerator):
 		if blocks:
 			blocks = compact_json(frappe.parse_json(blocks))
 		self.draft_blocks = blocks
-		if "page_data_script" in data:
-			self.page_data_script = data.get("page_data_script")
-		# AI snapshots also capture client scripts (publish/manual ones don't), so a single
-		# revert restores them: re-set the page's links to the pre-turn set (this unlinks any
-		# scripts the turn created) and restore each captured script's content (this reverts
-		# scripts the turn edited).
+		for field in PAGE_VERSION_FIELDS:
+			if field in data:
+				self.set(field, data[field])
 		if "client_scripts" in data:
 			self.set(
 				"client_scripts",
 				[{"builder_script": s.get("builder_script")} for s in (data.get("client_scripts") or [])],
 			)
 		self.save()
-		for name, content in (data.get("_ai_scripts") or {}).items():
-			if not frappe.db.exists("Builder Client Script", name):
-				continue
-			# Save through the doc (NOT db.set_value): on_update regenerates the public JS/CSS
-			# file the published page actually loads (via public_url). A bare db write reverts
-			# the field but leaves the stale file, so publish would keep serving the old script.
-			script_doc = frappe.get_doc("Builder Client Script", name)
-			script_doc.script = content.get("script")
-			script_doc.script_type = content.get("script_type")
-			script_doc.save(ignore_permissions=True)
+		# an AI revert also undoes the turn's edits to the content of shared scripts
+		if snap.snapshot_type == "AI":
+			restore_scripts(get_pinned_scripts(data))
 		return {"draft_blocks": blocks, "warnings": collect_restore_warnings(blocks)}
 
 	@frappe.whitelist()
