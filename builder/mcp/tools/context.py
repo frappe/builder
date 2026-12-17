@@ -18,7 +18,7 @@ from builder.ai.documents import TurnDocuments
 from builder.ai.llm import Effort
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import page_home
-from builder.ai.snapshots import save_revert_snapshot
+from builder.ai.snapshots import AGENT_SNAPSHOT_TYPE, save_revert_snapshot
 
 # A call is one short request. The lock outlives it only when its worker dies.
 LOCK_SECONDS = 120
@@ -42,7 +42,7 @@ class AgentPageWorkspace(PageWorkspace):
 	def get_revert_snapshot(self, state: dict) -> str | None:
 		key = AGENT_SNAPSHOT_KEY.format(user=frappe.session.user, page=self.page_id)
 		snapshot = frappe.cache.get_value(key) or save_revert_snapshot(
-			self.page_id, state, "Autosave (MCP)", "Agent"
+			self.page_id, state, "Autosave (MCP)", AGENT_SNAPSHOT_TYPE
 		)
 		if snapshot:
 			# A write that rolls back leaves no snapshot to point at.

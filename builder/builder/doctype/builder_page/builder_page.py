@@ -505,15 +505,18 @@ class BuilderPage(WebsiteGenerator):
 	def restore_snapshot(self, snapshot: str, shared: str = "none"):
 		"""Restore a version and put it where the page is: live, staging or draft only, so
 		the blocks go out with the scripts and page settings, which have no draft. An AI
-		revert stays in the draft: it undoes one turn of edits there.
+		revert stays in the draft: it undoes one turn's or one agent's edits there.
 
 		`shared` says what happens to the shared documents the version pins: "none" leaves
 		them as they are, "all_pages" restores them for every page that uses them, and
 		"this_page" gives only this page the version's tokens and scripts."""
 		if shared not in SHARED_RESTORE_OPTIONS:
 			frappe.throw(frappe._("Unknown restore option: {0}").format(shared))
+		from builder.ai.snapshots import REVERT_SNAPSHOT_TYPES
+
 		snap = self.get_own_snapshot(snapshot)
-		if snap.snapshot_type != "AI":
+		is_revert = snap.snapshot_type in REVERT_SNAPSHOT_TYPES
+		if not is_revert:
 			save_page_version(self.name, AUTO_SNAPSHOT_TYPE)
 			prune_snapshots(
 				"Builder Page", self.name, keep=KEEP_AUTO_SNAPSHOTS, snapshot_type=AUTO_SNAPSHOT_TYPE
@@ -523,7 +526,7 @@ class BuilderPage(WebsiteGenerator):
 		# shared documents first, so a deleted script that comes back can be linked again
 		if shared == "all_pages":
 			restore.restore_for_all_pages()
-		elif snap.snapshot_type == "AI":
+		elif is_revert:
 			# an AI revert also undoes the turn's edits to the content of shared scripts
 			restore_scripts(get_pinned_scripts(data))
 		self.set_version_fields(data)
@@ -532,7 +535,7 @@ class BuilderPage(WebsiteGenerator):
 		blocks = self.draft_blocks
 		warnings = collect_restore_warnings(blocks) + self.unlink_deleted_scripts()
 		self.save()
-		if snap.snapshot_type != "AI":
+		if not is_revert:
 			self.republish()
 		return {"draft_blocks": blocks, "warnings": warnings}
 

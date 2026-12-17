@@ -15,6 +15,10 @@ logger = frappe.logger("builder.ai.snapshots")
 
 # How many auto "AI" snapshots to keep per page. Independent of Publish/Manual snapshots.
 KEEP_AI_SNAPSHOTS = 10
+# An outside agent's writes to a page share one snapshot (builder.mcp).
+AGENT_SNAPSHOT_TYPE = "Agent"
+# Restoring one undoes AI edits in the draft, and does not publish the page.
+REVERT_SNAPSHOT_TYPES = ("AI", AGENT_SNAPSHOT_TYPE)
 
 
 def save_revert_snapshot(
