@@ -9,7 +9,8 @@
   "group",
   "type",
   "value",
-  "dark_value"
+  "dark_value",
+  "copy_of"
  ],
  "fields": [
   {
@@ -52,13 +53,21 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Group"
+  },
+  {
+   "description": "The shared token that a page-only restore copied. Set only on copies.",
+   "fieldname": "copy_of",
+   "fieldtype": "Link",
+   "label": "Copy Of",
+   "options": "Builder Token",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "hide_toolbar": 1,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-24 12:00:00.000000",
+ "modified": "2026-12-10 19:40:00.000000",
  "modified_by": "Administrator",
  "module": "Builder",
  "name": "Builder Token",

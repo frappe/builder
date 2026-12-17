@@ -99,7 +99,6 @@ The `context` gives:
 | Prop or slot  | What it gives                                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
 | `home`        | Which of the plugin's places the chat lives at. The panel opens the last chat of this home. Default: the plugin's one home |
-| `screenContext` | Deprecated. Call `sharePluginScreen` in the view instead. |
 | `suggestions` | What an empty chat offers. A click puts the suggestion's `prompt` in the composer.                     |
 | `placeholder` | The composer's placeholder                                                                             |
 | `#actions`    | Buttons at the end of the panel's header                                                               |

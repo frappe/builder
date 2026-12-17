@@ -1,4 +1,5 @@
 import builderTokenStore from "@/data/builderToken";
+import usePageStore from "@/stores/pageStore";
 import { BuilderToken } from "@/types/doctypes";
 import { historyTimestamp } from "@/utils/historyTimestamp";
 import { call, toast } from "frappe-ui";
@@ -161,8 +162,16 @@ function builderTokenComposable() {
 		else builderTokenStore.data = [row, ...tokens];
 	};
 
+	// a page-only restore makes token copies; only the page whose blocks use one can pick it
+	const pickableTokens = computed(() => {
+		const page = usePageStore().activePage;
+		const blocks = page?.draft_blocks || page?.blocks || "";
+		const tokens: BuilderToken[] = builderTokenStore.data || [];
+		return tokens.filter((token) => !token.copy_of || blocks.includes(`--${token.name}`));
+	});
+
 	const fontTokens = computed(() =>
-		(builderTokenStore.data || []).filter((t: BuilderToken) => tokenType(t) === "Font" && t.value),
+		pickableTokens.value.filter((t: BuilderToken) => tokenType(t) === "Font" && t.value),
 	);
 
 	const tokenUndoStack: TokenHistoryEntry[] = [];
@@ -239,6 +248,7 @@ function builderTokenComposable() {
 		lastTokenUndoAt: () => tokenUndoStack[0]?.at ?? 0,
 		lastTokenRedoAt: () => tokenRedoStack[0]?.at ?? 0,
 		tokenEditVersion,
+		pickableTokens,
 		variables: computed({
 			get: () => (builderTokenStore.data as BuilderToken[]) || [],
 			set: (value: BuilderToken[]) => {

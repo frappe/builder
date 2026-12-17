@@ -93,6 +93,7 @@ CACHED_ORDER = [
 	"publish_page",
 	"edit_global_settings",
 	"search_images",
+	"search_videos",
 	"read_url",
 	"research",
 	"preview_page",

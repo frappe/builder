@@ -516,9 +516,11 @@
 				<Transition name="fade">
 					<div
 						v-if="isDragging"
-						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1/60">
-						<div class="flex items-center gap-1.5 text-xs font-medium text-ink-blue-4">
-							<span class="lucide-paperclip h-3.5 w-3.5" />
+						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1 px-6">
+						<!-- the list wraps in a narrow panel: the clip goes above, the lines centred and clear of the border,
+						     on a solid ground so the prompt's placeholder doesn't show through -->
+						<div class="flex flex-col items-center gap-1 text-balance text-center text-xs font-medium text-ink-blue-4">
+							<span class="lucide-paperclip h-3.5 w-3.5 shrink-0" />
 							<template v-if="isVisionModel">
 								{{ __("Drop images, a video, documents or 3D files to attach") }}
 							</template>
@@ -569,7 +571,7 @@ import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
-import { chatHome, shareScreen } from "@/utils/sharedScreen";
+import { chatHome } from "@/utils/sharedScreen";
 import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
 import { onClickOutside } from "@vueuse/core";
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -584,8 +586,6 @@ const props = defineProps<{
 	placeholder?: string;
 	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
 	home?: string;
-	/** Deprecated: call sharePluginScreen in the view instead, so the screen is shared while the chat is closed too. */
-	screenContext?: () => Record<string, unknown>;
 }>();
 
 // the plugin whose view shows the panel, from the registry that rendered the view
@@ -595,8 +595,6 @@ if (!props.onPage && !plugin)
 		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
 	);
 const panelHome = () => chatHome(plugin, props.home);
-
-if (props.screenContext) shareScreen(panelHome, props.screenContext);
 
 const chat = new AIChatController(props.onPage, panelHome);
 

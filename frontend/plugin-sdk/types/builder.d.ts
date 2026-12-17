@@ -173,8 +173,6 @@ declare module "builder" {
 			placeholder?: string;
 			/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front: "blog" gives "<plugin>:blog". Defaults to the plugin's one home. */
 			home?: string;
-			/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
-			screenContext?: () => Record<string, unknown>;
 		},
 		{},
 		{},
@@ -190,6 +188,13 @@ declare module "builder" {
 		/** `actions`: buttons at the end of the panel's header, such as Close. */
 		SlotsType<{ actions?: {} }>
 	>;
+
+	/**
+	 * Share what the view shows with Bob's chat and with agents outside Builder. Call it in the setup of a view
+	 * the plugin registers, or of a child of one. Its keys are the `screen_keys` of the Bob workspace of the
+	 * plugin's app: Builder refuses any other. `home` names one of the plugin's places, as `AIChatPanel`'s does.
+	 */
+	export function sharePluginScreen(screenContext: () => Record<string, unknown>, home?: string): void;
 
 	/** Call from a draggable element's dragstart; the canvas inserts the block where it is dropped. */
 	export function startBlockDrag(event: DragEvent, options: Record<string, unknown>): void;
