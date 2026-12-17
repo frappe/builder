@@ -1,4 +1,4 @@
-"""The screen a Builder tab shares (builder.ai.screen), as an outside agent reads it (builder.mcp.screen)."""
+"""The screen a Builder tab shares (builder.ai.screen), as an outside agent reads it (builder.mcp.tools.screen)."""
 
 from unittest.mock import patch
 
@@ -12,7 +12,8 @@ from builder.ai.page_writer import load_page_root
 from builder.ai.screen import SCREEN_KEY, share_screen
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
-from builder.mcp import screen, tools
+from builder.mcp import tools
+from builder.mcp.tools import screen
 
 
 class SectionScreen(ContextProvider):
@@ -62,7 +63,7 @@ class TestScreen(IntegrationTestCase):
 
 	def test_a_view_tells_what_its_workspace_tells_bob(self):
 		share_shop_screen()
-		with patch("builder.mcp.screen.get_workspace_class", return_value=ShopWorkspace):
+		with patch("builder.mcp.tools.screen.get_workspace_class", return_value=ShopWorkspace):
 			text = self.read()
 		self.assertIn("the plugin view acme/shop.", text)
 		self.assertIn("The user has the shop's orders open.", text)

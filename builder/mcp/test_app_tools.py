@@ -41,7 +41,7 @@ class TestAppTools(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		CLEARED.clear()
-		for target in ("builder.mcp.tools", "builder.ai.agent.workspace"):
+		for target in ("builder.mcp.tools.catalog", "builder.ai.agent.workspace"):
 			self.enterContext(patch(f"{target}.get_installed_workspaces", return_value=[NotesWorkspace]))
 
 	def test_an_apps_tools_that_run_on_the_site_come_after_builders(self):

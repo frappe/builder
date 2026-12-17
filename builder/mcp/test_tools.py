@@ -12,6 +12,7 @@ from builder.ai.page_writer import load_page_root, save_draft_blocks
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
 from builder.mcp import tools
+from builder.mcp.tools import call, catalog
 from builder.mcp.tools.context import AGENT_SNAPSHOT_KEY, get_page_version
 
 PAGE = """div {display:flex;flex-direction:column;width:100%} // body
@@ -63,7 +64,7 @@ class TestTools(IntegrationTestCase):
 				seen = self.version()
 				self.edit_in_editor(f"Edited before {name}")
 				refused = self.call(name, page=self.page_id, version=seen, **arguments)["error"]
-				self.assertTrue(refused.startswith(tools.WRITE_REFUSED.format(version=seen)))
+				self.assertTrue(refused.startswith(call.WRITE_REFUSED.format(version=seen)))
 				self.assertIn(f'"Edited before {name}"', refused)
 				self.assertTrue(refused.endswith(f"Page version: {self.version()}"))
 				self.assertEqual(self.first_block()["innerHTML"], f"Edited before {name}")
@@ -225,7 +226,7 @@ class TestDefinitions(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		# the site's other apps add tools of their own (test_app_tools)
-		self.enterContext(patch("builder.mcp.tools.get_installed_workspaces", return_value=[]))
+		self.enterContext(patch("builder.mcp.tools.catalog.get_installed_workspaces", return_value=[]))
 
 	def test_a_page_tool_names_its_page_and_takes_no_turn_argument(self):
 		listed = {tool["name"]: tool for tool in tools.definitions()}
@@ -237,8 +238,9 @@ class TestDefinitions(IntegrationTestCase):
 		self.assertFalse(listed["write_page"]["annotations"]["readOnlyHint"])
 
 	def test_no_tool_that_asks_the_user_or_calls_a_model_is_offered(self):
-		for tool, _on_page in tools.get_tools().values():
-			with self.subTest(tool=tool.name):
+		for name, offered in catalog.get_offered_tools().items():
+			with self.subTest(tool=name):
+				tool = offered.tool
 				self.assertEqual((tool.side, tool.artifact, tool.needs_approval), ("server", None, None))
 
 	def test_every_tool_has_a_title_and_says_whether_it_writes(self):
@@ -252,8 +254,8 @@ class TestDefinitions(IntegrationTestCase):
 
 	def test_a_host_that_asks_the_user_gets_the_tools_that_ask_first(self):
 		asking = {d["name"]: d for d in tools.definitions(asks_user=True)}
-		self.assertEqual(set(asking) - {d["name"] for d in tools.definitions()}, set(tools.APPROVAL_TOOLS))
-		for name, on_page in tools.APPROVAL_TOOLS.items():
+		self.assertEqual(set(asking) - {d["name"] for d in tools.definitions()}, set(catalog.APPROVAL_TOOLS))
+		for name, on_page in catalog.APPROVAL_TOOLS.items():
 			with self.subTest(tool=name):
 				self.assertTrue(build_default_registry().get(name).needs_approval)
 				self.assertEqual("page" in asking[name]["inputSchema"]["required"], on_page)
