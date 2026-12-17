@@ -2,7 +2,7 @@ import { createRegistry, type RegistryItem } from "@/utils/createRegistry";
 import { defineAsyncComponent, type Component } from "vue";
 import { __ } from "@/translation";
 import { isCloudBillingAvailable } from "@/composables/useCloudBilling";
-import { isHostEditor, isMounted } from "@/utils/frappePage";
+import { isHostEditor, isIsolated, isMounted } from "@/utils/frappePage";
 
 export type SettingsGroup = "Current Page" | "Global";
 
@@ -185,6 +185,8 @@ const panes: SettingsPane[] = [
 		icon: "lucide-terminal",
 		group: "Global",
 		load: () => import("@/components/Settings/GlobalDeveloper.vue"),
+		// an isolated canvas runs no Block Client Scripts, so both of its settings are moot there
+		condition: () => !isIsolated,
 	},
 	{
 		name: "global_agents",
@@ -193,6 +195,8 @@ const panes: SettingsPane[] = [
 		icon: "lucide-bot",
 		group: "Global",
 		load: () => import("@/components/Settings/GlobalAgents.vue"),
+		// the agent signs in at the site's own address; an isolated site's live address serves no sign-in or API
+		condition: () => !isIsolated,
 	},
 	{
 		name: "global_plugins",
