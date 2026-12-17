@@ -55,9 +55,10 @@
 							:class="[
 								element.getIcon(),
 								'h-3 w-3',
-								element.isExtendedFromComponent()
-									? 'text-purple-500 opacity-80 dark:opacity-100 dark:brightness-125 dark:saturate-[0.3]'
-									: 'layer-icon',
+								{
+									'text-purple-500 opacity-80 dark:opacity-100 dark:brightness-125 dark:saturate-[0.3]':
+										element.isExtendedFromComponent(),
+								},
 							]"
 							aria-hidden="true"
 							v-if="!Boolean(element.extendedFromComponent)" />
@@ -450,34 +451,37 @@ defineExpose({
 });
 </script>
 <style>
+/* Both tints are translucent, so a hovered row inside a selected group still shows. */
+.block-layer-item {
+	--layer-hover-tint: 5%;
+	--layer-selected-tint: 8%;
+}
+
+[data-theme="dark"] .block-layer-item {
+	--layer-hover-tint: 10%;
+	--layer-selected-tint: 20%;
+}
+
 .hovered-block > span {
-	@apply rounded-4 bg-surface-blue-2;
+	@apply rounded-4;
+	background-color: color-mix(in srgb, var(--outline-blue-5) var(--layer-hover-tint), transparent);
 }
 
 /* One tinted block covers the selected row and its nested layers. */
 .block-selected {
 	@apply text-ink-gray-9;
-	background-color: color-mix(in srgb, var(--outline-blue-5) 8%, transparent) !important;
-}
-
-[data-theme="dark"] .block-selected {
-	background-color: color-mix(in srgb, var(--outline-blue-5) 20%, transparent) !important;
+	background-color: color-mix(
+		in srgb,
+		var(--outline-blue-5) var(--layer-selected-tint),
+		transparent
+	) !important;
 }
 
 .block-selected > span {
-	@apply rounded-4 ring-1 ring-inset ring-outline-blue-6;
-}
-
-.block-selected > span .layer-icon {
-	@apply text-ink-blue-5;
+	@apply rounded-4 ring-1 ring-inset ring-outline-blue-4;
 }
 
 .block-selected .block-layer-item {
 	@apply bg-transparent;
-}
-
-/* The default hover fill is too close to the selection tint to see. */
-.block-selected .hovered-block > span {
-	@apply bg-surface-blue-3;
 }
 </style>
