@@ -148,12 +148,28 @@ def run_measures(runner, seconds: float = 0.0) -> dict:
 		"seconds": round(seconds),
 		"prompt_tokens": usage.get("prompt_tokens"),
 		"completion_tokens": usage.get("completion_tokens"),
+		# the slices of prompt_tokens read from and written to the prompt cache
+		"cached_tokens": usage.get("cached_tokens", 0),
+		"cache_write_tokens": usage.get("cache_write_tokens", 0),
 		# the generation step is the turn's longest single output
 		"longest_output": max((call.get("completion") or 0 for call in per_call), default=0),
 		"calls": usage.get("calls"),
 		"stop_reason": runner.stop_reason,
 		"tool_failures": len(runner.tool_context.tool_failures),
 	}
+
+
+def allowance_tokens(usage: dict) -> int | None:
+	"""Tokens as frappe.page's allowance counts them (frappe_page/tenant/allowance.py): input and
+	output one each, a cache read a tenth, a cache write 1.25. Writes for an hour count 2 there, but
+	a turn's tally doesn't split them out, so this runs a little low. None for a run saved before
+	the cache split was recorded, whose cached reads would count as full price."""
+	if "cached_tokens" not in usage:
+		return None
+	prompt, cached = usage.get("prompt_tokens") or 0, usage.get("cached_tokens") or 0
+	written = usage.get("cache_write_tokens") or 0
+	weighted = prompt - cached - written + 0.1 * cached + 1.25 * written
+	return round(weighted + (usage.get("completion_tokens") or 0))
 
 
 def reply_measures(text: str) -> dict:

@@ -1,6 +1,7 @@
 from frappe.tests import UnitTestCase
 
 from builder.ai.eval.intent import PageText
+from builder.ai.eval.measures import allowance_tokens
 
 
 class TestIntentChecks(UnitTestCase):
@@ -64,3 +65,16 @@ class TestIntentChecks(UnitTestCase):
 
 	def test_a_scenario_without_asks_reports_nothing(self):
 		self.assertIsNone(PageText("anything", []).check(()))
+
+
+class TestAllowanceTokens(UnitTestCase):
+	def test_weighs_cache_reads_and_writes_as_the_allowance_does(self):
+		run = {
+			"prompt_tokens": 100_000,
+			"cached_tokens": 80_000,
+			"cache_write_tokens": 10_000,
+			"completion_tokens": 2000,
+		}
+
+		self.assertEqual(allowance_tokens(run), 10_000 + 8000 + 12_500 + 2000)
+		self.assertIsNone(allowance_tokens({"prompt_tokens": 100_000, "completion_tokens": 2000}))

@@ -52,10 +52,12 @@ def run(
 	repeat: int = 1,
 	out_dir=None,
 	keep: bool = False,
+	effort: str | None = None,
 ):
 	"""Run every scenario (or those named in `only`) `repeat` times, writing one JSON
 	per attempt plus summary.json into `out_dir`. Returns the directory. With `keep`, the
-	built pages and what they minted stay, to look at in the editor."""
+	built pages and what they minted stay, to look at in the editor. `effort` is the level a
+	person picks in the chat; None leaves each call its tier's own, as a turn gets by default."""
 	stamp = frappe.utils.now_datetime().strftime("%Y%m%d-%H%M")
 	out_dir = out_dir or frappe.get_site_path("private", "bob-eval", f"{label}-{stamp}")
 	os.makedirs(out_dir, exist_ok=True)
@@ -64,7 +66,7 @@ def run(
 		if (only and scenario.name not in only) or (scenario.on_fixture and not fixture):
 			continue
 		for attempt in range(1, repeat + 1):
-			result = ScenarioRun(scenario, model, fixture, out_dir, attempt, keep).execute()
+			result = ScenarioRun(scenario, model, fixture, out_dir, attempt, keep, effort).execute()
 			results.append(result)
 			write_json(os.path.join(out_dir, f"{scenario.name}-{attempt}.json"), result)
 			print(summary_line(result))  # nosemgrep
@@ -73,7 +75,7 @@ def run(
 	if os.path.exists(summary_path):
 		ran = {r["scenario"] for r in results}
 		results = [r for r in read_json(summary_path)["results"] if r["scenario"] not in ran] + results
-	write_json(summary_path, {"model": model, "label": label, "results": results})
+	write_json(summary_path, {"model": model, "label": label, "effort": effort, "results": results})
 	return out_dir
 
 
@@ -127,9 +129,11 @@ class ScenarioRun:
 		out_dir: str,
 		attempt: int = 1,
 		keep: bool = False,
+		effort: str | None = None,
 	):
 		self.scenario = scenario
 		self.keep = keep
+		self.effort = effort
 		self.attempt = attempt
 		self.model = model
 		self.fixture = fixture
@@ -203,6 +207,7 @@ class ScenarioRun:
 			llm.resolve_api_key(self.model),
 			workspace=PageWorkspace(page_home(page.name)),
 			session_id=session.name,
+			effort=self.effort,
 		)
 		runner.run()
 		frappe.db.commit()  # nosemgrep
