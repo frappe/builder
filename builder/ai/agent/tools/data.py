@@ -77,12 +77,17 @@ def query_records(ctx: "ToolContext", args: dict) -> str:
 	filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
 	limit = min(int(args.get("limit") or 20), 100)
 	start = max(int(args.get("start") or 0), 0)
+	meta = frappe.get_meta(dt)
+	# get_list drops an unknown field without an error, so Bob would read its absence as data
+	columns = meta.get_valid_columns()
+	if unknown := [field for field in fields if field.isidentifier() and field not in columns]:
+		missing = ", ".join(f"'{field}'" for field in unknown)
+		return json.dumps({"error": f"no field {missing} on {dt}. Its fields: {', '.join(columns)}"})
 	try:
 		# get_list, not get_all — reads answer with the session user's permissions.
 		rows = frappe.get_list(dt, filters=filters, fields=fields, limit=limit + 1, start=start)
 	except Exception as e:
 		return json.dumps({"error": str(e)})
-	meta = frappe.get_meta(dt)
 	records = [truncate_record(dt, meta, dict(r)) for r in rows[:limit]]
 	if len(rows) <= limit:
 		return json.dumps(records, default=str)
