@@ -186,7 +186,9 @@ export class AIChatController {
 		this.attachedBlocks.value = this.attachedBlocks.value.filter((b) => b.id !== id);
 	};
 	readonly modelLabels = computed(() => shortModelLabels(this.availableModels.value));
-	readonly modelLabel = computed(() => this.modelLabels.value.get(this.selectedModel.value) ?? "Select model");
+	readonly modelLabel = computed(
+		() => this.modelLabels.value.get(this.selectedModel.value) ?? "Select model",
+	);
 	/** The provider of the picked model, when it is a gateway that can report credits. */
 	readonly selectedGateway = computed(
 		() =>

@@ -8,6 +8,8 @@ export interface AIModel {
 	api_base?: string | null;
 	/** Builder Settings names this model as the one to start with. */
 	default?: boolean;
+	/** Its provider comes with the site (site config): the host lists every model it serves. */
+	from_site_config?: boolean;
 }
 
 export interface AIProvider {
