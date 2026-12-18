@@ -1,5 +1,10 @@
+import copy
+from unittest.mock import patch
+
+import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
+from builder.ai import llm
 from builder.ai.agent.context import CarriedSkillContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
@@ -9,10 +14,15 @@ from builder.ai.agent.tree import WorkingTree
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession, page_home
 from builder.ai.skills import Skills
+from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
 
-def offered(skills=None) -> set[str]:
-	return {schema["function"]["name"] for schema in build_default_registry().schemas(skills)}
+def offered() -> dict[str, str]:
+	"""Each tool a turn is offered, with its description."""
+	return {
+		schema["function"]["name"]: schema["function"]["description"]
+		for schema in build_default_registry().schemas()
+	}
 
 
 def runner_on(root) -> AgentRunner:
@@ -22,11 +32,12 @@ def runner_on(root) -> AgentRunner:
 
 
 class TestSkillBoundTools(UnitTestCase):
-	def test_a_skill_bound_tool_is_offered_only_with_its_skill(self):
-		self.assertNotIn("connect_form", offered())
-		self.assertIn("connect_form", offered({"forms-and-data"}))
-		self.assertNotIn("edit_component", offered({"forms-and-data"}))
-		self.assertIn("extract_component", offered())
+	def test_a_skill_bound_tool_is_offered_all_turn_and_names_its_skill(self):
+		tools = offered()
+
+		self.assertTrue(tools["connect_form"].startswith("Call only after read_skill('forms-and-data'). "))
+		self.assertTrue(tools["edit_component"].startswith("Call only after read_skill('components'). "))
+		self.assertNotIn("read_skill", tools["extract_component"])
 
 	def test_calling_one_before_its_skill_asks_for_the_skill(self):
 		runner = runner_on({"blockId": "root", "children": []})
@@ -49,6 +60,40 @@ class TestSkillBoundTools(UnitTestCase):
 
 		self.assertIn("components skill in full", out)
 		self.assertIn("components", runner.attached_skills)
+
+
+class TestTheTurnKeepsItsTools(IntegrationTestCase):
+	def test_reading_a_skill_mid_turn_leaves_the_tools_as_they_were(self):
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
+		page = make_page("Home", f"sk-{frappe.generate_hash(length=6)}", [heading("skhead", "Hi")])
+		session_id = AISession.create({"home": page_home(page)}).name
+		write = ("write_page_data_script", {"script": "data.items = []"})
+		model = ScriptedModel([("read_skill", {"name": "forms-and-data"}), write], "Done.")
+		tools, sent = [], []
+
+		def complete(model_id, messages, offered, *args, **kwargs):
+			tools.append(copy.deepcopy(offered))
+			sent.append(copy.deepcopy(messages))
+			return model()
+
+		runner = AgentRunner(
+			"list them", "m", "k", workspace=PageWorkspace(page_home(page)), session_id=session_id
+		)
+		with (
+			patch.object(llm, "complete_with_tools", complete),
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+		):
+			runner.run()
+
+		self.assertEqual(tools[0], tools[1])
+		# written in the round that read the skill, so before its guidance reached the model
+		[refused] = [
+			m["content"] for m in sent[1] if m.get("tool_call_id") == "call_write_page_data_script_1"
+		]
+		self.assertIn("read_skill('forms-and-data') before authoring", refused)
 
 
 class TestSkillsAcrossTurns(IntegrationTestCase):

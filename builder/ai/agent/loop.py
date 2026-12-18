@@ -485,7 +485,7 @@ class AgentRunner:
 		stream = llm.complete_with_tools(
 			self.loop_model,
 			messages,
-			self.tools.schemas(self.round_skills, self.tool_context.unavailable_tools),
+			self.tools.schemas(self.tool_context.unavailable_tools),
 			self.effort.params("agent"),
 			api_key=self.api_key,
 			stream=True,
@@ -622,8 +622,7 @@ class AgentRunner:
 		return tool.side if tool else "unknown"
 
 	def skill_missing(self, tool) -> str | None:
-		"""A skill-bound tool called before its skill reached the model (it named one
-		it was never offered)."""
+		"""A skill-bound tool called before its skill reached the model."""
 		return self.require_skill(tool.skill) if tool and tool.skill else None
 
 	def run_handler(self, tool, op: dict) -> str:

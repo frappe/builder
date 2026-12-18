@@ -16,9 +16,9 @@ def turn(model="openrouter/test-model", page_id="page-x"):
 	return SimpleNamespace(loop_model=model, model=model, api_key="key", workspace=workspace)
 
 
-def offered(ctx, skills=("forms-and-data",)):
+def offered(ctx):
 	registry = build_default_registry()
-	return {s["function"]["name"] for s in registry.schemas(set(skills), registry.unavailable(ctx))}
+	return {s["function"]["name"] for s in registry.schemas(registry.unavailable(ctx))}
 
 
 class TestToolAvailability(UnitTestCase):

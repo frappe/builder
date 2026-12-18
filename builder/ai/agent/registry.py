@@ -102,8 +102,8 @@ class Tool:
 	# and returns the canonical client op(s) to apply. None = ordinary tool.
 	artifact: str | None = None
 	generator: Callable | None = None
-	# A skill-bound tool is offered only once its skill is in the model's context:
-	# rarely used schemas stay off the rounds that never need them.
+	# A skill-bound tool runs only once its skill is in the model's context; a call before that is
+	# refused (AgentRunner.require_skill). Its schema is offered all turn: see ToolRegistry.schemas.
 	skill: str | None = None
 	# The step's line in the chat, (while running, once done). The fallback, the tool's name,
 	# speaks the tool API ("Get doctype schema"), not the user's words.
@@ -136,11 +136,13 @@ class Tool:
 		return self.label or (readable, readable)
 
 	def schema(self) -> dict:
+		# said up front, so the model reads the skill before the call rather than after a refusal
+		needs = f"Call only after read_skill('{self.skill}'). " if self.skill else ""
 		return {
 			"type": "function",
 			"function": {
 				"name": self.name,
-				"description": self.description,
+				"description": needs + self.description,
 				"parameters": self.parameters,
 			},
 		}
@@ -163,12 +165,11 @@ class ToolRegistry:
 	def get(self, name: str) -> Tool | None:
 		return self._tools.get(name)
 
-	def schemas(self, skills: set[str] | None = None, hidden: frozenset[str] = frozenset()) -> list[dict]:
-		return [
-			tool.schema()
-			for tool in self._tools.values()
-			if tool.name not in hidden and (not tool.skill or tool.skill in (skills or ()))
-		]
+	def schemas(self, hidden: frozenset[str] = frozenset()) -> list[dict]:
+		"""Every tool's schema but the hidden ones, the same in every round of a turn. The tools open the
+		prompt the provider caches, and Claude's thinking is bound to them: a tool that appeared mid-turn
+		would make the next round write the whole prompt to the cache again, and drop the thinking."""
+		return [tool.schema() for tool in self._tools.values() if tool.name not in hidden]
 
 	def unavailable(self, ctx: "ToolContext") -> frozenset[str]:
 		return frozenset(
