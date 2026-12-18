@@ -291,6 +291,7 @@ export class AIChatController {
 			onStep: this.onStep,
 			onRefetch: this.onRefetch,
 			onNote: this.onNote,
+			onShowScreen: this.onShowScreen,
 		};
 	}
 
@@ -520,6 +521,15 @@ export class AIChatController {
 		const message = this.messages.value.find((m) => m.id === this.pendingAssistantId.value);
 		if (message && !message.metadata?.buildPage) message.metadata = { ...message.metadata, buildPage: page };
 	}
+
+	/** Bob opened a screen (show_screen allows Builder and Desk only): a Builder screen opens in place, a Desk form replaces Builder. */
+	onShowScreen = (data: { path?: string; session_id?: string }) => {
+		if (this.holdUntilSessionKnown(data, () => this.onShowScreen(data))) return;
+		if (this.isForeignSession(data) || !data.path) return;
+		const base = this.router.options.history.base;
+		if (data.path.startsWith(`${base}/`)) this.router.push(data.path.slice(base.length));
+		else window.location.assign(data.path);
+	};
 
 	/** Open a page from the chat. The chat goes on there. */
 	openPage = (pageId: string) => {

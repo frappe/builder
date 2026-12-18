@@ -79,7 +79,8 @@ open_workspace = Tool(
 		"while it is open. 'builder/page' opens an existing page of this site to work on, as if it were "
 		"open in the editor, and its outline comes back: edit_page, generate_page for an empty page "
 		"and the page scripts then work on it. Edits apply at once, and the user can revert the turn. "
-		"Open several pages to change several: each page tool then takes `page` to name one. The "
+		"Open several pages to change several: each page tool then takes `page` to name one. It works "
+		"out of sight: to show the user a page, call show_screen. The "
 		"installed apps' sections of your instructions name their workspaces and what to open in them."
 	),
 	parameters={

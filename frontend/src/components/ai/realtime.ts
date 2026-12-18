@@ -19,6 +19,8 @@ export interface AIChatHandlers {
 	onRefetch?: Handler;
 	/** The running turn read a note the user sent while it worked. */
 	onNote?: Handler;
+	/** Bob opened a Builder screen or a Desk form on the user's screen (show_screen). */
+	onShowScreen?: Handler;
 }
 
 interface Realtime {
@@ -38,6 +40,7 @@ function listenerMap(h: AIChatHandlers): Record<string, Handler> {
 	if (h.onStep) map.ai_chat_step = h.onStep;
 	if (h.onRefetch) map.ai_chat_refetch = h.onRefetch;
 	if (h.onNote) map.ai_chat_note = h.onNote;
+	if (h.onShowScreen) map.ai_chat_show_screen = h.onShowScreen;
 	return map;
 }
 
