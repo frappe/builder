@@ -681,9 +681,11 @@ class BuilderPage(WebsiteGenerator):
 		if not page_data:
 			page_data = {}
 
+		# a data script's title (one record per URL) is the tab's, so it is the share title too
+		title = page_data.get("title") or self.page_title
 		metatags = {
-			"title": self.page_title or "My Page",
-			"description": self.meta_description or self.page_title,
+			"title": title or "My Page",
+			"description": self.meta_description or title,
 			"image": self.meta_image or self.preview,
 		}
 		metatags.update(page_data.get("metatags", {}))

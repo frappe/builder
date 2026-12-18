@@ -180,7 +180,7 @@ class PageContext(ContextProvider):
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
 				f"{state}. {'A new page the user approved. ' if self.workspace.build_page else ''}"
 				f"{self.chat_place()} where this chat is, so they follow your progress here, not on a "
-				"canvas. Everything this turn applies to the working page except edit_other_page."
+				"canvas. Everything this turn applies to the working page except what names another page."
 			)
 		context = (
 			f"Open page: '{row.page_title or self.page_id}' — id {self.page_id}, route {route}, {state}."
