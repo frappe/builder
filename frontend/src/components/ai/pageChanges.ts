@@ -10,7 +10,7 @@ export interface PageCardRow {
 	title: string;
 	route: string;
 	isNew: boolean;
-	/** The change lines, or a new page's brief. */
+	/** The changes to an existing page; a new page has none to show. */
 	lines: string[];
 	count: number;
 	result?: PageCardResult;
@@ -28,7 +28,7 @@ export type PageCardResult = {
 
 interface CardPayload {
 	pages?: Array<{ page_id: string; title: string; route: string; changes?: string[]; change_count?: number }>;
-	new_pages?: Array<{ title: string; route: string; brief?: string }>;
+	new_pages?: Array<{ title: string; route: string }>;
 }
 
 interface PageResult {
@@ -72,7 +72,7 @@ export function cardRows(
 			title: p.title,
 			route: withSlash(p.route),
 			isNew: true,
-			lines: p.brief ? [p.brief] : [],
+			lines: [],
 			count: 0,
 		})),
 		...(payload.pages || []).map((p) => ({
@@ -104,16 +104,12 @@ export function cardRows(
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The card asks what it does to which pages, by name when there is one. */
+/** A card for several pages asks what it does to them; a lone page's own row says it. */
 export function cardQuestion(rows: PageCardRow[]): string {
-	const created = rows.filter((r) => r.isNew);
-	const edited = rows.filter((r) => !r.isNew);
-	if (created.length && edited.length)
-		return `Create ${count(created.length, "page")} and change ${count(edited.length, "other")}?`;
-	if (created.length === 1) return `Create the ${created[0].title} page?`;
-	if (created.length) return `Create these ${created.length} pages?`;
-	if (edited.length === 1) return `Apply these changes to ${edited[0].title}?`;
-	return `Change these ${edited.length} pages?`;
+	const created = rows.filter((r) => r.isNew).length;
+	const edited = rows.length - created;
+	if (created && edited) return `Create ${count(created, "page")} and change ${count(edited, "other")}?`;
+	return created ? `Create these ${created} pages?` : `Change these ${edited} pages?`;
 }
 
 /** The apply button names what it does to the pages still ticked. */
