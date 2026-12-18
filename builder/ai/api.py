@@ -16,7 +16,6 @@ from builder.ai import auto_publish
 from builder.ai.agent.loop import run_agent_job
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import page_row
-from builder.ai.agent.workspace import get_workspace_class
 from builder.ai.attachments import TurnImages
 from builder.ai.discovery import Discovery
 from builder.ai.documents import TurnDocuments
@@ -47,14 +46,14 @@ def run(
 ):
 	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
 	"page:<id>" in the editor, "dashboard" or a plugin's home. `screen_context` is what the user's
-	screen shows (builder.ai.screen), in the keys the home's workspace takes. `attached_blocks` are the blocks of the
+	screen shows (builder.ai.screen), in the keys its screen takes. `attached_blocks` are the blocks of the
 	open page the user attached to this message, which it is about.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
 	accepted ops to the canvas.
 	"""
 	logger.info(f"run: home={home}, model={model}, session_id={session_id}")
-	get_workspace_class(home)
+	# refuses a home Bob does not have, and keys its screen does not take
 	save_screen(home, screen_context or {})
 	page_id = page_of(home)
 

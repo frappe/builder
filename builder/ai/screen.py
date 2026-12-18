@@ -9,7 +9,7 @@ import frappe
 from frappe import _
 from frappe.utils import now
 
-from builder.ai.agent.workspace import get_workspace_class
+from builder.ai.agent.page.workspace import PageWorkspace
 
 SCREEN_KEY = "builder_screen:{user}"
 # A closed tab sends nothing, so a screen this old is dropped.
@@ -30,10 +30,10 @@ def save_screen(home: str, screen_context: dict) -> None:
 				MAX_SCREEN_CONTEXT_CHARS
 			)
 		)
-	screen_keys = get_workspace_class(home).screen_keys
+	screen_keys = PageWorkspace.get_screen_keys(home)
 	if unknown := sorted(set(screen_context) - set(screen_keys)):
 		frappe.throw(
-			_("The workspace of {0} takes no screen context key {1}. It takes: {2}.").format(
+			_("The screen at {0} has no screen context key {1}. It takes: {2}.").format(
 				home, ", ".join(unknown), ", ".join(screen_keys) or _("none")
 			)
 		)

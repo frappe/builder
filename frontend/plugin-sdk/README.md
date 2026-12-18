@@ -127,16 +127,16 @@ The screen is a dict of keys that the workspace of the plugin's app takes, in it
 
 #### What Bob gets at the plugin's home
 
-Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. The open workspace tells him its `screen_keys` in words, with a context provider of its own:
+Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. The workspace of the plugin's app tells him its `screen_keys` in words:
 
 ```python
-class NotesWorkspace(PageWorkspace):
-	screen_keys = (*PageWorkspace.screen_keys, "entry")
+class NotesWorkspace(AgentWorkspace):
+	screen_keys = ("entry",)
 
-	@property
-	def context_providers(self):
-		entry = self.screen_context.get("entry")
-		return (EntryScreen(entry), *super().context_providers)
+	@classmethod
+	def get_screen_text(cls, screen_context):
+		entry = screen_context.get("entry")
+		return f"The user has the note {entry} open." if entry else ""
 ```
 
 An app gives Bob one workspace, through the `builder_agent_workspace` hook in its `hooks.py`:
@@ -150,7 +150,7 @@ The workspace is a subclass of `builder.ai.agent.workspace.AgentWorkspace`. It w
 | Level | When | Members |
 | --- | --- | --- |
 | The app | In every turn, at every home, while the app is installed. An agent outside Builder gets these too | `guide`: what the app is for and how to use its tools. `get_tools()`: the app's tools. `get_page_context(page_id)`: what the turn's page is, if it is one of the app's pages |
-| The app's home | While a chat is at one of the homes of the app's plugin | `screen_keys` and `context_providers`: the keys of the screen it takes, and what Bob reads about the home, such as those keys in words. `open`, `reply` and `close`: how a turn there starts and ends |
+| The app's screen | While a chat is at one of the homes of the app's plugin | `screen_keys`: the keys of the screen it takes, with the editor's. `get_screen_text(screen_context)`: what the screen shows, in words. Both are on the class |
 
 Bob has one system prompt, which ends with every installed app's `guide`, and the same tools at every home: Builder's, then every installed app's, in the order of the installed apps. His context starts with the home's `context_providers`, then each app's `get_page_context`. A workspace changes none of the first two, so a chat keeps its prompt cache when it moves from one home to another.
 
@@ -158,7 +158,7 @@ The provider caches the system prompt, so a `guide` holds no site data, such as 
 
 A tool with `require_workspace=PageWorkspace` changes the turn's working page. Bob gets it at every home, but a turn with no page yet refuses it until `work_on_page`. A tool without `require_workspace` works with no workspace open.
 
-A workspace that opens at a chat home must be a subclass of `builder.ai.agent.page.workspace.PageWorkspace`. Every turn has Builder's page tools, and they work on its working page. An app without a plugin home can subclass `AgentWorkspace` and give only tools and a guide.
+Every turn opens Builder's own page workspace, at every home. It holds the working page, its lock and its Revert snapshot, so no app can break them. An app gives only the class members above, and is never opened as a turn.
 
 Builder finds the app of a plugin from the plugin's row, or from the app's manifests for a plugin in development.
 

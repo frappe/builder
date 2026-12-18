@@ -25,6 +25,7 @@ from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS, GuideContext
 from builder.ai.agent.events import TurnEvents
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry
 from builder.ai.agent.workspace import (
@@ -32,7 +33,6 @@ from builder.ai.agent.workspace import (
 	Card,
 	TurnBlocked,
 	get_app_guides,
-	get_workspace_class,
 )
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
@@ -1082,5 +1082,5 @@ def run_agent_job(
 ):
 	# The queue carries ids, and no API key, so the key never sits in Redis. The workspace
 	# reads the database, so the job builds it.
-	workspace = get_workspace_class(home)(home, screen_context=screen_context, **(workspace_args or {}))
+	workspace = PageWorkspace(home, screen_context=screen_context, **(workspace_args or {}))
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

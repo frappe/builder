@@ -1,8 +1,8 @@
 """The page a turn works on and changes: its working tree, the page lock, the Revert
 snapshot, and the client ops the model applies to it. Edits to other pages and new
 pages wait for the user's OK on a card at the end of the turn (page_changes.py).
-A chat at another home, such as the dashboard or a plugin's screen, starts with no page
-and can take one to work on (take). A plugin's workspace subclasses this one to keep that."""
+Every turn opens one. A chat at another home, such as the dashboard or a plugin's screen,
+starts with no page and can take one to work on (take)."""
 
 from typing import TYPE_CHECKING
 
@@ -13,7 +13,7 @@ from builder.ai.agent.edits import EditScript
 from builder.ai.agent.page.summary import describe_changes
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
-from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked
+from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_screen_workspace
 from builder.ai.session import page_home, page_of
 from builder.ai.snapshots import save_revert_snapshot
 from builder.builder.page_versions import get_page_state
@@ -31,13 +31,19 @@ HELD_CARD = (
 
 
 class PageWorkspace(AgentWorkspace):
-	# The editor's, told by the page context. A subclass adds its own and a provider that tells them.
+	# The editor's, told by the page context. Every home takes them.
 	screen_keys = ("selected_blocks", "canvas_theme")
 
 	NOT_OPEN = (
 		"FAILED: this turn has no working page yet. Take one with work_on_page first, or "
 		"propose a new page with create_page."
 	)
+
+	@classmethod
+	def get_screen_keys(cls, home: str) -> tuple[str, ...]:
+		"""The editor's keys, then those of the app whose plugin shows the screen at the home."""
+		app = get_screen_workspace(home)
+		return (*cls.screen_keys, *(app.screen_keys if app else ()))
 
 	def __init__(
 		self,
@@ -48,6 +54,8 @@ class PageWorkspace(AgentWorkspace):
 		attached_blocks: list[dict] | None = None,
 	):
 		super().__init__(home, screen_context)
+		# The app whose plugin shows the screen at this home, which tells it in words.
+		self.screen_app = get_screen_workspace(home)
 		# The blocks the user attached to the message, which it is about.
 		self.attached_block_ids: list[str] = [block["id"] for block in attached_blocks or []]
 		# The editor's part of the screen, which the page context tells in its own words.
@@ -114,9 +122,12 @@ class PageWorkspace(AgentWorkspace):
 
 	@property
 	def context_providers(self) -> tuple:
+		from builder.ai.agent.context import AppScreenContext
 		from builder.ai.agent.page.context import PageContext
 
-		return (PageContext(self),)
+		if not self.screen_app:
+			return (PageContext(self),)
+		return (AppScreenContext(self.screen_app, self.screen_context), PageContext(self))
 
 	@property
 	def event_tags(self) -> dict:

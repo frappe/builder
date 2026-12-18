@@ -4,9 +4,10 @@ two levels:
 - The app (class level): its tools, its guide, and what it tells about one of its pages. Every
   turn gets those of every installed app, at every home, after Builder's own. An agent outside
   Builder gets them too.
-- The app's home (an instance): what the user's screen shows and how a turn there starts and ends.
-  A chat's home decides the one open in a turn. Builder's homes, and a plugin whose app gives no
-  workspace, open a PageWorkspace.
+- The app's screen (class level too): the keys of its plugin's screen, and what they show in words.
+  At the homes of the app's plugin, the turn's context tells it.
+- A turn (an instance): the work it holds and how it starts and ends. Every turn opens Builder's
+  PageWorkspace, whatever its home, so the page lock and Revert never depend on an app.
 
 The runner puts the turn together: Bob's system prompt with every app's guide, every app's tools,
 then the home's context before what each app tells about the turn's page."""
@@ -40,30 +41,22 @@ class Card:
 	metadata: dict
 
 
-PAGE_WORKSPACE = "builder.ai.agent.page.workspace.PageWorkspace"
-WORKSPACES = {PAGE_KIND: PAGE_WORKSPACE, "dashboard": PAGE_WORKSPACE}
-PLUGIN_WORKSPACE = PAGE_WORKSPACE
+# Builder's own homes. A plugin's home is named by the plugin.
+BUILDER_HOMES = (PAGE_KIND, "dashboard")
 
 
-def get_workspace_class(home: str) -> type["AgentWorkspace"]:
+def get_screen_workspace(home: str) -> type["AgentWorkspace"] | None:
+	"""The workspace of the app whose plugin shows the screen at a plugin's home. None at Builder's
+	homes, and for a plugin whose app gives no workspace."""
 	kind = home_kind(home)
-	path = WORKSPACES.get(kind)
+	if kind in BUILDER_HOMES:
+		return None
 	# a dev server loads its plugin only while the installation is disabled (plugins/development.py)
-	if not path and find_installation(kind, enabled_only=not frappe.conf.get("developer_mode")):
-		path = get_plugin_workspace_path(kind)
-	if not path:
-		frappe.throw(_("Bob has no workspace for the chat home {0}").format(home))
-	workspace_class = load_workspace_class(path)
-	# every turn has Builder's page tools, which work on a PageWorkspace's working page
-	if not issubclass(workspace_class, frappe.get_attr(PAGE_WORKSPACE)):
-		frappe.throw(_("{0} opens at a chat home, so it must be a PageWorkspace").format(path))
-	return workspace_class
-
-
-def get_plugin_workspace_path(plugin: str) -> str:
-	app = get_plugin_app(plugin)
+	if not find_installation(kind, enabled_only=not frappe.conf.get("developer_mode")):
+		frappe.throw(_("Bob has no chat home {0}").format(home))
+	app = get_plugin_app(kind)
 	paths = frappe.get_hooks("builder_agent_workspace", app_name=app) if app else []
-	return (paths or [PLUGIN_WORKSPACE])[-1]
+	return load_workspace_class(paths[-1]) if paths else None
 
 
 def get_installed_workspaces() -> list[type["AgentWorkspace"]]:
@@ -105,10 +98,17 @@ class AgentWorkspace:
 		"""What the turn's page is to the app, if it is one of the app's pages. None for nothing."""
 		return None
 
-	# The app's home: one per turn.
+	# The app's screen, at its plugin's homes.
 
-	# The screen_context keys this home takes and tells. save_screen refuses any other key.
+	# The screen_context keys it takes. save_screen refuses any other key, but the editor's.
 	screen_keys: tuple[str, ...] = ()
+
+	@classmethod
+	def get_screen_text(cls, screen_context: dict) -> str:
+		"""What the screen shows, told from its screen_keys in words. "" for nothing."""
+		return ""
+
+	# A turn: one per turn.
 
 	# The page the turn works on: each app tells what it is to the app (get_page_context).
 	page_id: str | None = None
@@ -121,13 +121,13 @@ class AgentWorkspace:
 
 	def __init__(self, home: str, screen_context: dict | None = None):
 		self.home = home
-		# What the user's screen shows, as the chat panel sent it with the message: screen_keys only.
+		# What the user's screen shows, as the chat panel sent it with the message.
 		self.screen_context = screen_context or {}
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:
-		"""What the model reads about this home, such as its screen_keys in words. Every app's
-		page context comes after it."""
+		"""What the model reads about this turn's work and screen. Every app's page context
+		comes after it."""
 		return ()
 
 	def open(self, turn: "AgentRunner") -> None:
