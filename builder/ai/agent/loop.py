@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+from functools import cached_property
 
 import frappe
 
@@ -133,6 +134,16 @@ def marker_position(messages: list[dict], pos: int) -> int:
 	while pos > 0 and not messages[pos].get("content"):
 		pos -= 1
 	return pos
+
+
+def assistant_turn(text: str, tool_calls: list[dict], thinking: list[dict]) -> dict:
+	"""A round's reply as the next round sends it back. Claude's thinking goes back ahead of the calls,
+	unchanged, as Anthropic asks within a tool loop: on Opus 5.5 it also holds the notes kept between
+	calls, which bare calls lose."""
+	turn = {"role": "assistant", "content": text or None, "tool_calls": tool_calls}
+	if thinking:
+		turn["thinking_blocks"] = thinking
+	return turn
 
 
 class AgentRunner:
@@ -289,6 +300,12 @@ class AgentRunner:
 		"""The page the turn works on, if any. The fork's tools and providers read it off the turn."""
 		return getattr(self.workspace, "page_id", None)
 
+	@cached_property
+	def keeps_thinking(self) -> bool:
+		"""Whether each round sends Claude's thinking back to the next. Other routes keep today's
+		messages: their providers either can't take the blocks back or would read them differently."""
+		return llm.on_anthropic_api(self.loop_model)
+
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
 		"""The cache-read slice of prompt tokens, across provider shapes: OpenAI/litellm
@@ -442,7 +459,7 @@ class AgentRunner:
 
 	# --- LLM call ---------------------------------------------------------
 
-	def call_tool_llm(self, messages: list[dict]) -> tuple[list[dict], str, list[dict]]:
+	def call_tool_llm(self, messages: list[dict]) -> tuple[list[dict], str, list[dict], list[dict]]:
 		"""Stream one tool-calling round, retrying the WHOLE round on a transient stream
 		failure (network drop, 429, 5xx, mid-stream reset). Safe because a round applies
 		nothing until it returns — ops are emitted and `messages` mutated by the caller only
@@ -470,14 +487,14 @@ class AgentRunner:
 				)
 				self.interruptible_sleep(backoff)
 
-	def stream_tool_round(self, messages: list[dict]) -> tuple[list[dict], str, list[dict]]:
+	def stream_tool_round(self, messages: list[dict]) -> tuple[list[dict], str, list[dict], list[dict]]:
 		"""Stream one tool-calling completion. Returns (tool_operations,
-		text_content, raw_tool_calls). Applies nothing (see call_tool_llm) —
+		text_content, raw_tool_calls, thinking_blocks). Applies nothing (see call_tool_llm) —
 		accumulates into locals only, so it is safe to re-run; the narration it
 		emits is only ever shown, never state a retry could corrupt.
 
 		Tool-call arguments are accumulated by index across chunks.
-		`raw_tool_calls` reconstruct the assistant turn for a follow-up round.
+		`raw_tool_calls` and `thinking_blocks` reconstruct the assistant turn for a follow-up round.
 		Large artifacts (e.g. a full page) are NOT streamed here — the model
 		calls an artifact tool with a short brief, and the loop hands generation
 		to that tool's generator, which streams the artifact as content.
@@ -496,6 +513,10 @@ class AgentRunner:
 		content_parts: list[str] = []
 		# index -> {"id", "name", "args"}; preserves call order across chunks.
 		acc: dict[int, dict] = {}
+		# Claude's signed thinking from before the round's first words or call. litellm sends thinking back
+		# ahead of both, so a block written between calls would come back out of place, and an edited
+		# reply fails the check Claude's signatures carry; such a block is left out.
+		thinking_blocks: list[dict] = []
 		finish_reason = None
 		# The model is thinking until it emits its first output of any kind. Providers
 		# that stream reasoning fill this step with it; the rest leave it holding just
@@ -525,6 +546,8 @@ class AgentRunner:
 				tool_calls = getattr(delta, "tool_calls", None)
 				if reasoning := getattr(delta, "reasoning_content", None):
 					self.events.stream_reasoning(thinking, reasoning)
+				if self.keeps_thinking and not (content_parts or acc):
+					thinking_blocks.extend(llm.signed_thinking(delta))
 				if thinking_since is not None and (content or tool_calls):
 					self.events.finish_step(thinking, started=thinking_since)
 					thinking_since = None
@@ -603,7 +626,7 @@ class AgentRunner:
 			bool(content),
 			finish_reason,
 		)
-		return tool_operations, content, raw_tool_calls
+		return tool_operations, content, raw_tool_calls, thinking_blocks
 
 	# --- round execution ----------------------------------------------------
 
@@ -820,7 +843,7 @@ class AgentRunner:
 				self.clock.start_round()
 				self.refresh_cache_markers(messages)
 				try:
-					tool_operations, summary_text, raw_tool_calls = self.call_tool_llm(messages)
+					tool_operations, summary_text, raw_tool_calls, thinking = self.call_tool_llm(messages)
 				except NotesSentNow:
 					self.read_notes(messages)
 					continue
@@ -849,9 +872,7 @@ class AgentRunner:
 				# conversation, and present_ui persists the timeline with the card.
 				self.commit_round_text(summary_text)
 
-				messages.append(
-					{"role": "assistant", "content": summary_text or None, "tool_calls": raw_tool_calls}
-				)
+				messages.append(assistant_turn(summary_text, raw_tool_calls, thinking))
 				results = self.run_round(tool_operations)
 				if results is None:
 					return  # terminal card emitted + persisted

@@ -245,6 +245,25 @@ def is_anthropic_route(model: str) -> bool:
 	return model.startswith("anthropic/")
 
 
+def on_anthropic_api(model: str) -> bool:
+	"""Whether calls on `model` (a registry name) go to Anthropic's own Messages API. Only there does litellm
+	hand back Claude's signed thinking and send it back as it came (see signed_thinking)."""
+	return is_anthropic_route(route(model, None)[0])
+
+
+def signed_thinking(delta) -> list[dict]:
+	"""The whole thinking blocks a streamed chunk carries, signed, to send back unchanged on an assistant
+	message's `thinking_blocks`. litellm streams each thinking block twice over: its summary piece by piece
+	(no signature), then once whole with its signature. A redacted block comes whole, as encrypted data."""
+	fields = getattr(delta, "provider_specific_fields", None) or {}
+	blocks = getattr(delta, "thinking_blocks", None) or fields.get("thinking_blocks") or ()
+	return [
+		dict(block)
+		for block in blocks
+		if block.get("signature") or (block.get("type") == "redacted_thinking" and block.get("data"))
+	]
+
+
 def end_on_the_user(messages: list[dict]) -> None:
 	"""Claude 4.6 and later refuse a conversation that ends on the assistant's turn (a prefill), so one
 	that does (history ending on a status line, say) gets the user's go-ahead after it."""
