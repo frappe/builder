@@ -23,11 +23,6 @@ if TYPE_CHECKING:
 logger = frappe.logger("builder.ai.agent.scripts")
 logger.setLevel(logging.INFO)
 
-LIVE_NOTE = (
-	" This is live: the published page runs it now, while block edits wait for Publish, "
-	"so tell the user it is already live."
-)
-
 
 def page_scripts(page_id: str, script_type: str | None = None) -> list[dict]:
 	"""The client scripts attached to a page — shared by get_page_scripts (this
@@ -88,7 +83,7 @@ def apply_set_page_script(ctx: "ToolContext", args: dict) -> str:
 	page.save(ignore_permissions=True)
 	# the created name rides the op to the canvas, so its script list and undo follow
 	ctx.workspace.mirror(ctx, "set_page_script", {**args, "script_name": doc.name})
-	return f"Created {script_type} script '{doc.name}' and attached it to the page.{LIVE_NOTE}"
+	return f"Created {script_type} script '{doc.name}' and attached it to the page.{live_note(page.name)}"
 
 
 def apply_attach_page_script(ctx: "ToolContext", args: dict) -> str:
@@ -117,7 +112,7 @@ def apply_attach_page_script(ctx: "ToolContext", args: dict) -> str:
 	return (
 		f"Attached shared {doc.script_type} script '{name}'. It is the SAME doc the other page "
 		"uses — editing it changes every page it is attached to; to diverge later, create a "
-		f"copy with set_page_script instead.{LIVE_NOTE}"
+		f"copy with set_page_script instead.{live_note(page.name)}"
 	)
 
 
@@ -146,7 +141,7 @@ def apply_update_script(ctx: "ToolContext", args: dict) -> str:
 	# write leaves every published page running the OLD script.
 	doc.save(ignore_permissions=True)
 	ctx.workspace.mirror(ctx, "update_script", args)
-	return f"Updated script '{name}'.{LIVE_NOTE}"
+	return f"Updated script '{name}'.{live_note(ctx.workspace.page_id)}"
 
 
 def apply_detach_page_script(ctx: "ToolContext", args: dict) -> str:
@@ -165,7 +160,25 @@ def apply_detach_page_script(ctx: "ToolContext", args: dict) -> str:
 		page.remove(row)
 	page.save(ignore_permissions=True)
 	ctx.workspace.mirror(ctx, "detach_page_script", args)
-	return f"Removed script '{name}' from this page; the script itself is kept.{LIVE_NOTE}"
+	return f"Removed script '{name}' from this page; the script itself is kept.{live_note(page.name)}"
+
+
+def live_note(page_id: str | None) -> str:
+	"""When the change reaches visitors. Scripts save straight onto the page, not into its draft,
+	so a page served at its route (live or on staging) runs one at once, while its block edits
+	wait for Publish. A page that isn't served runs it once it is published."""
+	page = (
+		frappe.db.get_value("Builder Page", page_id, ["published", "staging"], as_dict=True)
+		if page_id
+		else None
+	)
+	if page and (page.published or page.staging):
+		where = "live" if page.published else "on staging"
+		return (
+			f" This is {where}: the page runs it now, while block edits wait for Publish, so tell the "
+			f"user it is already {where}."
+		)
+	return " The page isn't published, so this is saved with it and goes live when the page is published."
 
 
 def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:

@@ -22,7 +22,7 @@ from frappe.utils.safe_exec import SERVER_SCRIPT_FILE_PREFIX
 from builder.ai.agent import pending
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
-from builder.ai.agent.tools.scripts import LIVE_NOTE
+from builder.ai.agent.tools.scripts import live_note
 from builder.ai.public_files import publish_attachments
 from builder.utils import refuse_unsafe_write
 
@@ -365,7 +365,7 @@ def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
 	ctx.workspace.ensure_revert_snapshot()
 	frappe.db.set_value("Builder Page", page_id, "page_data_script", script)
 	emit_refetch(ctx, "page_data")
-	return f"Saved the page data script (runs server-side to populate `data`).{LIVE_NOTE}{trial.warning()}"
+	return f"Saved the page data script (runs server-side to populate `data`).{live_note(page_id)}{trial.warning()}"
 
 
 def data_script_problem(script: str) -> str | None:

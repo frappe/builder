@@ -152,3 +152,37 @@ class TestDetachPageScript(IntegrationTestCase):
 			("Removing script: Hero Motion", "Removed script: Hero Motion"),
 		)
 		self.assertEqual(describe_changes([{"tool_name": "detach_page_script"}]), "Removed a script")
+
+
+class TestScriptLiveNote(IntegrationTestCase):
+	"""A script saves straight onto the page: it is live where the page is served, and waits for a
+	publish where it isn't."""
+
+	def update(self, page) -> str:
+		script = make_script()
+		page.append("client_scripts", {"builder_script": script.name})
+		page.save()
+		ctx = SimpleNamespace(
+			workspace=SimpleNamespace(
+				page_id=page.name, mirror=lambda *args: None, ensure_revert_snapshot=lambda: None
+			)
+		)
+		return apply_update_script(ctx, {"script_name": script.name, "script": ".hero { opacity: .9; }"})
+
+	def test_a_draft_page_waits_for_its_publish(self):
+		out = self.update(make_page())
+
+		self.assertIn("goes live when the page is published", out)
+		self.assertNotIn("already live", out)
+
+	def test_a_published_page_runs_it_now(self):
+		page = make_page()
+		page.db_set("published", 1)
+
+		self.assertIn("already live", self.update(page))
+
+	def test_a_staging_page_runs_it_on_staging(self):
+		page = make_page()
+		page.db_set("staging", 1)
+
+		self.assertIn("already on staging", self.update(page))
