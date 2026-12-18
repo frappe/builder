@@ -10,8 +10,10 @@ import math
 
 import frappe
 from frappe import _
+from frappe.utils import sbool
 from frappe.utils.telemetry import capture
 
+from builder.ai import auto_publish
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.workspace import get_workspace_class
@@ -572,7 +574,16 @@ def ai_setup_state():
 		"models": frappe.db.count("Builder AI Model", {"enabled": 1}),
 		"providers": len(providers),
 		"presets": [presets.public_preset(p) for p in presets.PRESETS],
+		"auto_publish": auto_publish.is_on(),
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+@has_page_write()
+def set_auto_publish(on: bool):
+	"""Whether this user's finished Bob edits go live without a Publish click."""
+	auto_publish.set_on(sbool(on))
+	return {"auto_publish": auto_publish.is_on()}
 
 
 @frappe.whitelist()

@@ -369,7 +369,8 @@ const usePageStore = defineStore("pageStore", {
 			toast.success(__("This page uses the current tokens and scripts"));
 		},
 
-		async restoreSnapshot(snapshotName: string, shared: SharedRestore = "none") {
+		/** `live` puts an AI revert out as well, for an edit auto-publish put out. */
+		async restoreSnapshot(snapshotName: string, shared: SharedRestore = "none", live = false) {
 			// wait out any in-flight autosave so it can't clobber the restored draft
 			await this.waitTillPageIsSaved();
 			const res = await webPages.runDocMethod.submit({
@@ -377,6 +378,7 @@ const usePageStore = defineStore("pageStore", {
 				method: "restore_snapshot",
 				snapshot: snapshotName,
 				shared,
+				...(live ? { live } : {}),
 			});
 			// surface any deleted-dependency warnings after the upcoming reload
 			const warnings = (res?.message?.warnings || []) as string[];

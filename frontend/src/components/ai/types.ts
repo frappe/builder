@@ -73,6 +73,8 @@ export interface AISetupState {
 	providers: number;
 	needs_migrate?: boolean;
 	presets: AIPreset[];
+	// this user's finished Bob edits go live without a Publish click
+	auto_publish?: boolean;
 }
 
 /** A turn another screen asks Bob to start on a page it opened, as if the user had typed

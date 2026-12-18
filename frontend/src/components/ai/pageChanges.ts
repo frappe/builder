@@ -13,10 +13,18 @@ export interface PageCardRow {
 	/** The change lines, or a new page's brief. */
 	lines: string[];
 	count: number;
-	result?: { status: PageResultStatus; detail?: string };
+	result?: PageCardResult;
 	/** A created page is empty until Bob builds it, a turn later: unset until then. */
 	built?: boolean;
 }
+
+/** `published` is where auto-publish put a changed page, `publishFailed` why it couldn't. */
+export type PageCardResult = {
+	status: PageResultStatus;
+	detail?: string;
+	published?: "live" | "staging";
+	publishFailed?: string;
+};
 
 interface CardPayload {
 	pages?: Array<{ page_id: string; title: string; route: string; changes?: string[]; change_count?: number }>;
@@ -29,6 +37,8 @@ interface PageResult {
 	route: string;
 	status: PageResultStatus;
 	detail?: string;
+	published?: "live" | "staging";
+	publish_failed?: string;
 }
 
 export interface BuildPage {
@@ -80,7 +90,12 @@ export function cardRows(
 		const key = result.action === "create" ? `new:${withSlash(result.route)}` : result.page_id;
 		const row = rows.find((r) => r.key === key);
 		if (!row) continue;
-		row.result = { status: result.status, detail: result.detail };
+		row.result = {
+			status: result.status,
+			detail: result.detail,
+			published: result.published,
+			publishFailed: result.publish_failed,
+		};
 		row.pageId = row.pageId || result.page_id;
 		if (result.status === "created" && row.pageId) row.built = builds[row.pageId];
 	}
@@ -116,9 +131,12 @@ export function cardOutcome(rows: PageCardRow[], skippedAll: boolean): string {
 	if (skippedAll) return "Skipped, nothing changed";
 	const said = (status: PageResultStatus) => rows.filter((r) => r.result?.status === status);
 	const named = (list: PageCardRow[]) => (list.length === 1 ? list[0].title : count(list.length, "page"));
+	const changed = said("changed");
+	// auto-publish put every changed page out
+	const published = changed.length > 0 && changed.every((r) => r.result?.published);
 	const parts = [
 		said("created").length && `created ${named(said("created"))}`,
-		said("changed").length && `changed ${named(said("changed"))}`,
+		changed.length && `changed ${published ? "and published " : ""}${named(changed)}`,
 		said("failed").length && `${said("failed").length} failed`,
 		said("skipped").length && `left out ${said("skipped").length}`,
 	].filter(Boolean) as string[];

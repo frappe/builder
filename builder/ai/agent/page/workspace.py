@@ -83,6 +83,8 @@ class PageWorkspace(AgentWorkspace):
 		self.applied_operations: list[dict] = []
 		# Set by a complete reply: only then does close hand on the approved builds.
 		self.is_complete = False
+		# What the reply tells the user when auto-publish couldn't put the finished edit live.
+		self.publish_failure = ""
 		# The page open in the user's editor, where the chat lives, or None for a chat at
 		# another home. The turn works on it, unless it builds a page the user approved.
 		self.open_page_id = page_of(home)
@@ -280,6 +282,10 @@ class PageWorkspace(AgentWorkspace):
 		self.is_complete = True
 		if self.build_page:
 			metadata["buildPage"] = {**self.build_page, "built": bool(self.applied_operations)}
+		if where := self.publish_finished_edit(turn):
+			metadata["autoPublished"] = where
+		elif self.publish_failure:
+			text = f"{text}\n\n{self.publish_failure}".strip()
 		if self.page_changes:
 			card = Card(
 				self.page_changes.card_text(),
@@ -293,6 +299,25 @@ class PageWorkspace(AgentWorkspace):
 		# a turn that changed the page and said nothing is told by its changes, with no model call
 		changes = describe_changes(self.applied_operations) if self.applied_operations else ""
 		return text or changes, metadata, None
+
+	def publish_finished_edit(self, turn: "AgentRunner") -> str | None:
+		"""With the user's auto-publish on, a finished turn that changed its page puts the page
+		where it is served, live or staging. A turn cut short stays a draft until one finishes."""
+		from builder.ai import auto_publish
+		from builder.ai.agent.loop import UNFINISHED_NOTES
+		from builder.ai.agent.tools.settings import emit_refetch
+
+		changed = self.applied_operations or self.has_revert_snapshot
+		if not (self.page_id and changed) or turn.stop_reason in UNFINISHED_NOTES:
+			return None
+		if not auto_publish.is_on(turn.user):
+			return None
+		where, error = auto_publish.try_publish(self.page_id)
+		if error:
+			self.publish_failure = f"It's saved as a draft: publishing it failed ({error})."
+		if where:
+			emit_refetch(turn.tool_context, "page")
+		return where
 
 	def reply_metadata(self, turn: "AgentRunner") -> dict:
 		"""How the turn left the page, for the chat's next turn to tell what changed since,

@@ -11,7 +11,7 @@ from urllib.parse import quote_plus
 import bs4 as bs
 import frappe
 import frappe.utils
-from frappe.utils import get_datetime, now, set_request
+from frappe.utils import get_datetime, now, sbool, set_request
 from frappe.utils.caching import redis_cache
 from frappe.utils.jinja import render_template
 from frappe.utils.telemetry import capture
@@ -514,10 +514,11 @@ class BuilderPage(WebsiteGenerator):
 		return PageVersionRestore(self.name, data).add_token_overrides(blocks) if blocks else blocks
 
 	@frappe.whitelist()
-	def restore_snapshot(self, snapshot: str, shared: str = "none"):
+	def restore_snapshot(self, snapshot: str, shared: str = "none", live: bool = False):
 		"""Restore a version and put it where the page is: live, staging or draft only, so
 		the blocks go out with the scripts and page settings, which have no draft. An AI
-		revert stays in the draft: it undoes one turn of edits there.
+		revert stays in the draft: it undoes one turn of edits there, unless `live` says
+		the turn's edits went out by auto-publish, so their revert goes out too.
 
 		`shared` says what happens to the shared documents the version pins: "none" leaves
 		them as they are, "all_pages" restores them for every page that uses them, and
@@ -534,7 +535,8 @@ class BuilderPage(WebsiteGenerator):
 		# The live page runs the data script and client scripts as they are, so once an AI turn's
 		# work went live (Bob's publish_page, or a Publish after the turn) the pre-turn ones would
 		# strip it of what its blocks rely on: then only the draft goes back.
-		kept_live = snap.snapshot_type == "AI" and self.went_live_since(snap.creation)
+		live = sbool(live)
+		kept_live = snap.snapshot_type == "AI" and not live and self.went_live_since(snap.creation)
 		restore = PageVersionRestore(self.name, data)
 		# shared documents first, so a deleted script that comes back can be linked again
 		if shared == "all_pages":
@@ -555,7 +557,7 @@ class BuilderPage(WebsiteGenerator):
 				)
 			)
 		self.save()
-		if snap.snapshot_type != "AI":
+		if snap.snapshot_type != "AI" or live:
 			self.republish()
 		return {"draft_blocks": blocks, "warnings": warnings}
 

@@ -1122,8 +1122,12 @@ export class AIChatController {
 		// a running turn is still writing the draft the snapshot would replace, and
 		// restoring reloads the page onto the active canvas, a component's while one is open
 		if (!snapshot || !this.sessionId.value || this.isSubmitting.value || !this.isEditingPage.value) return;
+		// an edit auto-publish put out goes back out the same way
+		const live = Boolean(message.metadata?.autoPublished);
 		const confirmed = await confirm(
-			"The page and the chat go back to before this message. Blocks reach your live page when you publish, scripts at once. If this edit is already published, only the draft goes back.",
+			live
+				? "The page and the chat go back to before this message, and so does your live page."
+				: "The page and the chat go back to before this message. Blocks reach your live page when you publish, scripts at once. If this edit is already published, only the draft goes back.",
 			"Revert this edit?",
 		);
 		if (!confirmed) return;
@@ -1135,12 +1139,13 @@ export class AIChatController {
 		// re-applies blocks, page data and the client-script set/content, then re-fetches
 		// the page (which refreshes activePageScripts), so scripts revert in the same step.
 		// A dashboard chat has no canvas to reload, so its working page restores on the server.
-		if (this.onPage) await this.pageStore.restoreSnapshot(snapshot);
+		if (this.onPage) await this.pageStore.restoreSnapshot(snapshot, "none", live);
 		else {
 			await webPages.runDocMethod.submit({
 				name: message.metadata?.pageId,
 				method: "restore_snapshot",
 				snapshot,
+				live,
 			});
 		}
 		// 3. Reload the (now truncated) chat — restoreSnapshot doesn't touch the session.

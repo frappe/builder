@@ -174,6 +174,7 @@
 								(message.metadata?.affectedBlocks?.length ||
 									message.metadata?.affectedScripts?.length ||
 									message.metadata?.revertSnapshot ||
+									message.metadata?.autoPublished ||
 									message.metadata?.debug)
 							"
 							class="mb-2 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-gray-4">
@@ -184,6 +185,14 @@
 								@select-block="selectBlockById"
 								@open-script="openScriptByName" />
 
+							<Tooltip
+								v-if="message.metadata?.autoPublished"
+								:text="message.metadata.autoPublished === 'staging' ? 'Auto-publish put this edit on staging' : 'Auto-publish put this edit live'">
+								<span class="inline-flex items-center gap-1">
+									<span class="lucide-cloud-upload size-3" />
+									{{ message.metadata.autoPublished === "staging" ? "On staging" : "Published" }}
+								</span>
+							</Tooltip>
 							<Tooltip v-if="canRevert(message)" text="Revert the page to before this AI edit">
 								<button
 									class="inline-flex items-center gap-1 transition-colors hover:text-ink-gray-7 disabled:cursor-not-allowed disabled:opacity-40"
@@ -489,6 +498,15 @@
 						tooltip="Thinking effort"
 						class="shrink-0"
 						@click="menu.toggle(effortLevel(bob))" />
+					<Button
+						variant="ghost"
+						size="xs"
+						:icon="builderStore.aiAutoPublish ? undefined : 'lucide-cloud-upload'"
+						:icon-left="builderStore.aiAutoPublish ? 'lucide-cloud-upload' : undefined"
+						:label="builderStore.aiAutoPublish ? 'Auto-publish' : undefined"
+						:tooltip="builderStore.aiAutoPublish ? 'Bob publishes finished edits' : 'Publish Bob\'s edits automatically'"
+						class="shrink-0"
+						@click="menu.toggle(publishLevel())" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
 						<Badge variant="subtle" :theme="creditsTheme(credits)" :label="creditsLabel(credits)" />
 					</Tooltip>
@@ -560,6 +578,7 @@ import { commandToken } from "@/components/ai/slashCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
 import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
+import { publishLevel } from "@/components/ai/commands/publishing";
 import { modelLevel } from "@/components/ai/commands/models";
 import { caretAtEdge, usePromptHistory } from "@/components/ai/promptHistory";
 import { providersLevel } from "@/components/ai/commands/providers";

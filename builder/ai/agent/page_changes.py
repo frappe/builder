@@ -13,7 +13,7 @@ import re
 
 import frappe
 
-from builder.ai import locks
+from builder.ai import auto_publish, locks
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.selectors import walk_blocks
 from builder.ai.agent.tree import WorkingTree, insert_child
@@ -389,11 +389,18 @@ def apply_page_edit(item: dict) -> dict:
 			save_draft_blocks(page_id, tree.root)
 		if fields:
 			save_page_settings(page_id, fields)
+		# the user's OK is the end of this edit, so auto-publish puts it out now
+		published, error = auto_publish.try_publish(page_id) if auto_publish.is_on() else (None, "")
 	if tree:
 		sync_open_editors(page_id, tree.root)
-	if fields:
+	if fields or published:
 		refetch_open_editors(page_id)
-	return {"status": "changed", "detail": "; ".join(item.get("changes") or [])}
+	result = {"status": "changed", "detail": "; ".join(item.get("changes") or [])}
+	if published:
+		result["published"] = published
+	elif error:
+		result["publish_failed"] = error
+	return result
 
 
 def sync_open_editors(page_id: str, root: dict) -> None:
@@ -434,6 +441,10 @@ def outcome_text(results: list[dict]) -> str:
 			lines.append(
 				f"The user left out {name}, so it was not {'created' if r['action'] == 'create' else 'changed'}."
 			)
+		elif r.get("published"):
+			lines.append(f"Changed {name} and put it {'on staging' if r['published'] == 'staging' else 'live'}.")
+		elif r.get("publish_failed"):
+			lines.append(f"Changed {name}, but publishing it failed ({r['publish_failed']}), so it's a draft.")
 		else:
 			lines.append(f"{'Created' if r['status'] == 'created' else 'Changed'} {name}.")
 	return " ".join(lines) or "Nothing to apply."
