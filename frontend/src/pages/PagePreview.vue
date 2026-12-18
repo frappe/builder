@@ -1,6 +1,6 @@
 <template>
 	<div class="flex h-screen flex-col bg-surface-base">
-		<div v-if="!isFullscreen" class="grid grid-cols-[1fr_auto_1fr] items-center border-b px-3 py-2">
+		<div v-if="!showToolbarOnly" class="grid grid-cols-[1fr_auto_1fr] items-center border-b px-3 py-2">
 			<div class="flex items-center gap-1">
 				<Button
 					variant="ghost"
@@ -48,9 +48,13 @@
 		<div
 			ref="previewContainer"
 			class="relative flex flex-1 justify-center overflow-hidden bg-surface-gray-1"
-			:class="{ 'px-6 pt-6': !isFullscreen }">
-			<PreviewFloatingToolbar v-if="isFullscreen" :container="previewContainer" :actions="toolbarActions" />
-			<div class="relative h-full bg-white" :style="{ width: frameWidth }">
+			:class="{ 'px-6 pt-6': !showToolbarOnly }">
+			<PreviewFloatingToolbar
+				v-if="showToolbarOnly"
+				:container="previewContainer"
+				:actions="toolbarActions"
+				:pinned="builderStore.isSmallScreen" />
+			<div class="relative h-full shrink-0 bg-white" :style="frameStyle">
 				<iframe
 					:src="previewRoute"
 					frameborder="0"
@@ -58,7 +62,7 @@
 					class="h-full w-full"
 					ref="previewFrame"></iframe>
 				<div v-if="loading || resizing" class="absolute inset-0"></div>
-				<template v-if="!isFullscreen">
+				<template v-if="!showToolbarOnly">
 					<PanelResizer
 						v-for="side in resizerSides"
 						:key="side"
@@ -90,7 +94,7 @@ import usePageStore, { DETACHED_PREVIEW_CHANNEL } from "@/stores/pageStore";
 import { BuilderPage } from "@/types/doctypes";
 import { Button, useKeyboardShortcut } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
-import { useDebounceFn, useEventListener, useStorage } from "@vueuse/core";
+import { useDebounceFn, useElementSize, useEventListener, useStorage } from "@vueuse/core";
 import { Ref, computed, onActivated, onDeactivated, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
@@ -109,9 +113,9 @@ const loading = ref(true);
 
 const actions = computed(() => ({
 	back: {
-		icon: canGoBack.value ? "lucide-arrow-left" : "lucide-pencil",
-		label: canGoBack.value ? __("Back") : __("Edit"),
-		onClick: goBack,
+		icon: canGoBack.value || builderStore.isSmallScreen ? "lucide-arrow-left" : "lucide-pencil",
+		label: canGoBack.value || builderStore.isSmallScreen ? __("Back") : __("Edit"),
+		onClick: builderStore.isSmallScreen ? leavePreview : goBack,
 	},
 	reload: { icon: "lucide-rotate-cw", label: __("Reload"), onClick: setPreviewURL },
 	enterFullscreen: {
@@ -119,7 +123,11 @@ const actions = computed(() => ({
 		label: __("Full screen"),
 		onClick: () => setFullscreen(true),
 	},
-	exitFullscreen: { icon: "lucide-tablet-smartphone", label: __("Show Breakpoints"), onClick: () => setFullscreen(false) },
+	exitFullscreen: {
+		icon: "lucide-tablet-smartphone",
+		label: __("Show Breakpoints"),
+		onClick: () => setFullscreen(false),
+	},
 	detach: { icon: "lucide-external-link", label: __("Open in New Tab"), onClick: detachPreview },
 	darkMode: {
 		icon: isDark.value ? "lucide-sun" : "lucide-moon",
@@ -132,16 +140,19 @@ const deviceBreakpoints = [
 	{
 		icon: "lucide-monitor",
 		device: "desktop",
+		label: __("Desktop"),
 		width: 1400,
 	},
 	{
 		icon: "lucide-tablet",
 		device: "tablet",
+		label: __("Tablet"),
 		width: 800,
 	},
 	{
 		icon: "lucide-smartphone",
 		device: "mobile",
+		label: __("Phone"),
 		width: 420,
 	},
 ];
@@ -164,6 +175,12 @@ const goBack = () => {
 	router.push({ name: "builder", params: { pageId: route.params.pageId || "new" } });
 };
 
+// the editor does not open on a phone, so go back to where the preview was opened from
+const leavePreview = () => {
+	if (window.history.state?.back) router.back();
+	else router.push({ name: "home" });
+};
+
 // a blocked popup leaves this the only preview, so stay
 const detachPreview = () => {
 	if (pageStore.detachPreview(route.params.pageId as string)) goBack();
@@ -178,7 +195,35 @@ useEventListener(new BroadcastChannel(DETACHED_PREVIEW_CHANNEL), "message", () =
 	}
 });
 const canGoBack = computed(() => cameFromEditor.value || hasEditorTab.value);
-const frameWidth = computed(() => (isFullscreen.value ? "100%" : `${width.value}px`));
+// a phone has no room for breakpoints, so it always shows the full screen layout
+const showToolbarOnly = computed(() => isFullscreen.value || builderStore.isSmallScreen);
+const frameWidth = computed(() => (showToolbarOnly.value ? "100%" : `${width.value}px`));
+
+// a phone previews any breakpoint: the frame takes its width and scales down to the screen
+const phoneDevice = ref(deviceBreakpoints[2]);
+const phoneDeviceMenu = computed(() => ({
+	icon: phoneDevice.value.icon,
+	label: phoneDevice.value.label,
+	options: deviceBreakpoints.map((breakpoint) => ({
+		label: breakpoint.label,
+		icon: breakpoint.icon,
+		selected: breakpoint.device === phoneDevice.value.device,
+		onClick: () => (phoneDevice.value = breakpoint),
+	})),
+}));
+const container = useElementSize(previewContainer);
+const frameStyle = computed(() => {
+	// a phone is the screen itself
+	if (!builderStore.isSmallScreen || phoneDevice.value.device === "mobile")
+		return { width: frameWidth.value };
+	const scale = container.width.value / phoneDevice.value.width;
+	return {
+		width: `${phoneDevice.value.width}px`,
+		height: `${container.height.value / scale}px`,
+		transform: `scale(${scale})`,
+		transformOrigin: "top center",
+	};
+});
 
 const resizerSides = ["left", "right"] as const;
 const resizers = ref<InstanceType<typeof PanelResizer>[]>([]);
@@ -320,10 +365,12 @@ const headerActions = computed(() => [
 	...(cameFromEditor.value ? [actions.value.detach] : []),
 ]);
 
+// a phone's preview reloads itself when the page is saved
 const toolbarActions = computed(() => [
 	actions.value.back,
-	actions.value.reload,
-	actions.value.exitFullscreen,
+	...(builderStore.isSmallScreen
+		? [phoneDeviceMenu.value]
+		: [actions.value.reload, actions.value.exitFullscreen]),
 	actions.value.darkMode,
 ]);
 
@@ -363,7 +410,7 @@ onActivated(() => {
 		pageStore.loadRouteVariables(pageId);
 		pageStore.setActivePage(pageId);
 	}
-	
+
 	builderStore.realtime.doc_subscribe("Builder Page", pageId);
 	builderStore.realtime.on("doc_update", reloadOnPageSave);
 	setPreviewURL();
