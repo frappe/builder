@@ -15,17 +15,16 @@ import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
 import type { AILiveTurn, AIProvider, AITurnStep, ChatMessage } from "@/components/ai/types";
 import { buildLocalMessage } from "@/components/ai/blockFields";
-import type BuilderCanvas from "@/components/BuilderCanvas.vue";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
 import usePageStore from "@/stores/pageStore";
 import { confirm, getErrorMessage } from "@/utils/helpers";
-import { blockLabel, getScreenContext } from "@/utils/sharedScreen";
+import { blockLabel, getScreenContext, screenHome } from "@/utils/sharedScreen";
 import { useBuilderToken } from "@/utils/useBuilderToken";
 import { useLocalStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
-import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { computed, inject, nextTick, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 
 /**
  * Orchestrates the Builder AI chat: holds UI state, sends each user turn to the
@@ -36,13 +35,9 @@ export class AIChatController {
 	private readonly builderStore = useBuilderStore();
 	private readonly canvasStore = useCanvasStore();
 	private readonly pageStore = usePageStore();
-	private readonly route = useRoute();
 	private readonly router = useRouter();
 	// Bob edits the page, so everything lands here even while a component is open
-	private readonly pageCanvas: PageCanvas = inject(
-		"pageCanvas",
-		shallowRef<InstanceType<typeof BuilderCanvas> | null>(null),
-	);
+	private readonly pageCanvas = inject<PageCanvas>("pageCanvas")!;
 	private readonly dispatcher: ToolDispatcher;
 
 	readonly prompt = ref("");
@@ -152,22 +147,21 @@ export class AIChatController {
 	private lastStreamRenderAt = 0;
 
 	/** Empty for a chat off the editor: its turns run on the site, with no canvas. */
-	readonly pageId = computed(() => (this.onPage ? (this.route.params.pageId as string) : ""));
-	readonly isUnsavedPage = computed(() => !this.pageId.value || this.pageId.value === "new");
-	readonly canChat = computed(() => !this.onPage || !this.isUnsavedPage.value);
 	/** Where the next turn runs, such as "page:<id>" or "dashboard". The chat goes on from anywhere. */
-	readonly home = computed(() => {
-		if (!this.onPage) return this.panelHome();
-		return this.pageId.value ? `page:${this.pageId.value}` : "";
-	});
+	readonly home = screenHome;
+	/** The page open in the editor: only the editor tells a page's home. */
+	readonly pageId = computed(() => (this.home.value.startsWith("page:") ? this.home.value.slice(5) : ""));
+	/** The chat is on the page open in the editor, and edits its canvas. */
+	readonly onPage = computed(() => !!this.pageId.value);
+	readonly canChat = computed(() => !!this.home.value && this.pageId.value !== "new");
 	/** The open page's channel, where the canvas hears the edits of any chat. */
-	readonly pageChannel = computed(() => (this.pageId.value ? `page:${this.pageId.value}` : ""));
+	readonly pageChannel = computed(() => (this.onPage.value ? this.home.value : ""));
 	// Every enabled provider's models, in the order the registry returns them —
 	// which providers exist is site configuration (Builder AI Provider), not a
 	// fixed list, so the picker must not name one.
 	readonly currentProviderModels = computed(() => this.availableModels.value.flatMap((p) => p.models || []));
 	readonly selectedBlocks = computed<Block[]>(
-		() => ((this.onPage && this.canvasStore.activeCanvas?.selectedBlocks) || []) as Block[],
+		() => ((this.onPage.value && this.canvasStore.activeCanvas?.selectedBlocks) || []) as Block[],
 	);
 	/** Blocks the user explicitly attached to the next message — canvas selection
 	 * by itself sends nothing. */
@@ -219,7 +213,7 @@ export class AIChatController {
 	});
 	/** A turn saves the canvas first, and with a component open on the canvas that
 	 * would write the component over the page draft. */
-	readonly isEditingPage = computed(() => !this.onPage || this.canvasStore.editingMode === "page");
+	readonly isEditingPage = computed(() => !this.onPage.value || this.canvasStore.editingMode === "page");
 	readonly canSubmit = computed(
 		() =>
 			!!this.prompt.value.trim() &&
@@ -230,12 +224,7 @@ export class AIChatController {
 			!this.selectedModelUnusable.value,
 	);
 
-	/** `onPage`: the chat is on the page open in the editor, and edits its canvas.
-	 * Off the editor, `panelHome` gives the home its turns run at. */
-	constructor(
-		readonly onPage: boolean,
-		private readonly panelHome: () => string = () => "dashboard",
-	) {
+	constructor() {
 		this.dispatcher = new ToolDispatcher(this.pageStore, this.pageCanvas);
 
 		watch(
@@ -599,7 +588,7 @@ export class AIChatController {
 			useBuilderToken().clearTokenHistory();
 		}
 		// a dashboard chat's working page is on no canvas here
-		if (this.onPage && (resources.includes("page_data") || resources.includes("page"))) {
+		if (this.onPage.value && (resources.includes("page_data") || resources.includes("page"))) {
 			const pageId = this.pageId.value;
 			const pageLoadToken = this.pageStore.pageLoadToken;
 			const page = await this.pageStore.fetchActivePage(pageId).catch(() => null);
@@ -1010,7 +999,7 @@ export class AIChatController {
 			// The server edits the page authoritatively from draft_blocks — flush any
 			// unsaved canvas changes first so the turn (and its revert snapshot) starts
 			// from exactly what the user sees.
-			if (this.onPage) await this.pageStore.savePage();
+			if (this.onPage.value) await this.pageStore.savePage();
 			if (!stillOwned()) return;
 			const result = await createResource({
 				url: "builder.ai.api.run",

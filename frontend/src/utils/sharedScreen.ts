@@ -32,6 +32,8 @@ const screen = computed(() => {
 	const view = innermost.value;
 	return view ? JSON.stringify({ screen_context: { home: view.home(), ...view.screenContext() } }) : "";
 });
+/** The home of the view on screen, where Bob's next turn runs. Empty when no view tells it. */
+export const screenHome = computed(() => innermost.value?.home() ?? "");
 let sent = "";
 let isStarted = false;
 

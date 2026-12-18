@@ -1,7 +1,8 @@
 <template>
 	<div
 		class="toolbar flex h-12 items-center justify-end border-b-[1px] border-outline-gray-1 bg-surface-base p-2 px-3 py-1">
-		<div class="flex gap-2">
+		<div class="flex items-center gap-2">
+			<BobToggle />
 			<Button
 				variant="solid"
 				iconLeft="lucide-plus"
@@ -14,6 +15,7 @@
 </template>
 
 <script setup lang="ts">
+import BobToggle from "@/components/BobToggle.vue";
 import { __ } from "@/translation";
 import { useDashboardState } from "@/composables/useDashboardState";
 

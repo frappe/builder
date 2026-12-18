@@ -6,7 +6,7 @@ import LayersTab from "@/components/LeftPanelTabs/LayersTab.vue";
 import useBuilderStore from "@/stores/builderStore";
 import { createRegistry, type RegistryItem } from "@/utils/createRegistry";
 import type { KeyboardShortcutCombo } from "frappe-ui";
-import { defineAsyncComponent, type Component } from "vue";
+import { type Component, h } from "vue";
 import { __ } from "@/translation";
 
 export type LeftPanelTab = RegistryItem & {
@@ -85,15 +85,13 @@ leftPanelTabs.register({
 	isActive: () => builderStore.showTokenManager,
 });
 
+// GlobalBobPanel moves Bob's one chat panel in here; Mod+Shift+O is its own shortcut, as on the dashboard
 leftPanelTabs.register({
 	name: "Chat",
 	keepOpenOnSelection: true,
 	label: __("Bob AI"),
 	icon: "lucide-sparkle",
-	// the panel brings its own markdown, yaml and sanitiser stack, so it waits to be opened
-	component: defineAsyncComponent(() => import("@/components/BuilderAIChatPanel.vue")),
-	props: () => ({ onPage: true }),
-	shortcut: "Mod+Shift+O",
+	component: { render: () => h("div", { id: "editor-bob-slot", class: "h-full" }) },
 	// the composer's controls and the chat bubbles stop fitting below this
 	minWidth: 300,
 });
