@@ -23,7 +23,10 @@ if TYPE_CHECKING:
 logger = frappe.logger("builder.ai.agent.preview")
 logger.setLevel(logging.INFO)
 
-MAX_PREVIEWS_PER_TURN = 2  # hard cost bound — a screenshot loop can't run away
+# Hard cost bounds, so a screenshot loop can't run away: looks at the working page, and
+# references (other pages) on their own budget, so studying one leaves the self-review its looks.
+MAX_PREVIEWS_PER_TURN = 3
+MAX_REFERENCE_PREVIEWS_PER_TURN = 2
 MAX_IMAGE_VIEWS_PER_TURN = 3
 MAX_IMAGE_BYTES = 3 * 1024 * 1024  # mirrors BlockCodec.validate_image_data's cap
 VIEWPORTS = {"desktop": (1280, 900), "tablet": (768, 1024), "mobile": (390, 844)}
@@ -278,9 +281,15 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 			return f"FAILED: {why}."
 	if not page_id or not frappe.db.exists("Builder Page", page_id):
 		return "FAILED: no page in context — open or create a page first."
-	if ctx.workspace.preview_count >= MAX_PREVIEWS_PER_TURN:
+	own_page = page_id == ctx.workspace.page_id
+	if own_page and ctx.workspace.preview_count >= MAX_PREVIEWS_PER_TURN:
 		ctx.workspace.unreviewed_build = False
-		return "Preview limit reached for this turn — proceed with what you have."
+		return (
+			"Preview limit reached for this turn: finish with what you have, and say in your reply "
+			"what you couldn't check."
+		)
+	if not own_page and ctx.workspace.reference_previews >= MAX_REFERENCE_PREVIEWS_PER_TURN:
+		return "Reference preview limit reached for this turn: read_page gives that page's exact values."
 	page = frappe.get_doc("Builder Page", page_id)
 	viewport = args.get("viewport") if args.get("viewport") in VIEWPORTS else "desktop"
 	color_scheme = args.get("color_scheme") if args.get("color_scheme") in COLOR_SCHEMES else "light"
@@ -290,9 +299,12 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	except Exception as error:
 		logger.warning("preview_page: %s failed to render", page_id, exc_info=True)
 		return page_error(page, error)
-	# a look at the page, even one the renderer can't finish, lets the turn end
-	ctx.workspace.unreviewed_build = False
-	ctx.workspace.preview_count += 1
+	if own_page:
+		# a look at the page, even one the renderer can't finish, lets the turn end
+		ctx.workspace.unreviewed_build = False
+		ctx.workspace.preview_count += 1
+	else:
+		ctx.workspace.reference_previews += 1
 	web = may_reach_web(ctx)
 	try:
 		image, unreadable = capture_with_contrast(markup, viewport, block_external=not web)
@@ -303,7 +315,7 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 			"Continue without the visual check — do not retry."
 		)
 	refresh_page_thumbnail(page)
-	note = contrast_note(unreadable) if page_id == ctx.workspace.page_id else ""
+	note = contrast_note(unreadable) if own_page else ""
 	# A text-only model can't receive the image — attaching it kills the whole turn
 	# (OpenRouter: "No endpoints found that support image input"). The screenshot
 	# still refreshed the page thumbnail above; just skip the visual review.
@@ -326,7 +338,7 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 		extent += " They stop before the end of the page; anything past that you have NOT seen."
 	# A screenshot of ANOTHER page is a reference to study, not a build to review —
 	# the self-review rubric below would send the model off editing blocks it can't reach.
-	if page_id != ctx.workspace.page_id:
+	if not own_page:
 		return (
 			f"{extent} This is another page of the site, attached as a visual REFERENCE for "
 			"your eyes only. Study its design language — palette, typography, spacing rhythm, "

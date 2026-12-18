@@ -69,6 +69,7 @@ class PageWorkspace(AgentWorkspace):
 		self.style_sets: dict[str, dict] = {}
 		# Capped, so a screenshot loop or a reference sweep can't run up cost or context.
 		self.preview_count = 0
+		self.reference_previews = 0
 		self.image_views = 0
 		self.page_read_count = 0
 		# A page generated this turn that no preview has looked at yet, and the lines of

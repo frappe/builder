@@ -268,6 +268,45 @@ class TestPreviewOffTheWeb(IntegrationTestCase):
 		self.assertFalse(thumbnail())
 
 
+class TestPreviewBudget(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		self.page_id = make_page("Studio", f"pb-{frappe.generate_hash(length=6)}", [heading("pbhead", "Hi")])
+		self.reference = make_page("Ref", f"pb-{frappe.generate_hash(length=6)}", [heading("pbref", "Hi")])
+		self.runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page_id))
+		)
+
+	def preview(self, **args) -> str:
+		with (
+			patch("builder.html_preview_image.render_full_page", return_value=b"webp"),
+			patch("builder.ai.agent.tools.preview.refresh_page_thumbnail"),
+			patch("builder.ai.models.ModelRegistry.supports_vision", return_value=True),
+			patch("builder.ai.agent.tools.preview.attach_to_model", return_value=(1, True)),
+		):
+			return run_preview_page(self.runner, args)
+
+	def test_a_reference_preview_leaves_the_working_page_its_looks(self):
+		workspace = self.runner.workspace
+		workspace.unreviewed_build = True
+
+		self.assertIn("visual REFERENCE", self.preview(page_id=self.reference))
+		self.assertEqual(workspace.preview_count, 0)
+		self.assertTrue(workspace.unreviewed_build)
+
+		for _ in range(3):
+			self.assertNotIn("limit reached", self.preview())
+		self.assertFalse(workspace.unreviewed_build)
+		self.assertIn("say in your reply what you couldn't check", self.preview())
+
+	def test_references_have_a_budget_of_their_own(self):
+		self.preview(page_id=self.reference)
+		self.preview(page_id=self.reference)
+
+		self.assertIn("Reference preview limit reached", self.preview(page_id=self.reference))
+		self.assertNotIn("limit reached", self.preview())
+
+
 class TestPreviewPageErrors(IntegrationTestCase):
 	def test_a_page_that_raises_says_why_instead_of_blaming_the_renderer(self):
 		import frappe
