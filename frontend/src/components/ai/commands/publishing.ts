@@ -12,5 +12,5 @@ export async function toggleAutoPublish(): Promise<void> {
 		toast.error(getErrorMessage(error, "Couldn't change auto-publish"));
 		return;
 	}
-	toast.success(on ? "Auto-publish on: Bob's finished edits go live" : "Auto-publish off: you publish Bob's edits");
+	toast.success(on ? "Bob's edits now go live by themselves" : "Bob's edits now wait for you to publish");
 }
