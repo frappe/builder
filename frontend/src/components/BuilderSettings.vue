@@ -48,8 +48,7 @@
 </template>
 <script setup lang="ts">
 import { settingsGroupLabels, settingsGroups, settingsItems } from "@/components/Settings";
-import builderProjectFolder from "@/data/builderProjectFolder";
-import { builderSettings } from "@/data/builderSettings";
+import { loadSettings } from "@/data/builderSettings";
 import useBuilderStore from "@/stores/builderStore";
 import usePageStore from "@/stores/pageStore";
 import { __ } from "@/translation";
@@ -74,14 +73,7 @@ const selectedItem = ref<string>(
 const settingsLoaded = ref(false);
 
 onMounted(async () => {
-	const promises = [];
-	if (!builderSettings.doc) {
-		promises.push(builderSettings.reload());
-	}
-	if (!builderProjectFolder.data) {
-		promises.push(builderProjectFolder.fetch());
-	}
-	await Promise.all(promises);
+	await loadSettings();
 	settingsLoaded.value = true;
 });
 

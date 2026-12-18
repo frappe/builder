@@ -65,6 +65,7 @@ export default {
 | `leftPanelTabs`, `toolbarItems`, `blockContextMenuOptions`, `propertySections`, `settingsItems` | The registries of the editor surfaces. `register` answers with its own unregister. |
 | `blockTemplates`                                                                                | Block templates in the Block Templates panel. `getBlock()` gives the block to insert. |
 | `dashboardItems`                                                                                | Views of the dashboard, beside All Pages. Each opens at `/dashboard/<name>`.      |
+| `setDashboardItemHeader(getter)`                                                                | The header of a dashboard item's view. See [A dashboard item](#a-dashboard-item)  |
 | `usePageStore`, `useCanvasStore`, `useBuilderStore`                                             | The editor's stores                                                                |
 | `blockController`, `Block`                                                                      | The selected blocks, and the block tree                                            |
 | `lucideIcon(name)`                                                                              | Any lucide icon, as a component for an `icon` field                                |
@@ -81,6 +82,52 @@ The `context` gives:
 | `name`, `label`, `version`                             | The installed plugin                                                         |
 | `state.get()`, `state.set(values)`, `state.unset(key)` | Values stored for the user who opens the editor. `set` merges at the top level. |
 | `setOpenHandler(handler)`                              | What the Open button in the plugin's details page runs                       |
+
+### A dashboard item
+
+A dashboard item is a view beside All Pages. It opens at `/dashboard/<name>`. Its component gets two props: `path`, the URL segments after `/dashboard/<name>/`, and `navigate(path)`, which opens another path of the item.
+
+```ts
+dashboardItems.register({
+	name: "notes",
+	label: "Notes",
+	icon: lucideIcon("lucide-notebook"),
+	component: NotesView,
+});
+```
+
+Builder draws the header of every dashboard item, so all views look the same, on desktop and on a phone. Do not draw a header in the view. Describe it with `setDashboardItemHeader` in the setup of the view:
+
+```vue
+<script setup lang="ts">
+import { lucideIcon, setDashboardItemHeader } from "builder";
+
+const props = defineProps<{ path: string[]; navigate: (path: string[]) => void }>();
+
+setDashboardItemHeader(() => ({
+	crumbs: [{ label: "Notes", path: [] }, { label: note.value?.title ?? "New Note" }],
+	actions: [
+		{ label: "Reload", icon: lucideIcon("lucide-refresh-cw"), onClick: reload },
+		{ label: "More", icon: lucideIcon("lucide-ellipsis"), options: [{ label: "Export", onClick: exportNote }] },
+	],
+	primaryAction: { label: "Save", onClick: save, loading: isSaving.value },
+}));
+</script>
+```
+
+| Field           | What Builder shows                                                                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crumbs`        | Breadcrumbs on desktop. On a phone, the last crumb is the title, and a back button opens the last crumb before it that has a `path`. Default: the item's label |
+| `actions`       | Buttons, or menus when they have `options`. An action with an icon is an icon button with a tooltip. On a phone, all actions share one "…" sheet     |
+| `primaryAction` | The main button, last and solid. It stays in the header on a phone                                                                                     |
+
+The header follows the values that the getter reads, and goes away when the view unmounts.
+
+The view's own content must fill the area that Builder gives it:
+
+- Use `h-full`, and let your own lists scroll. Builder keeps its header and the phone's tab bar in place.
+- Do not use `position: fixed` or a full-screen layer. On a phone, it covers Builder's header and tab bar.
+- Switch to a phone layout with `useBuilderStore().isSmallScreen`, true below 1024 pixels, so the view and Builder change at the same width.
 
 ### The chat panel
 

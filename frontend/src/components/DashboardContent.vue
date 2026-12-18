@@ -1,6 +1,6 @@
 <template>
 	<div class="no-scrollbar flex-1 overflow-auto">
-		<section class="m-auto mb-24 flex h-fit w-3/4 max-w-6xl flex-col pt-5">
+		<section class="m-auto mb-24 flex h-fit w-full max-w-6xl flex-col px-3.5 pt-5 lg:w-3/4 lg:px-0">
 			<!-- pages -->
 			<div>
 				<div v-if="!webPages.data?.length && !searchFilter && !activeFilterCount" class="col-span-full">
@@ -19,7 +19,7 @@
 						@click.capture="($event: MouseEvent) => handleClick($event, page)"
 						:key="page.page_name"
 						:page="page"
-						v-on-click-and-hold="() => enableSelectionMode(page)"></PageCard>
+						v-on-click-and-hold="() => onHold(page)"></PageCard>
 				</div>
 				<!-- list -->
 				<div v-if="displayType === 'list'">
@@ -29,7 +29,7 @@
 						:selected="selectedPages.has(page.name)"
 						:key="page.page_name"
 						:page="page"
-						v-on-click-and-hold="() => enableSelectionMode(page)"></PageListItem>
+						v-on-click-and-hold="() => onHold(page)"></PageListItem>
 				</div>
 				<!-- tree -->
 				<div v-if="displayType === 'tree'">
@@ -49,11 +49,13 @@
 				{{ __("Load More") }}
 			</Button>
 		</section>
+		<PageActionsDropdown v-if="actionsPage" v-model:open="showPageActions" :page="actionsPage" />
 	</div>
 </template>
 
 <script setup lang="ts">
 import { __ } from "@/translation";
+import PageActionsDropdown from "@/components/PageActionsDropdown.vue";
 import PageCard from "@/components/PageCard.vue";
 import PageListItem from "@/components/PageListItem.vue";
 import RouteTreeView from "@/components/RouteTreeView.vue";
@@ -66,11 +68,13 @@ import { watchDebounced } from "@vueuse/core";
 import { useKeyboardShortcut } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
 import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 
 const routeTreeRef = ref<InstanceType<typeof RouteTreeView>>();
 
 const { capture } = useTelemetry();
 const builderStore = useBuilderStore();
+const router = useRouter();
 const {
 	searchFilter,
 	statusFilter,
@@ -197,6 +201,8 @@ const loadMore = () => {
 };
 
 const firstHold = ref(false);
+const actionsPage = ref<BuilderPage | null>(null);
+const showPageActions = ref(false);
 
 const handleClick = (e: MouseEvent, page: BuilderPage) => {
 	if (selectionMode.value) {
@@ -228,9 +234,22 @@ const handleClick = (e: MouseEvent, page: BuilderPage) => {
 			selectedPages.value.clear();
 			togglePageSelection(page);
 		}
+	} else if (builderStore.isSmallScreen) {
+		// the editor does not open on a small screen, so a tap opens the preview
+		e.preventDefault();
+		e.stopPropagation();
+		// the finger that held the page lifts while its actions are open
+		if (!showPageActions.value) router.push({ name: "preview", params: { pageId: page.name } });
 	} else {
 		capture("builder_page_opened", { page_name: page.page_name });
 	}
+};
+
+// a hold on a phone opens the page's actions, as its "…" does
+const onHold = (page: BuilderPage) => {
+	if (!builderStore.isSmallScreen) return enableSelectionMode(page);
+	actionsPage.value = page;
+	showPageActions.value = true;
 };
 
 const enableSelectionMode = (page: BuilderPage) => {

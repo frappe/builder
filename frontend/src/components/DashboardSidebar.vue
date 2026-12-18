@@ -100,15 +100,6 @@
 			<TrialBanner v-if="builderStore.isFCSite" />
 		</div>
 	</Sidebar>
-	<Dialog v-model="showSettingsDialog" :dismissable="false" size="5xl" bare>
-		<template #default>
-			<DialogTitle class="sr-only">{{ __("Global Builder Settings") }}</DialogTitle>
-			<DialogDescription class="sr-only">
-				{{ __("Configure global settings for this builder project.") }}
-			</DialogDescription>
-			<BuilderSettings @close="showSettingsDialog = false" :onlyGlobal="true" bare />
-		</template>
-	</Dialog>
 </template>
 <script lang="ts" setup>
 import { __ } from "@/translation";
@@ -119,100 +110,33 @@ import { dashboardItems } from "@/components/DashboardItems";
 import EditableSpan from "@/components/EditableSpan.vue";
 import FilesIcon from "@/components/Icons/Files.vue";
 import SettingsIcon from "@/components/Icons/SettingsGear.vue";
+import { useDashboardAppMenu } from "@/composables/useDashboardAppMenu";
 import { useDashboardState } from "@/composables/useDashboardState";
 import builderProjectFolder from "@/data/builderProjectFolder";
 import useBuilderStore from "@/stores/builderStore";
 import { BuilderProjectFolder } from "@/types/doctypes";
 import { promptCreateFolder } from "@/utils/dialogs";
 import { confirm } from "@/utils/helpers";
-import { useDark, useToggle } from "@vueuse/core";
 import {
 	createResource,
-	Dialog,
 	Dropdown,
 	ScrollArea,
 	Sidebar,
 	SidebarHeader,
-	SidebarHeaderProps,
 	SidebarItem,
 	SidebarLabel,
 } from "frappe-ui";
 import { TrialBanner } from "@framework/ui/components/TrialBanner";
-import { DialogDescription, DialogTitle } from "reka-ui";
-import { computed, defineAsyncComponent, h, ref } from "vue";
+import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
-const BuilderSettings = defineAsyncComponent(() => import("@/components/BuilderSettings.vue"));
-const isDark = useDark({
-	attribute: "data-theme",
-});
-const toggleDark = useToggle(isDark);
 const builderStore = useBuilderStore();
-const { showTemplatesDialog } = useDashboardState();
+const { showSettingsDialog } = useDashboardState();
+const appMenuItems = useDashboardAppMenu();
 const renamingFolder = ref("");
 const route = useRoute();
 const router = useRouter();
 const activeItem = computed(() => route.params.item);
-
-const apps = createResource({
-	url: "builder.api.get_apps",
-	cache: "other_apps",
-	auto: true,
-});
-
-const appsSubmenu = computed(() => {
-	return (apps.data || []).map((app: { route: string; logo: string; title: string }) => ({
-		label: app.title,
-		icon: h("img", { src: app.logo }),
-		onClick: () => window.open(app.route, "_self"),
-	}));
-});
-
-const appMenuItems = computed<SidebarHeaderProps["menuItems"]>(() => [
-	{
-		group: "Builder",
-		hideLabel: true,
-		options: [
-			{
-				label: __("New Page"),
-				onClick: () => (showTemplatesDialog.value = true),
-				icon: "lucide-plus",
-			},
-		],
-	},
-	{
-		group: "Options",
-		hideLabel: true,
-		options: [
-			{
-				label: __("Apps"),
-				icon: "lucide-grid",
-				submenu: appsSubmenu.value,
-			},
-			{
-				label: __("Toggle Theme"),
-				onClick: () => toggleDark(),
-				icon: isDark.value ? "lucide-sun" : "lucide-moon",
-			},
-			{
-				label: __("Settings"),
-				onClick: () => (showSettingsDialog.value = true),
-				icon: "lucide-settings",
-			},
-		],
-	},
-	{
-		group: "Help",
-		hideLabel: true,
-		options: [
-			{
-				label: __("Help"),
-				onClick: () => window.open("https://t.me/frappebuilder"),
-				icon: "lucide-info",
-			},
-		],
-	},
-]);
 
 const isFolderActive = (folderName: string) => {
 	return builderStore.activeFolder === folderName;
@@ -263,7 +187,6 @@ const deleteFolder = async (folderName: string) => {
 	);
 	setFolderActive("");
 };
-const showSettingsDialog = ref(false);
 const openSettings = (pane: string) => {
 	builderStore.settingsActiveTab = pane;
 	showSettingsDialog.value = true;

@@ -4,7 +4,7 @@
 		<div class="flex items-center justify-between gap-2">
 			<BuilderInput
 				type="text"
-				class="w-72"
+				class="w-full max-w-72"
 				placeholder="Search plugins"
 				icon-left="lucide-search"
 				:model-value="filter"
@@ -18,8 +18,9 @@
 				<Button
 					v-if="isDeveloperMode && canManagePlugins"
 					variant="solid"
-					icon-left="lucide-plug"
-					label="Load dev plugin"
+					icon="lucide-plug"
+					aria-label="Load dev plugin"
+					tooltip="Load dev plugin"
 					@click="showDevPluginDialog = true" />
 			</div>
 		</div>

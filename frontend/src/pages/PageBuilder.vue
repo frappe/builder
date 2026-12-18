@@ -7,6 +7,14 @@
 			<h1 class="text-p-2xl-semibold">{{ __("Screen too small") }}</h1>
 			<p class="text-p-base">{{ __("Please switch to a larger screen to edit") }}</p>
 		</div>
+		<div v-if="!editorDemo" class="flex gap-2">
+			<Button :label="__('All Pages')" icon-left="lucide-arrow-left" @click="router.push({ name: 'home' })" />
+			<Button
+				variant="solid"
+				:label="__('Preview')"
+				icon-left="lucide-eye"
+				@click="router.push({ name: 'preview', params: { pageId: route.params.pageId } })" />
+		</div>
 	</div>
 	<div
 		v-show="!builderStore.isSmallScreen"
