@@ -61,6 +61,10 @@ USER_FIXABLE_ERRORS = {
 }
 # litellm raises a plain APIError for 402, so it is matched by status rather than class
 PAYMENT_FAILURE = "The AI provider won't take this request: the account is out of credit or has a billing problem. Check it, or pick another model with /model."
+# The same with the site's key, whose account only the site's host can top up (site_key.py)
+HOST_PAYMENT_FAILURE = "The AI that comes with this site has run out of credit, so this request couldn't run. It isn't something you can fix here: try again later, or let your site's host know."
+# Anthropic turns away an account with no credit left with a 400, which litellm maps to BadRequestError
+ANTHROPIC_OUT_OF_CREDIT = "credit balance is too low"
 GENERIC_FAILURE = "Something went wrong while building your changes. Please try again."
 
 # How litellm reports a model declining to go on (Anthropic's stop_reason "refusal": its safety
@@ -77,16 +81,23 @@ class Refused(Exception):
 	"""A model stopped with a refusal. Not a failure of Builder's: the turn ends, saying so."""
 
 
-def user_facing_error(exc: BaseException) -> str:
-	"""A fixed, safe message for a failed turn: actionable when the user can fix it."""
+def user_facing_error(exc: BaseException, paid_by_host: bool = False) -> str:
+	"""A fixed, safe message for a failed turn: actionable when the user can fix it. `paid_by_host`: the
+	call went out with the site's key (site_key.is_site_key), so a billing problem is the host's to fix."""
 	if isinstance(exc, UsageLimitError):
 		return str(exc)
-	if getattr(exc, "status_code", None) == 402:
-		return PAYMENT_FAILURE
+	if is_out_of_credit(exc):
+		return HOST_PAYMENT_FAILURE if paid_by_host else PAYMENT_FAILURE
 	for cls in type(exc).__mro__:
 		if message := USER_FIXABLE_ERRORS.get(cls.__name__):
 			return message
 	return GENERIC_FAILURE
+
+
+def is_out_of_credit(exc: BaseException) -> bool:
+	"""The provider refused the call over the account's billing: a 402, or Anthropic's own 400 for it."""
+	status = getattr(exc, "status_code", None)
+	return status == 402 or (status == 400 and ANTHROPIC_OUT_OF_CREDIT in str(exc))
 
 
 def is_retryable(exc: BaseException) -> bool:

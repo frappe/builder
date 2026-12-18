@@ -5,7 +5,9 @@ from frappe.tests import UnitTestCase
 
 from builder.ai.llm import (
 	GENERIC_FAILURE,
+	HOST_PAYMENT_FAILURE,
 	NO_KEY,
+	PAYMENT_FAILURE,
 	TASK_PARAMS,
 	Effort,
 	complete_with_tools,
@@ -87,6 +89,30 @@ class TestUserFacingError(UnitTestCase):
 			status_code = 402
 
 		self.assertIn("out of credit", user_facing_error(APIError("check your payment status")))
+
+	def test_anthropic_s_out_of_credit_400_is_a_payment_failure_too(self):
+		class BadRequestError(Exception):
+			status_code = 400
+
+		# as litellm raises it on Anthropic's own route
+		error = BadRequestError(
+			'litellm.BadRequestError: AnthropicException - {"type":"error","error":{"type":'
+			'"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}'
+		)
+
+		self.assertEqual(user_facing_error(error), PAYMENT_FAILURE)
+		self.assertEqual(
+			user_facing_error(BadRequestError("messages: roles must alternate")), GENERIC_FAILURE
+		)
+
+	def test_out_of_credit_on_the_site_s_key_is_the_host_s_to_fix(self):
+		class APIError(Exception):
+			status_code = 402
+
+		message = user_facing_error(APIError("out of credit"), paid_by_host=True)
+
+		self.assertEqual(message, HOST_PAYMENT_FAILURE)
+		self.assertNotIn("/model", message)
 
 	def test_an_unavailable_model_points_at_the_picker(self):
 		class ServiceUnavailableError(Exception):

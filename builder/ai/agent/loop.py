@@ -36,7 +36,7 @@ from builder.ai.host_policy import with_rules
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
-from builder.ai.site_key import cache_write_tokens, redacted_traceback
+from builder.ai.site_key import cache_write_tokens, is_site_key, redacted_traceback
 from builder.ai.skills import Skills
 from builder.ai.turns import TurnQueue
 
@@ -903,7 +903,7 @@ class AgentRunner:
 					logger.error(f"Could not write the Error Log: {redacted_traceback()}")
 				# Never the raw provider/exception string: it can leak internals (keys, model
 				# ids, stack detail). Full error is logged above.
-				self.fail_turn(llm.user_facing_error(e))
+				self.fail_turn(llm.user_facing_error(e, is_site_key(self.api_key)))
 				return
 			# A step the loop can't watch ran past the budget and RQ stopped it. RQ kills
 			# the job a minute later, time enough to end the turn properly.
