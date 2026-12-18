@@ -78,6 +78,17 @@ class TestContextProviders(UnitTestCase):
 
 		self.assertIn({"role": "user", "content": "first\n\nsecond"}, messages)
 
+	def test_no_reply_is_made_up_for_the_context(self):
+		# after a turn that never answered, a made-up "Understood" read as Bob's answer to it
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner.loop_model = "m"
+		runner.context_providers = (Fixed("the page"),)
+
+		messages = runner.build_messages()
+
+		self.assertEqual([m["role"] for m in messages], ["system", "user", "user"])
+		self.assertEqual(messages[-1]["content"], "hi")
+
 
 EMPTY = {"blockId": "root", "element": "div", "children": []}
 

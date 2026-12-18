@@ -15,6 +15,14 @@ RECENT_SESSION_SCAN = 20
 # the "page" and "dashboard" kinds. A plugin's kind is its name, as "<publisher>/<plugin>".
 PAGE_KIND = "page"
 
+# A turn that ended on one of these statuses wrote no reply, only a status line for the chat, which stays out
+# of the replay. The message it was answering says so instead (AISession.no_reply_note).
+NO_REPLY_NOTES = {
+	"running": "[This message got no reply: the turn failed.]",
+	"error": "[This message got no reply: the turn failed.]",
+	"cancelled": "[This message got no reply: the user stopped the turn.]",
+}
+
 
 def home_kind(home: str) -> str:
 	return home.partition(":")[0]
@@ -285,7 +293,8 @@ class AISession:
 		"""Return the last N prior turns as proper role-tagged messages.
 
 		Excludes the current-turn user message (the agent loop appends a fresh
-		one) and transient chatter (running/error/cancelled turns). Durable
+		one) and transient chatter (running/error/cancelled turns), whose message
+		says instead that it got no reply (no_reply_note). Durable
 		status notes — e.g. the outcome of a confirmed action — stay in, so the
 		model knows on later turns what was actually applied.
 
@@ -311,7 +320,7 @@ class AISession:
 			role = r.get("role")
 			if not content or role not in ("user", "assistant"):
 				continue
-			if r.get("status") in ("running", "error", "cancelled"):
+			if r.get("status") in NO_REPLY_NOTES:
 				continue
 			# A proposed plan is persisted as just its headline (its sections and
 			# palette live in metadata, which the chat UI renders separately). Without
@@ -324,7 +333,7 @@ class AISession:
 			if role == "assistant":
 				content = self.sources_context_content(content, r.get("metadata_json"))
 			if role == "user":
-				content = self.sent_from(content, r.get("metadata_json"))
+				content = self.sent_from(content, r.get("metadata_json")) + self.no_reply_note(history, i)
 			parts = replay_documents.get(i, []) + (replay_images[i].parts() if i in replay_images else [])
 			if parts:
 				out.append({"role": role, "content": [{"type": "text", "text": content}, *parts]})
@@ -367,6 +376,14 @@ class AISession:
 		if not page.get("page_id") or page["page_id"] == self.page:
 			return content
 		return f"[Sent from the page '{page.get('title')}' ({page.get('route')}), id {page['page_id']}]\n{content}"
+
+	def no_reply_note(self, history: list[dict], i: int) -> str:
+		"""A note on the message at `i` when its turn failed or was stopped before replying. Without it the
+		model reads the next message as a follow-up to an answer it never gave. Only the row right after it
+		counts, since a note sent mid-turn sits between a message and its reply. A turn that died without
+		a row gets no note: its message runs on into the next, with no reply between them."""
+		after = history[i + 1].get("status") if i + 1 < len(history) else None
+		return f"\n\n{NO_REPLY_NOTES[after]}" if after in NO_REPLY_NOTES else ""
 
 	@staticmethod
 	def plan_context_content(headline: str, metadata_json: str | None) -> str:

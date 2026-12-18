@@ -259,3 +259,46 @@ class TestReadSourcesInHistory(IntegrationTestCase):
 
 		read = "[read_url answered: https://e.com/api/speakers/ fields=fullname,avatar_url; https://e.com/]"
 		self.assertEqual(replies, ["Made it blue.", f"Filled three cards.\n\n{read}"])
+
+
+class TestUnansweredTurnsInHistory(IntegrationTestCase):
+	def history(self, *rows) -> list[dict]:
+		session = AISession.create({"home": "dashboard"})
+		for role, content, status in rows:
+			session.append_message(role, content, metadata={"status": status} if status else None)
+		session.append_message("user", "hello? did that work?")  # the current turn's, left out
+		return AISession.get(session.name).build_context_messages()
+
+	def test_a_message_whose_turn_failed_says_it_got_no_reply(self):
+		history = self.history(
+			("user", "make the hero blue", None),
+			("assistant", "Something went wrong while building your changes.", "error"),
+		)
+
+		self.assertEqual(
+			history,
+			[
+				{
+					"role": "user",
+					"content": "make the hero blue\n\n[This message got no reply: the turn failed.]",
+				}
+			],
+		)
+
+	def test_a_stopped_turn_says_the_user_stopped_it(self):
+		history = self.history(("user", "make the hero blue", None), ("assistant", "Cancelled.", "cancelled"))
+
+		self.assertTrue(
+			history[0]["content"].endswith("[This message got no reply: the user stopped the turn.]")
+		)
+
+	def test_a_message_answered_after_a_mid_turn_note_gets_no_note(self):
+		history = self.history(
+			("user", "make the hero blue", None),
+			("user", "a darker blue", None),
+			("assistant", "Made it navy.", "complete"),
+		)
+
+		self.assertEqual(
+			[m["content"] for m in history], ["make the hero blue", "a darker blue", "Made it navy."]
+		)

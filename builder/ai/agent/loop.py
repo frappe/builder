@@ -388,11 +388,12 @@ class AgentRunner:
 
 		# The page identity and selections stay useful across tasks. Load the full
 		# tree on demand: this context is cached across rounds, but changed history
-		# ahead of it generally prevents reuse across turns.
+		# ahead of it generally prevents reuse across turns. No reply is made up for
+		# it: after a turn that never answered, one read as Bob's answer to that turn.
+		# Providers merge consecutive user messages, so it joins the request's turn.
 		context = "\n\n".join(text for provider in self.context_providers if (text := provider.text(self)))
 		if context:
 			messages.append({"role": "user", "content": context})
-			messages.append({"role": "assistant", "content": "Understood. I have the current context."})
 
 		user_text = self.prompt
 		user_text += "".join(

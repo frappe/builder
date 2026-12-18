@@ -30,7 +30,7 @@ class TestChangedSince(IntegrationTestCase):
 		sent = []
 
 		def complete(model_id, messages, *args, **kwargs):
-			sent.append(messages[-3]["content"])
+			sent.append(messages[-2]["content"])  # the page context, right before the request
 			return model()
 
 		runner = AgentRunner(
