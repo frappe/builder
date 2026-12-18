@@ -210,7 +210,7 @@ def set_design_token(ctx: "ToolContext", args: dict) -> str:
 
 def request_set_home_page(ctx: "ToolContext", args: dict) -> PendingAction:
 	route = (args.get("route") or "").strip()
-	return PendingAction(f"Set the site home page to '{route}'?", {"route": route})
+	return PendingAction(f"Set the site home page to '{route}'?", {"route": route}, confirm="Set home page")
 
 
 def publish_pages(ctx: "ToolContext", args: dict) -> str:
@@ -288,7 +288,7 @@ def pages_sharing(ref: str, page_id: str) -> str:
 def request_edit_global_settings(ctx: "ToolContext", args: dict) -> PendingAction:
 	payload = {f: args[f] for f in pending.GLOBAL_SETTING_FIELDS if f in args and args[f] is not None}
 	summary = f"Update site-wide settings ({', '.join(payload) or 'none'})? These load on EVERY page."
-	return PendingAction(summary, payload)
+	return PendingAction(summary, payload, confirm="Update")
 
 
 set_page_settings_tool = Tool(

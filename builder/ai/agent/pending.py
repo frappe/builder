@@ -2,10 +2,10 @@
 
 A sensitive tool has `needs_approval`, the function that describes its change (the tool is
 `side="terminal"`). In Bob's turn the loop calls only that, and the `PendingAction` it returns is
-shown as an Apply/Skip card: the turn ends, and the tool's handler does not run. On Apply, the
-`confirm_pending_settings` endpoint runs `apply_pending_action`, which calls the handler once,
-with the args the card saved. So every privileged write is user-triggered: the model can only
-*propose*.
+shown as a card with a confirm button and Skip: the turn ends, and the tool's handler does not run.
+On confirm, the `confirm_pending_settings` endpoint runs `apply_pending_action`, which calls the
+handler once, with the args the card saved. So every privileged write is user-triggered: the model
+can only *propose*.
 """
 
 from dataclasses import dataclass
@@ -24,11 +24,13 @@ if TYPE_CHECKING:
 
 @dataclass
 class PendingAction:
-	"""What a sensitive tool's needs_approval returns to ask the user: the card's text, and the args its
-	handler runs with once the user approves."""
+	"""What a sensitive tool's needs_approval returns to ask the user: the card's text, the args its
+	handler runs with once the user approves, and the button that approves it. The button answers the
+	card's question ("Import", "Delete"), which a bare "Apply" doesn't."""
 
 	summary: str
 	args: dict
+	confirm: str = "Apply"
 
 
 GLOBAL_SETTING_FIELDS = {"script", "style", "head_html", "body_html"}
@@ -49,9 +51,11 @@ def not_permitted(action: str) -> str:
 	)
 
 
-def request_confirmation(ctx: "AgentRunner", kind: str, summary: str, payload: dict) -> None:
+def request_confirmation(
+	ctx: "AgentRunner", kind: str, summary: str, payload: dict, confirm: str = "Apply"
+) -> None:
 	"""Persist + emit a pending sensitive action, then end the turn without mutating."""
-	metadata = {"status": "pending_action", "kind": kind, "payload": payload}
+	metadata = {"status": "pending_action", "kind": kind, "payload": payload, "confirm": confirm}
 	# The card is this turn's ONLY persisted message — without the timeline and
 	# trace, everything the turn did before proposing (a whole page build) is
 	# invisible on reload and undebuggable after the fact.
@@ -70,8 +74,8 @@ def request_confirmation(ctx: "AgentRunner", kind: str, summary: str, payload: d
 	ctx.events.emit(
 		"clarify",
 		question=summary,
-		options=["Apply", "Skip"],
-		pending_action={"kind": kind, "payload": payload},
+		options=[confirm, "Skip"],
+		pending_action={"kind": kind, "payload": payload, "confirm": confirm},
 		message_id=message_id,
 		after_commit=True,
 	)
