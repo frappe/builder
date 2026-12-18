@@ -14,9 +14,7 @@ SECRET = "sk-or-secret"
 
 def chat_session() -> tuple[str, str]:
 	page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Bob job"}).insert().name
-	session = frappe.get_doc(
-		{"doctype": "Builder AI Session", "session_user": "Administrator", "home": page_home(page)}
-	)
+	session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"})
 	return page, session.insert().name
 
 
@@ -24,7 +22,7 @@ class TestAgentJobs(IntegrationTestCase):
 	def test_queued_jobs_never_carry_the_api_key(self):
 		page, session = chat_session()
 		for queue in (
-			lambda: api.run("hi", page_home(page), model=MODEL["name"]),
+			lambda: api.run("hi", {"home": page_home(page)}, model=MODEL["name"]),
 			lambda: api.resume_after_action(session, "Applied."),
 		):
 			with (
@@ -44,7 +42,7 @@ class TestAgentJobs(IntegrationTestCase):
 			patch("builder.ai.api.resolve_api_key", return_value=SECRET),
 			patch("frappe.enqueue") as enqueue,
 		):
-			api.run("hi", page_home(page), model=MODEL["name"], session_id=session, effort="xhigh")
+			api.run("hi", {"home": page_home(page)}, model=MODEL["name"], session_id=session, effort="xhigh")
 			api.resume_after_action(session, "Applied.")
 
 		self.assertEqual(
@@ -59,7 +57,7 @@ class TestAgentJobs(IntegrationTestCase):
 			patch("frappe.enqueue"),
 			patch("builder.ai.api.capture") as capture,
 		):
-			api.run("hi", page_home(page), model=MODEL["name"], session_id=session)
+			api.run("hi", {"home": page_home(page)}, model=MODEL["name"], session_id=session)
 			api.resume_after_action(session, "Applied.")
 
 		capture.assert_called_once_with("builder_ai_used", "builder")
@@ -80,7 +78,7 @@ class TestAgentJobs(IntegrationTestCase):
 			patch("builder.ai.agent.loop.PageWorkspace"),
 			patch("builder.ai.agent.loop.AgentRunner") as runner,
 		):
-			run_agent_job("hi", MODEL["name"], home="page:home")
+			run_agent_job("hi", MODEL["name"], screen_context={"home": "page:home"})
 
 		self.assertEqual(runner.call_args.args, ("hi", MODEL["name"], SECRET))
 
@@ -94,12 +92,11 @@ class TestAgentJobs(IntegrationTestCase):
 			run_agent_job(
 				"hi",
 				MODEL["name"],
-				home="page:home",
-				screen_context={"tab": 1},
+				screen_context={"home": "page:home", "tab": 1},
 				workspace_args={"page_id": "new-page", "next_builds": [build]},
 			)
 
-		build_workspace.assert_called_once_with(
-			"page:home", screen_context={"tab": 1}, page_id="new-page", next_builds=[build]
-		)
+		screen = build_workspace.call_args.args[0]
+		self.assertEqual((screen.home, screen.values), ("page:home", {"tab": 1}))
+		self.assertEqual(build_workspace.call_args.kwargs, {"page_id": "new-page", "next_builds": [build]})
 		runner.assert_called_once_with("hi", MODEL["name"], SECRET, workspace=build_workspace.return_value)

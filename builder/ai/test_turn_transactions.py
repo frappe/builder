@@ -11,6 +11,7 @@ from builder.ai.agent import loop
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.page_writer import load_page_root
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, chunk, heading, make_page, texts
 
@@ -32,7 +33,7 @@ class TestTurnTransactions(IntegrationTestCase):
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"tx-home-{tag}", [heading("txhead", "Welcome")])
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 		frappe.db.commit()
 		# a page build keeps its raw output there
 		self.addCleanup(
@@ -93,7 +94,11 @@ class TestTurnTransactions(IntegrationTestCase):
 
 	def turn(self, model, generation=None, log_error=None) -> AgentRunner:
 		runner = AgentRunner(
-			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"go",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		# generate_page asks for the skill, which context gives an empty page only
 		runner.attached_skills.add("new-page")

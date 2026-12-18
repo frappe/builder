@@ -66,6 +66,12 @@ OUT_OF_ROOM_NUDGE = (
 	"Act now: keep the planning short and make the change in smaller edits, a section at a time."
 )
 
+# A fact, so the model does not take it as a new request.
+SCREEN_MOVED = (
+	"(While you worked, the user moved to {place}. Finish this turn's work as asked. "
+	"Their next message comes from there.)"
+)
+
 # A streaming round is retried on transient failure (litellm can't fall back mid-stream).
 # Backoff is STREAM_BACKOFF_BASE * 2**attempt → ~1s, 2s before the final give-up.
 STREAM_MAX_ATTEMPTS = 3
@@ -161,7 +167,7 @@ class AgentRunner:
 		# Every workspace the turn has, Builder's page workspace first. The runner closes them all.
 		self.workspaces: list[AgentWorkspace] = [workspace]
 		self.session_id = session_id
-		self.events = TurnEvents(self.user, session_id, workspace.home)
+		self.events = TurnEvents(self.user, session_id)
 		self.context_providers = (
 			*workspace.context_providers,
 			GuideContext(workspace.page_id),
@@ -208,6 +214,8 @@ class AgentRunner:
 		# Cache-breakpoint anchors, set by build_messages (see refresh_cache_markers).
 		self.history_end_index = 0
 		self.prompt_index = 0
+		# The home the user's tab moved to while this turn ran, once told (read_screen_move).
+		self.moved_to: str | None = None
 		# Redis run-lock token for this session's turn (see AISession.start_run).
 		self.run_token: str | None = None
 		# Per-turn token tally, summed across every LLM call this turn (the loop's
@@ -703,6 +711,19 @@ class AgentRunner:
 			)
 		self.tool_context.pending_images.clear()
 
+	def read_screen_move(self, messages: list[dict]) -> None:
+		"""Tell the model once when the user's tab moves to another home while the turn runs.
+		The turn keeps its work. Not saved: the next turn opens where the user is."""
+		from builder.ai.screen import ScreenContext, get_shared_screen
+
+		if not (shared := get_shared_screen()):
+			return
+		screen = ScreenContext.from_dict(shared["screen_context"])
+		if screen.home in (self.workspace.screen_context.home, self.moved_to):
+			return
+		self.moved_to = screen.home
+		messages.append({"role": "user", "content": SCREEN_MOVED.format(place=screen.describe())})
+
 	def read_notes(self, messages: list[dict]) -> None:
 		"""Messages the user sent while this turn ran, read in between rounds. Each is
 		saved as a user message of its own so later turns see it too."""
@@ -713,7 +734,10 @@ class AgentRunner:
 				note,
 				message_type="chat",
 				task_type="agent",
-				metadata={"screen_context": self.workspace.screen_context, "effort": self.effort.level},
+				metadata={
+					"screen_context": self.workspace.screen_context.as_dict(),
+					"effort": self.effort.level,
+				},
 			)
 			messages.append({"role": "user", "content": f"(Sent while you were working.)\n{note}"})
 			self.events.emit("note", text=note)
@@ -741,7 +765,7 @@ class AgentRunner:
 		One that can't open only keeps its own tools refused."""
 		if not (app := getattr(self.workspace, "screen_app", None)):
 			return
-		workspace = app(self.workspace.home, self.workspace.screen_context)
+		workspace = app(self.workspace.screen_context)
 		self.workspaces.append(workspace)
 		try:
 			workspace.open(self)
@@ -757,7 +781,7 @@ class AgentRunner:
 				"instructions give under an installed app."
 			)
 		if not (workspace := self.get_open_workspace(workspace_class)):
-			workspace = workspace_class(self.workspace.home, self.workspace.screen_context)
+			workspace = workspace_class(self.workspace.screen_context)
 			self.workspaces.append(workspace)
 		text = workspace.take(self.tool_context, target)
 		return text or f"The {name} workspace is open. Its tools work now."
@@ -829,7 +853,7 @@ class AgentRunner:
 		AISession.clear_notes(self.session_id)
 		started = time.monotonic()
 		logger.info(
-			f"AgentRunner.run: home={self.workspace.home}, model={self.model}, "
+			f"AgentRunner.run: home={self.workspace.screen_context.home}, model={self.model}, "
 			f"session_id={self.session_id}, user={self.user}"
 		)
 
@@ -921,6 +945,7 @@ class AgentRunner:
 					break
 				self.flush_pending_images(messages)
 				self.read_notes(messages)
+				self.read_screen_move(messages)
 				self.checkpoint()
 			else:
 				# Loop ran the full MAX_ROUNDS without the model finishing — a very large
@@ -1027,7 +1052,7 @@ class AgentRunner:
 			"AI turn done | home=%s rounds=%d llm_calls=%d prompt_tokens=%d "
 			"cached_tokens=%d completion_tokens=%d total_tokens=%d tool_failures=%d "
 			"stream_retries=%d elapsed_ms=%d stop=%s",
-			self.workspace.home,
+			self.workspace.screen_context.home,
 			len(self.trace),
 			self.usage["calls"],
 			self.usage["prompt_tokens"],
@@ -1146,12 +1171,13 @@ def run_agent_job(
 	prompt: str,
 	model: str,
 	*,
-	home: str,
-	screen_context: dict | None = None,
+	screen_context: dict,
 	workspace_args: dict | None = None,
 	**kwargs,
 ):
+	from builder.ai.screen import ScreenContext
+
 	# The queue carries ids, and no API key, so the key never sits in Redis. The workspace
 	# reads the database, so the job builds it.
-	workspace = PageWorkspace(home, screen_context=screen_context, **(workspace_args or {}))
+	workspace = PageWorkspace(ScreenContext.from_dict(screen_context), **(workspace_args or {}))
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

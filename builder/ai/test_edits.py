@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from builder.ai.agent.edits import EditScript, composition_notes
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tree import ComponentTree, WorkingTree
+from builder.ai.screen import ScreenContext
 
 
 def page():
@@ -227,7 +228,9 @@ class TestClosingReply(UnitTestCase):
 	def reply(self, ops, results, proposed="Done."):
 		from builder.ai.agent.loop import AgentRunner
 
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext("dashboard"))
+		)
 		runner.tool_context.propose_reply(proposed)
 		return runner.closing_reply(ops, results)
 
@@ -261,7 +264,9 @@ class TestClosingReply(UnitTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tools.generate import dropped_lines_note
 
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext("dashboard"))
+		)
 		self.assertEqual(dropped_lines_note(runner), "")
 		runner.workspace.generation_errors = ["line 45: unexpected text at `Morning`"]
 		self.assertIn("DROPPED LINES: 1 line(s)", dropped_lines_note(runner))

@@ -46,12 +46,12 @@ class GuideContext(ContextProvider):
 class AppScreenContext(ContextProvider):
 	"""What a plugin's screen shows, in the words of its app's workspace."""
 
-	def __init__(self, workspace: type["AgentWorkspace"], screen_context: dict):
+	def __init__(self, workspace: type["AgentWorkspace"], values: dict):
 		self.workspace = workspace
-		self.screen_context = screen_context
+		self.values = values
 
 	def text(self, turn: "AgentRunner") -> str:
-		return self.workspace.get_screen_text(self.screen_context)
+		return self.workspace.get_screen_text(self.values)
 
 
 class MemoryContext(ContextProvider):

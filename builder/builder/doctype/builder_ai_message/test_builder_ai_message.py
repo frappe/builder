@@ -9,7 +9,6 @@ class TestBuilderAIMessage(IntegrationTestCase):
 		session = frappe.get_doc(
 			{
 				"doctype": "Builder AI Session",
-				"home": "dashboard",
 				"session_user": "Administrator",
 				"status": "Active",
 			}

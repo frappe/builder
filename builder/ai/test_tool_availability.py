@@ -7,12 +7,13 @@ from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import Tool, build_default_registry
 from builder.ai.agent.workspace import AgentWorkspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 
 
 def turn(model="openrouter/test-model", page_id="page-x"):
 	"""A turn on a page, or with no page, a dashboard turn."""
-	workspace = PageWorkspace(page_home(page_id) if page_id else "dashboard")
+	workspace = PageWorkspace(ScreenContext(page_home(page_id) if page_id else "dashboard"))
 	return SimpleNamespace(loop_model=model, model=model, api_key="key", workspace=workspace)
 
 
@@ -35,7 +36,9 @@ class TestToolAvailability(UnitTestCase):
 		self.assertIn("write_page_data_script", tools)
 
 	def test_a_chat_with_no_page_refuses_the_page_tools_but_keeps_their_schemas(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext("dashboard"))
+		)
 		runner.workspace.open(runner)
 
 		self.assertFalse(runner.workspace.is_open)
@@ -46,14 +49,18 @@ class TestToolAvailability(UnitTestCase):
 				self.assertTrue(out.startswith("FAILED: this turn has no working page yet"), out)
 
 	def test_open_workspace_refuses_a_workspace_no_app_gives(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext("dashboard"))
+		)
 
 		out = runner.open_workspace("nope", None)
 
 		self.assertTrue(out.startswith("FAILED: there is no workspace named 'nope'"), out)
 
 	def test_an_app_tool_waits_until_the_turn_opens_its_workspace(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext("dashboard"))
+		)
 		runner.tools.extend([PIN_NOTE])
 		op = {"tool_name": "pin_note", "args": {}}
 
@@ -73,7 +80,7 @@ class TestToolAvailability(UnitTestCase):
 		self.assertFalse(runner.workspaces[-1].is_open)
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		runner.tool_context.unavailable_tools = frozenset({"research"})
 
 		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}})

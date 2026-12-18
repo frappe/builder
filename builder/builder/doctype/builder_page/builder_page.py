@@ -371,11 +371,6 @@ class BuilderPage(WebsiteGenerator):
 	def on_trash(self):
 		self.clear_route_cache()
 
-		from builder.ai.session import AISession, page_home
-
-		# another user's chat on this page goes too, whoever deletes the page
-		AISession.delete_home(page_home(self.name))
-
 		if self.is_template and self.template_group:
 			if frappe.conf.developer_mode:
 				delete_template_page_fixture(self, app=frappe.conf.get("template_target_app") or "builder")

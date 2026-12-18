@@ -7,6 +7,7 @@ from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.workspace import AgentWorkspace, get_installed_workspaces, get_screen_workspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel
 from builder.builder.tests.plugin_fixtures import INSTALLATION_DOCTYPE, make_installation
@@ -33,16 +34,14 @@ class TestPluginWorkspace(IntegrationTestCase):
 	def test_a_plugin_home_is_named_by_the_plugin(self):
 		for home in (PLUGIN, f"{PLUGIN}:drafts"):
 			with self.subTest(home=home):
-				workspace = PageWorkspace(home)
-				self.assertEqual(
-					(workspace.home, workspace.page_id, workspace.screen_app), (home, None, None)
-				)
+				workspace = PageWorkspace(ScreenContext(home))
+				self.assertEqual((workspace.page_id, workspace.screen_app), (None, None))
 
 	def test_the_app_that_ships_a_plugin_tells_its_screen_in_every_turn_there(self):
 		self.ship_in_app()
 		with self.workspace_hook(f"{__name__}.NotesWorkspace"):
-			workspace = PageWorkspace(PLUGIN, screen_context={"entry": "groceries"})
-			keys = PageWorkspace.get_screen_keys(PLUGIN)
+			workspace = PageWorkspace(ScreenContext(PLUGIN, {"entry": "groceries"}))
+			keys = ScreenContext(PLUGIN).keys
 
 		screen, _page = workspace.context_providers
 		self.assertEqual(screen.text(None), "The user is on the note groceries.")
@@ -111,7 +110,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 	def test_the_page_workspace_takes_the_editors_screen_keys(self):
 		screen = {"selected_blocks": [{"id": "hero", "label": "Hero"}], "canvas_theme": "dark"}
-		workspace = PageWorkspace(PLUGIN, screen_context=screen)
+		workspace = PageWorkspace(ScreenContext(PLUGIN, screen))
 
 		self.assertEqual(PageWorkspace.screen_keys, tuple(screen))
 		self.assertEqual(
@@ -120,7 +119,11 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 	def test_every_home_gets_the_same_system_prompt_and_tools_in_the_same_order(self):
 		# the provider caches the prompt from its start, so a chat that moves home keeps its cache
-		homes = (PageWorkspace(page_home("missing-page")), PageWorkspace("dashboard"), PageWorkspace(PLUGIN))
+		homes = (
+			PageWorkspace(ScreenContext(page_home("missing-page"))),
+			PageWorkspace(ScreenContext("dashboard")),
+			PageWorkspace(ScreenContext(PLUGIN)),
+		)
 		runners = [self.runner(workspace) for workspace in homes]
 
 		schemas = [runner.tools.schemas(runner.tools.unavailable(runner.tool_context)) for runner in runners]
@@ -130,8 +133,8 @@ class TestPluginWorkspace(IntegrationTestCase):
 		self.assertTrue({"edit_page", "query_records", "open_workspace"} <= set(runners[0].tools.names()))
 
 	def test_a_turn_runs_at_a_plugin_home(self):
-		session_id = AISession.create({"home": PLUGIN}).name
-		workspace = PageWorkspace(PLUGIN)
+		session_id = AISession.create().name
+		workspace = PageWorkspace(ScreenContext(PLUGIN))
 		runner = AgentRunner("hi", "m", "k", workspace=workspace, session_id=session_id)
 		model = ScriptedModel("Hello.")
 		sent = []

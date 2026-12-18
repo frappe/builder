@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
 	from builder.ai.agent.registry import Tool, ToolContext
+	from builder.ai.screen import ScreenContext
 
 
 class TurnBlocked(Exception):
@@ -126,11 +127,12 @@ class AgentWorkspace:
 
 	# The app's screen, at its plugin's homes.
 
-	# The screen_context keys it takes. save_screen refuses any other key, but the editor's.
+	# The keys of the screen context it takes, besides home. ScreenContext.save refuses any other
+	# key, but the editor's.
 	screen_keys: tuple[str, ...] = ()
 
 	@classmethod
-	def get_screen_text(cls, screen_context: dict) -> str:
+	def get_screen_text(cls, values: dict) -> str:
 		"""What the screen shows, told from its screen_keys in words. "" for nothing."""
 		return ""
 
@@ -146,10 +148,9 @@ class AgentWorkspace:
 	# Whether the tools that require this workspace can run. open sets it, close clears it.
 	is_open = False
 
-	def __init__(self, home: str, screen_context: dict | None = None):
-		self.home = home
-		# What the user's screen shows, as the chat panel sent it with the message.
-		self.screen_context = screen_context or {}
+	def __init__(self, screen_context: "ScreenContext"):
+		# The user's screen when they sent the message: its home, and what it shows.
+		self.screen_context = screen_context
 
 	@property
 	def context_providers(self) -> tuple["ContextProvider", ...]:

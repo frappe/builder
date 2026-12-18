@@ -14,6 +14,7 @@ from builder.ai.agent.tools.data import DataScriptTrial
 from builder.ai.agent.tools.settings import emit_refetch, set_page_settings
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.builder.doctype.builder_page.builder_page import BuilderPage
 
@@ -195,15 +196,20 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.tag = frappe.generate_hash(length=6)
 		self.open_page = make_page("Home", f"mpt-home-{self.tag}", [heading("homehead2", "Welcome")])
 		self.other = make_page("About", f"mpt-about-{self.tag}", [heading("abouthead2", "About us")])
-		self.session_id = AISession.create({"home": page_home(self.open_page)}).name
+		self.session_id = AISession.create().name
 		self.events = []
 
 	def run_turn(self, *rounds, next_builds=None, home=None):
+		home = home or page_home(self.open_page)
+		# as api.run does: the message keeps the home it was sent from
+		AISession.get(self.session_id).append_message(
+			"user", "change the about page", task_type="agent", metadata={"screen_context": {"home": home}}
+		)
 		runner = AgentRunner(
 			"change the about page",
 			"m",
 			"k",
-			workspace=PageWorkspace(home or page_home(self.open_page), next_builds=next_builds),
+			workspace=PageWorkspace(ScreenContext(home), next_builds=next_builds),
 			session_id=self.session_id,
 		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
@@ -247,7 +253,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.assertEqual(publish.call_args.kwargs["doctype"], "Builder Page")
 
 	def chat_in_dashboard(self):
-		self.session_id = AISession.create({"home": "dashboard"}).name
+		self.session_id = AISession.create().name
 
 	def run_dashboard_turn(self, *rounds):
 		return self.run_turn(*rounds, home="dashboard")
@@ -265,17 +271,17 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		reply = self.messages()[-1]["metadata"]
 		self.assertEqual([page["page_id"] for page in reply["workingPages"]], [self.other])
 		self.assertEqual(list(reply["revertSnapshots"]), [self.other])
-		# the chat hears its events in the dashboard, and the page's editors hear the edits
-		channels = {event.rsplit("_", 1)[1] for event, _ in self.events if event.startswith("ai_chat_")}
-		self.assertEqual(channels, {"dashboard", page_home(self.other)})
+		# the chat's events have no channel, and the page's editors hear the edits
+		channels = {event.partition("_page:")[2] for event, _ in self.events if event.startswith("ai_chat_")}
+		self.assertEqual(channels, {"", self.other})
 
 	def test_a_dashboard_turn_opens_several_pages_and_names_one_per_edit(self):
 		runner = AgentRunner(
 			"x",
 			"m",
 			"k",
-			workspace=PageWorkspace("dashboard"),
-			session_id=AISession.create({"home": "dashboard"}).name,
+			workspace=PageWorkspace(ScreenContext("dashboard")),
+			session_id=AISession.create().name,
 		)
 		workspace = runner.workspace
 		workspace.open(runner)
@@ -326,19 +332,21 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			[("open_workspace", {"workspace": "builder/page", "target": self.other})], "Read it."
 		)
 
-		runner = AgentRunner("x", "m", "k", workspace=PageWorkspace("dashboard"), session_id=self.session_id)
+		runner = AgentRunner(
+			"x", "m", "k", workspace=PageWorkspace(ScreenContext("dashboard")), session_id=self.session_id
+		)
 		context = PageContext(runner.workspace).text(runner)
 
 		self.assertIn(f"open_workspace('builder/page', '{self.other}')", context)
 
 	def test_a_page_approved_in_the_dashboard_builds_there(self):
 		self.chat_in_dashboard()
-		runner = AgentRunner("build", "m", "k", workspace=PageWorkspace("dashboard", page_id=self.other))
+		runner = AgentRunner(
+			"build", "m", "k", workspace=PageWorkspace(ScreenContext("dashboard"), page_id=self.other)
+		)
 
 		self.assertTrue(runner.workspace.off_screen)
-		self.assertEqual(
-			(runner.events.channel, runner.workspace.build_page["page_id"]), ("dashboard", self.other)
-		)
+		self.assertEqual(runner.workspace.build_page["page_id"], self.other)
 		self.assertIn(
 			"A new page the user approved. The user is outside the editor",
 			PageContext(runner.workspace).open_page_text(runner),
@@ -364,7 +372,11 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 	def test_a_question_card_waits_until_the_held_edits_are_shown(self):
 		runner = AgentRunner(
-			"x", "m", "k", workspace=PageWorkspace(page_home(self.open_page)), session_id=self.session_id
+			"x",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.open_page))),
+			session_id=self.session_id,
 		)
 		set_page_settings(runner.tool_context, {"page": self.other, "page_title": "Our story"})
 
@@ -452,7 +464,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		job = enqueue.call_args.kwargs
 		self.assertTrue(result["resumed"])
 		self.assertEqual(
-			(job["workspace_args"], job["home"]),
+			(job["workspace_args"], job["screen_context"]["home"]),
 			({"page_id": created, "next_builds": []}, page_home(self.open_page)),
 		)
 		self.assertIn("Open roles", job["prompt"])
@@ -463,7 +475,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			"build",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(self.open_page), page_id=new_page),
+			workspace=PageWorkspace(ScreenContext(page_home(self.open_page)), page_id=new_page),
 			session_id=self.session_id,
 		)
 		with patch(
@@ -479,17 +491,42 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			[(e, m["page_id"]) for e, m in self.events],
 			[
 				(f"ai_chat_tool_batch_page:{new_page}", new_page),
-				(f"ai_chat_step_page:{self.open_page}", self.open_page),
+				("ai_chat_step", self.open_page),
 			],
 		)
 
-	def test_a_build_turn_tells_both_editors_to_refetch(self):
+	def test_a_turn_on_another_page_than_the_last_one_is_told_to_ask(self):
+		last = AISession.get(self.session_id)
+		last.append_message("assistant", "Done.", metadata={"pageMarks": {self.other: "mark"}})
+		for home, warned in ((page_home(self.open_page), True), (page_home(self.other), False)):
+			runner = AgentRunner(
+				"x", "m", "k", workspace=PageWorkspace(ScreenContext(home)), session_id=self.session_id
+			)
+			with self.subTest(home=home):
+				text = PageContext(runner.workspace).moved_text(runner)
+				self.assertEqual("worked on the page 'About'" in text, warned)
+				self.assertEqual("ask which page" in text, warned)
+
+	def test_a_token_change_reaches_every_chat_panel(self):
+		runner = AgentRunner(
+			"x",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.open_page))),
+			session_id=self.session_id,
+		)
+		with patch("frappe.publish_realtime", lambda event, message, **kw: self.events.append(event)):
+			emit_refetch(runner.tool_context, "variables")
+
+		self.assertEqual(self.events, ["ai_chat_refetch"])
+
+	def test_a_build_turn_tells_the_built_pages_editor_to_refetch(self):
 		new_page = make_page("Careers", f"mpt-refetch-{self.tag}", [heading("careerhead2", "Careers")])
 		runner = AgentRunner(
 			"build",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(self.open_page), page_id=new_page),
+			workspace=PageWorkspace(ScreenContext(page_home(self.open_page)), page_id=new_page),
 			session_id=self.session_id,
 		)
 		with patch(
@@ -499,7 +536,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 		self.assertEqual(
 			[e for e, _ in self.events],
-			[f"ai_chat_refetch_page:{self.open_page}", f"ai_chat_refetch_page:{new_page}"],
+			[f"ai_chat_refetch_page:{new_page}"],
 		)
 		self.assertIn("Working page: 'Careers'", PageContext(runner.workspace).open_page_text(runner))
 
@@ -509,7 +546,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			"build",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(self.open_page), page_id=new_page),
+			workspace=PageWorkspace(ScreenContext(page_home(self.open_page)), page_id=new_page),
 			session_id=self.session_id,
 		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
