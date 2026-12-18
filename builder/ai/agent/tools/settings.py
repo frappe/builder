@@ -264,6 +264,7 @@ def request_edit_global_settings(ctx: "ToolContext", args: dict) -> PendingActio
 
 set_page_settings_tool = Tool(
 	name="set_page_settings",
+	on_page=True,
 	label=("Updating page settings", "Updated page settings"),
 	side="server",
 	description=(
@@ -376,6 +377,7 @@ def describe_publish_page(ctx, args: dict) -> tuple[str, str]:
 
 publish_page_tool = Tool(
 	name="publish_page",
+	on_page=True,
 	describe=describe_publish_page,
 	side="server",
 	description=(

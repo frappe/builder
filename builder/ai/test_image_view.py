@@ -9,9 +9,7 @@ IMAGE = {"element": "img", "attributes": {"src": "/files/light.png", "darkSrc": 
 
 
 def make_ctx():
-	return SimpleNamespace(
-		loop_model="vision-model", pending_images=[], workspace=SimpleNamespace(image_views=0)
-	)
+	return SimpleNamespace(sees_images=True, pending_images=[], workspace=SimpleNamespace(image_views=0))
 
 
 @patch("builder.ai.models.ModelRegistry.supports_vision", return_value=True)

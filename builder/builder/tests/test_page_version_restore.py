@@ -4,7 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.website.serve import get_response_content
 
-from builder.ai.snapshots import save_revert_snapshot
+from builder.ai.snapshots import AGENT_SNAPSHOT_TYPE, save_revert_snapshot
 from builder.builder.doctype.builder_token.builder_token import get_variables_css
 from builder.builder.page_versions import get_page_state
 from builder.builder.tests.test_page_versions import PageVersionTestCase, get_script, make_root
@@ -210,16 +210,19 @@ class TestPageVersionRestore(PageVersionTestCase):
 		self.assertIn(self.token.name, self.page.draft_blocks)
 
 	@patch(CAPTURE)
-	def test_an_ai_revert_on_a_live_page_stays_in_the_draft(self, _capture):
+	def test_an_ai_or_agent_revert_on_a_live_page_stays_in_the_draft(self, _capture):
 		self.page.publish()
-		revert = save_revert_snapshot(self.page.name, get_page_state(self.page.name))
-		self.change_blocks()
+		for snapshot_type in ("AI", AGENT_SNAPSHOT_TYPE):
+			with self.subTest(snapshot_type=snapshot_type):
+				state = get_page_state(self.page.name)
+				revert = save_revert_snapshot(self.page.name, state, "Before", snapshot_type)
+				self.change_blocks()
 
-		self.page.restore_snapshot(revert)
+				self.page.restore_snapshot(revert)
 
-		self.page.reload()
-		self.assertIn(self.token.name, self.page.draft_blocks)
-		self.assertEqual(self.count_publish_versions(), 1)
+				self.page.reload()
+				self.assertIn(self.token.name, self.page.draft_blocks)
+				self.assertEqual(self.count_publish_versions(), 1)
 
 	def test_the_plan_lists_tokens_by_type_then_name_and_scripts_last(self):
 		second = frappe.get_doc(

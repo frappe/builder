@@ -26,7 +26,7 @@ from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS, GuideContext
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
-from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry
+from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry, is_nothing_done
 from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_workspace_class
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
@@ -662,7 +662,7 @@ class AgentRunner:
 		entry = self.events.begin_activity(tool.name, *tool.step_labels(self.tool_context, op["args"]))
 		content = self.run_handler(tool, op)
 		self.events.end_activity(entry)
-		if not tool.reads_only and not str(content).startswith("FAILED"):
+		if not tool.reads_only and not is_nothing_done(str(content)):
 			self.server_mutations += 1
 		return content
 

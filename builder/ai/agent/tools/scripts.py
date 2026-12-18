@@ -175,6 +175,7 @@ def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
 
 set_page_script = Tool(
 	name="set_page_script",
+	on_page=True,
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="server",
 	handler=apply_set_page_script,
@@ -212,6 +213,7 @@ set_page_script = Tool(
 
 attach_page_script = Tool(
 	name="attach_page_script",
+	on_page=True,
 	label=("Attaching a shared script", "Attached a shared script"),
 	side="server",
 	handler=apply_attach_page_script,
@@ -241,6 +243,7 @@ attach_page_script = Tool(
 
 update_script = Tool(
 	name="update_script",
+	on_page=True,
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="server",
 	handler=apply_update_script,
@@ -275,6 +278,7 @@ update_script = Tool(
 
 detach_page_script = Tool(
 	name="detach_page_script",
+	on_page=True,
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="server",
 	handler=apply_detach_page_script,
@@ -298,6 +302,7 @@ detach_page_script = Tool(
 
 get_page_scripts = Tool(
 	name="get_page_scripts",
+	on_page=True,
 	reads_only=True,
 	label=("Reading the page scripts", "Read the page scripts"),
 	side="server",

@@ -40,6 +40,12 @@ if TYPE_CHECKING:
 	from builder.ai.llm import Effort
 
 ToolSide = Literal["server", "terminal"]
+# How a handler's result starts when its tool changed nothing. The result goes on to tell why.
+NOTHING_DONE = ("FAILED", "DECLINED", "Applied 0 of")
+
+
+def is_nothing_done(result: str) -> bool:
+	return result.startswith(NOTHING_DONE)
 
 
 @dataclass
@@ -84,6 +90,12 @@ class ToolContext:
 	# The final reply a tool offered this round, which the model wrote with its call.
 	proposed_reply: str = ""
 
+	@property
+	def sees_images(self) -> bool:
+		from builder.ai.models import ModelRegistry
+
+		return ModelRegistry.supports_vision(self.loop_model)
+
 	def propose_reply(self, text: str) -> None:
 		self.proposed_reply = text.strip()
 
@@ -95,6 +107,7 @@ class Tool:
 	description: str
 	parameters: dict
 	# Signature: handler(ctx, args: dict) -> str | None. An artifact tool has a generator instead.
+	# A result that changed nothing starts with one of NOTHING_DONE.
 	handler: Callable | None = None
 	# When set, this tool produces a streamed artifact of the given kind (e.g.
 	# "page_markup"). The loop runs `generator(ctx, args) -> (result, ops)` instead of
@@ -121,6 +134,8 @@ class Tool:
 	# Only reads. A read is not work the reply may claim, and a round with one goes on, so
 	# the model sees what it read before the turn ends.
 	reads_only: bool = False
+	# Works on the turn's working page. An agent outside a chat names that page with `page`.
+	on_page: bool = False
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs

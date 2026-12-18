@@ -155,6 +155,7 @@ edit_component_tool = Tool(
 
 extract_component_tool = Tool(
 	name="extract_component",
+	on_page=True,
 	label=("Making a reusable component", "Made a reusable component"),
 	side="server",
 	description=(

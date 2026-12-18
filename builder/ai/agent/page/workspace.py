@@ -48,6 +48,9 @@ NO_PAGE = (
 class PageWorkspace(AgentWorkspace):
 	# The editor's, told by the page context. A subclass adds its own and a provider that tells them.
 	screen_keys = ("selected_blocks", "canvas_theme")
+	# The snapshot a change saves first: in a chat, the one the turn's Revert button restores.
+	revert_label = "Before AI edit"
+	revert_snapshot_type = "AI"
 
 	def __init__(
 		self,
@@ -144,9 +147,9 @@ class PageWorkspace(AgentWorkspace):
 		turn.events.tags.update(self.event_tags)
 		if not self.page_id:
 			turn.tool_context.held_back.update(dict.fromkeys(PAGE_CHANGING_TOOLS, NO_PAGE))
-		self.open_working_page(turn)
+		self.open_working_page(turn, turn.effort.lock_ttl)
 
-	def open_working_page(self, turn: "ToolContext") -> None:
+	def open_working_page(self, turn: "ToolContext", lock_ttl: int) -> None:
 		"""Take the page lock for the rest of the turn, so two AI turns can't fight over
 		one page, load the tree, and capture the state before any edit for Revert."""
 		from builder.ai import page_writer
@@ -154,7 +157,7 @@ class PageWorkspace(AgentWorkspace):
 		if not self.page_id:
 			return
 		key = locks.page_key(self.page_id)
-		token = locks.acquire(key, turn.effort.lock_ttl)
+		token = locks.acquire(key, lock_ttl)
 		if token is None:
 			raise TurnBlocked("Another AI request is still working on this page. Try again in a moment.")
 		self.lock = (key, token)
@@ -179,7 +182,7 @@ class PageWorkspace(AgentWorkspace):
 			return "FAILED: this turn has its working page. Finish there; the next turn can take another."
 		self.page_id = page_id
 		try:
-			self.open_working_page(turn)
+			self.open_working_page(turn, turn.effort.lock_ttl)
 		except TurnBlocked as blocked:
 			self.page_id = None
 			return f"FAILED: {blocked}"
@@ -194,11 +197,14 @@ class PageWorkspace(AgentWorkspace):
 		completed without a card."""
 		from builder.ai.api import queue_page_build
 
+		self.release_lock()
+		if self.is_complete and self.next_builds and not self.page_changes:
+			queue_page_build(turn.session_id, self.next_builds, turn.user)
+
+	def release_lock(self) -> None:
 		if self.lock:
 			locks.release(*self.lock)
 			self.lock = None
-		if self.is_complete and self.next_builds and not self.page_changes:
-			queue_page_build(turn.session_id, self.next_builds, turn.user)
 
 	def ensure_revert_snapshot(self) -> None:
 		"""Snapshot the page's pre-turn state the first time the turn changes it, before
@@ -206,7 +212,9 @@ class PageWorkspace(AgentWorkspace):
 		snapshot per turn, taken again if a rollback took it."""
 		if self.pre_turn_state is None or self.has_revert_snapshot:
 			return
-		self.revert_snapshot = save_revert_snapshot(self.page_id, self.pre_turn_state)
+		self.revert_snapshot = save_revert_snapshot(
+			self.page_id, self.pre_turn_state, self.revert_label, self.revert_snapshot_type
+		)
 		if not self.revert_snapshot:
 			# A snapshot that can't be saved isn't tried again on every change: on Postgres
 			# its failure aborts the transaction, which would fail each of them too.
