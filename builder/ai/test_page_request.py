@@ -91,6 +91,17 @@ class TestWhatTheWriterIsGiven(IntegrationTestCase):
 		self.assertNotIn(SHELF, text)
 		self.assertNotIn(MAP, text)
 
+	def test_an_earlier_card_keeps_its_mockups_when_a_follow_up_card_is_answered(self):
+		# the earlier pick is in the history after its card, and the follow-up brings no mockup of it
+		self.ask(DIRECTIONS)
+		self.say("The Long Shelf: dark shelves")
+		self.ask({"text": "Which?", "ui": [{"kind": "choices", "options": [{"label": "Events"}]}]})
+
+		text = self.writer_reads("Events")
+
+		self.assertIn('they picked "Events"', text)
+		self.assertIn(SHELF, text)
+
 	def test_of_two_labels_one_holds_the_longer_is_picked(self):
 		self.ask(
 			{

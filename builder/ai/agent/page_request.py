@@ -109,7 +109,7 @@ def fresh_messages(ctx: "ToolContext", brief: str) -> list[dict]:
 	history = AISession.build_context_messages_from_id(
 		ctx.session_id, include_images=ModelRegistry.supports_vision(ctx.model)
 	)
-	messages.extend(without_mockups(message) for message in history)
+	messages.extend(without_open_card_mockups(history))
 	if request := this_turn(ctx):
 		messages.append({"role": "user", "content": request})
 	# The photos this turn actually found. Without them the generator can only use
@@ -149,10 +149,17 @@ def this_turn(ctx: "ToolContext") -> str:
 	return f"THE USER'S MESSAGE THIS TURN:\n{prompt}" + (f"\n\n{answer.note(mockups=True)}" if answer else "")
 
 
+def without_open_card_mockups(history: list[dict]) -> list[dict]:
+	"""The chat's history without the mockups' markup of the card the user's message answers, the latest
+	reply: the writer would take any of them for the plan, when only the one picked is, which comes with
+	the answer (this_turn). An earlier card keeps its mockups, as the user's pick follows it in the
+	history and a card asked since (a follow-up) brings no mockup of that pick."""
+	latest = max((i for i, message in enumerate(history) if message.get("role") == "assistant"), default=-1)
+	return [without_mockups(message) if i == latest else message for i, message in enumerate(history)]
+
+
 def without_mockups(message: dict) -> dict:
-	"""A card in the history without the mockups' markup it keeps: the writer would take any of them for
-	the plan, when only the one the user picked is."""
-	if message.get("role") != "assistant" or not isinstance(message.get("content"), str):
+	if not isinstance(message.get("content"), str):
 		return message
 	return {**message, "content": Sketch.without_replay(message["content"])}
 
