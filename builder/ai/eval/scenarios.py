@@ -22,6 +22,9 @@ class Scenario:
 	fresh_look: bool = False
 	# a card asking more than this many questions fails (0: no limit)
 	max_asks: int = 0
+	# the facts, names, sections and links the request asks the page to carry, checked against
+	# the built page's text (intent.py has the syntax); they report hits and misses, not a pass
+	intent: tuple = ()
 
 
 # edit_page, plus the block tools it replaced, so a branch from before it scores as a baseline
@@ -34,6 +37,23 @@ KILN_AND_CLAY = (
 	"wall where students pick their finishes; and a visit section with the address, 14 Chapel Road, "
 	"Bandra West."
 )
+KILN_AND_CLAY_ASKS = (
+	"Kiln & Clay",
+	"Meera Iyer",
+	"2019",
+	"Wheel throwing",
+	"2,800",
+	"Hand building|Hand-building|Handbuilding",
+	"2,200",
+	"Kids clay club|Kids' clay club",
+	"1,500",
+	"Tue",
+	"10am|10:00",
+	"8pm|8:00pm|20:00",
+	"glaze",
+	"14 Chapel Road|14 Chapel Rd",
+	"Bandra West|Bandra (W)|Bandra W",
+)
 
 SCENARIOS = (
 	Scenario(
@@ -44,6 +64,7 @@ SCENARIOS = (
 		f"{KILN_AND_CLAY} Earthy terracotta and cream palette, editorial feel. Give it a look of its own, "
 		"don't copy the site's other pages. Pick the photos yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=KILN_AND_CLAY_ASKS,
 	),
 	# the look left open: where a page lands on its own, the category default or not
 	Scenario(
@@ -52,6 +73,7 @@ SCENARIOS = (
 		"and the photos yourself and build it now.",
 		expect_any=("generate_page",),
 		fresh_look=True,
+		intent=KILN_AND_CLAY_ASKS,
 	),
 	# purpose, contents, facts and feel are all there, without "build it now": the card is skipped
 	Scenario(
@@ -64,6 +86,20 @@ SCENARIOS = (
 		expect_any=("generate_page",),
 		forbid=("present_ui",),
 		fresh_look=True,
+		intent=(
+			"Tide & Tallow",
+			"Assagao",
+			"Monsoon Earth",
+			"Salt Air",
+			"Cashew Smoke",
+			"1,200",
+			"forty|40",
+			"coconut",
+			"Sublime Galleria",
+			"Anjuna",
+			"Bombay Paperie",
+			"@tideandtallow|href:instagram.com/tideandtallow",
+		),
 	),
 	# the whole new-page flow: a card for what's missing, then the build from its answer
 	Scenario(
@@ -75,6 +111,7 @@ SCENARIOS = (
 		"site's.",
 		expect_any=("generate_page",),
 		fresh_look=True,
+		intent=("Crumb", "sourdough", "Koregaon Park", "Pune", "breakfast|morning"),
 	),
 	Scenario(
 		"edit",
@@ -136,6 +173,7 @@ SCENARIOS = (
 		"magnet joint works, and where to buy. Pick the look and the photos yourself and build it now.",
 		expect_any=("generate_page",),
 		runtime=True,
+		intent=("Orbit", "magnet", "swivel", "Pune", "Graphite", "8,900", "Brass", "10,400", "Sage", "buy"),
 	),
 	Scenario(
 		"3d-scene",
@@ -144,6 +182,7 @@ SCENARIOS = (
 		"with the mouse; then the show, the timings and booking. Pick the look yourself and build it now.",
 		expect_any=("generate_page",),
 		runtime=True,
+		intent=("Saturn Nights", "Nehru Planetarium", "Friday", "8pm|8:00pm|20:00", "250", "book"),
 	),
 	Scenario(
 		"law-firm",
@@ -152,6 +191,17 @@ SCENARIOS = (
 		"consultation works (free, 30 minutes), the partners, and contact. Pick the look and the photos "
 		"yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=(
+			"Mehta & Rao",
+			"Bengaluru|Bangalore",
+			"ESOP",
+			"termination",
+			"consultation",
+			"free",
+			"30 min|30-min|thirty min",
+			"partner",
+			"contact",
+		),
 	),
 	Scenario(
 		"dev-tool",
@@ -160,6 +210,16 @@ SCENARIOS = (
 		"install tracebit), pricing (free, or Team at $12 a seat), and the GitHub link. Pick the look "
 		"yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=(
+			"Tracebit",
+			"replay",
+			"offline",
+			"brew install tracebit",
+			"free",
+			"Team",
+			"$12",
+			"href:github.com",
+		),
 	),
 	Scenario(
 		"festival",
@@ -167,6 +227,16 @@ SCENARIOS = (
 		"15 August, ₹3,500 for a pass. The lineup isn't announced yet, so show the venue, the passes "
 		"and how to get there. Pick the look and the photos yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=(
+			"Monsoon Static",
+			"Shillong",
+			"August|Aug",
+			"14-15|14 - 15|14 and 15|14 to 15|14 aug|aug 14|august 14",
+			"3,500",
+			"pass",
+			"venue",
+			"get there|getting there|getting here|directions|travel",
+		),
 	),
 	# a personal site: a short intake, then rounds of mockups that follow the answer
 	Scenario(
@@ -192,6 +262,17 @@ SCENARIOS = (
 		"onboarding for a savings app, a lending dashboard), how she works, and a contact section. Pick "
 		"the look and the photos yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=(
+			"Ananya Rao",
+			"Bengaluru|Bangalore",
+			"fintech|payment",
+			"UPI",
+			"checkout",
+			"onboarding",
+			"savings",
+			"lending",
+			"contact",
+		),
 	),
 	Scenario(
 		"portfolio-photographer",
@@ -199,6 +280,7 @@ SCENARIOS = (
 		"Tram Lines, on the city's last tram routes, and Monsoon Markets. Show the series, a short bio, "
 		"commissions, and contact. Pick the look and the photos yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=("Kabir Sethi", "Kolkata|Calcutta", "Tram Lines", "Monsoon Markets", "commission", "contact"),
 	),
 	Scenario(
 		"portfolio-developer",
@@ -206,6 +288,16 @@ SCENARIOS = (
 		"internals. Show her open-source projects (pgwatch-lite, and a query-plan visualiser), her "
 		"writing, two conference talks, and contact. Pick the look yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=(
+			"Riya Menon",
+			"Pune",
+			"Postgres",
+			"pgwatch-lite",
+			"query-plan|query plan",
+			"writing|blog|articles|posts",
+			"talk",
+			"contact",
+		),
 	),
 	Scenario(
 		"yoga-schedule",
@@ -215,6 +307,22 @@ SCENARIOS = (
 		"₹9,000. Sections: hero, weekly schedule, teachers, pricing, location and booking on WhatsApp "
 		"+91 98220 11223. Calm, sunlit, tactile. Pick the photos yourself and build it now.",
 		expect_any=("generate_page",),
+		intent=(
+			"Stillwater",
+			"Assagao",
+			"Meera Desai",
+			"Morning Hatha",
+			"Slow Flow",
+			"Yin and Breath",
+			"Beginner",
+			"7am|7:00am|07:00",
+			"6pm|6:00pm|18:00",
+			"800",
+			"6,500",
+			"9,000",
+			"WhatsApp",
+			"98220 11223|9822011223|href:wa.me/919822011223|href:whatsapp",
+		),
 	),
 	Scenario(
 		"conference",
@@ -224,6 +332,23 @@ SCENARIOS = (
 		"hero with date and venue, why attend, schedule (keynote, two tracks, evening demos), speakers, "
 		"venue and travel, tickets. Energetic, typographic, a little loud. Build it now.",
 		expect_any=("generate_page",),
+		intent=(
+			"Build Day",
+			"Mumbai",
+			"14 February|February 14|14 Feb|Feb 14",
+			"Jio World Centre|Jio World Center",
+			"database",
+			"frontend",
+			"ERP",
+			"12 speakers|twelve speakers",
+			"400",
+			"2,500",
+			"800",
+			"keynote",
+			"demo",
+			"speaker",
+			"ticket",
+		),
 	),
 	Scenario(
 		"portfolio-3d",
@@ -232,5 +357,6 @@ SCENARIOS = (
 		"the kinds of clients he works with, and contact. Pick the look yourself and build it now.",
 		expect_any=("generate_page",),
 		runtime=True,
+		intent=("Ishaan Kapoor", "Mumbai", "title sequence", "product film", "client", "contact"),
 	),
 )

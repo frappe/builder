@@ -1,5 +1,6 @@
 """Bob's prompt eval: fixed scenarios through the real agent loop, scored without a
-judge model, so a prompt change is measured before it ships.
+judge model, so a prompt change is measured before it ships. A built page is also checked
+for the facts and links its request asked it to carry (intent.py).
 
 	bench --site builder.test execute builder.ai.eval.run \\
 		--kwargs "{'model': 'codex/gpt-6-luna', 'fixture': 'page-94873e7a', 'label': 'develop'}"
@@ -23,6 +24,7 @@ from statistics import median
 
 import frappe
 
+from .capture import PageCapture
 from .measures import (
 	PageMeasure,
 	authored_text,
@@ -135,6 +137,11 @@ class ScenarioRun:
 		# what the first turn ended on, when the scenario answers it with a follow_up
 		self.first_reply: dict | None = None
 
+	@property
+	def stem(self) -> str:
+		"""What this attempt's files are named after."""
+		return f"{self.scenario.name}-{self.attempt}"
+
 	def execute(self) -> dict:
 		started = frappe.utils.now_datetime()
 		page = self.make_page()
@@ -246,9 +253,11 @@ class ScenarioRun:
 			result["page"] = measure.measures()
 			result["look"] = measure.look()
 			result["motion"] = motion_measures(self.page_css(page.name))
-			result["screenshot"] = self.screenshot(page.name)
+			shots, text = PageCapture(page.name, self.out_dir, self.stem).save()
+			result["screenshot"], result["screenshot_mobile"] = shots.get("desktop"), shots.get("mobile")
+			result["intent"] = text.check(self.scenario.intent) if text else None
 			# the tree itself, so a page can be re-measured after its scratch page is gone
-			write_json(os.path.join(self.out_dir, f"{self.scenario.name}-{self.attempt}.blocks.json"), root)
+			write_json(os.path.join(self.out_dir, f"{self.stem}.blocks.json"), root)
 		if self.scenario.runtime and "generate_page" in ran:
 			result["runtime"] = self.check_runtime(page.name)
 		if first := self.first_reply:
@@ -275,7 +284,7 @@ class ScenarioRun:
 	def check_runtime(self, page_id: str) -> dict:
 		from .runtime import RuntimeCheck
 
-		prefix = os.path.join(self.out_dir, f"{self.scenario.name}-{self.attempt}")
+		prefix = os.path.join(self.out_dir, self.stem)
 		try:
 			return RuntimeCheck(page_id, prefix).run()
 		except Exception as e:
@@ -290,18 +299,6 @@ class ScenarioRun:
 			limit=1,
 		)
 		return rows[0] if rows else {}
-
-	def screenshot(self, page_id: str) -> str | None:
-		from builder.ai.agent.tools.preview import render_page_image
-
-		try:
-			image = render_page_image(frappe.get_doc("Builder Page", page_id))
-		except Exception:
-			return None
-		path = os.path.join(self.out_dir, f"{self.scenario.name}-{self.attempt}.webp")
-		with open(path, "wb") as f:  # nosemgrep
-			f.write(image)
-		return path
 
 	def page_css(self, page_id: str) -> str:
 		scripts = frappe.get_all(
