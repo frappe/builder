@@ -480,22 +480,15 @@
 						multiple
 						class="hidden"
 						@change="pickFiles" />
+					<!-- the model and how hard it thinks, as one choice: "Opus 5.5 High" -->
 					<Button
 						variant="ghost"
 						size="xs"
 						icon-right="lucide-chevron-down"
-						:label="modelLabel"
+						:label="selectedEffort ? `${modelLabel} ${effortLabel(selectedEffort)}` : modelLabel"
+						tooltip="Model and thinking effort"
 						class="min-w-0 !shrink"
 						@click="menu.toggle(modelLevel(bob))" />
-					<Button
-						variant="ghost"
-						size="xs"
-						:icon="selectedEffort ? undefined : 'lucide-brain'"
-						:icon-left="selectedEffort ? 'lucide-brain' : undefined"
-						:label="selectedEffort ? effortLabel(selectedEffort) : undefined"
-						tooltip="Thinking effort"
-						class="shrink-0"
-						@click="menu.toggle(effortLevel(bob))" />
 					<!-- one click flips auto-publish; icon only, as a label squeezes the model's name in a narrow panel -->
 					<Button
 						:variant="builderStore.aiAutoPublish ? 'subtle' : 'ghost'"
@@ -503,11 +496,7 @@
 						size="xs"
 						:icon="builderStore.aiAutoPublish ? 'lucide-cloud-check' : 'lucide-cloud-upload'"
 						:aria-pressed="builderStore.aiAutoPublish"
-						:tooltip="
-							builderStore.aiAutoPublish
-								? 'Auto-publish is on: Bob\'s finished edits go live. Click to turn off'
-								: 'Auto-publish is off: you publish Bob\'s edits. Click to turn on'
-						"
+						:tooltip="builderStore.aiAutoPublish ? 'Auto-publish on' : 'Auto-publish off'"
 						class="shrink-0"
 						@click="toggleAutoPublish" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
@@ -571,7 +560,7 @@ import { acceptFor, isModelName, isRead, sentAttachmentChips } from "@/component
 import { registerBobCommands } from "@/components/ai/bobCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
-import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
+import { effortLabel } from "@/components/ai/commands/effort";
 import { toggleAutoPublish } from "@/components/ai/commands/publishing";
 import { modelLevel } from "@/components/ai/commands/models";
 import { caretAtEdge, usePromptHistory } from "@/components/ai/promptHistory";
