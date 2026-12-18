@@ -713,16 +713,8 @@ function pendingPreview(message: ChatMessage): string {
 	}
 }
 
-/** The apply button names the action it performs; a bare "Apply" makes the user
- * re-read the card to know what they're agreeing to. */
-const APPLY_LABELS: Record<string, string> = {
-	create_doctype: "Create it",
-	connect_form: "Connect form",
-	seed_sample_data: "Add records",
-	set_home_page: "Set home page",
-	edit_global_settings: "Apply",
-};
-const applyLabel = (m: Record<string, any> = {}) => APPLY_LABELS[m.kind || ""] || "Apply";
+/** The tool that asked names its button ("Import", "Delete"); cards from before it did say "Apply". */
+const applyLabel = (m: Record<string, any> = {}) => m.confirm || "Apply";
 const builderStore = useBuilderStore();
 const canvasStore = useCanvasStore();
 

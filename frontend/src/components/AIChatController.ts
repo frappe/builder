@@ -761,11 +761,11 @@ export class AIChatController {
 
 	/** The agent composed a UI card (present_ui) — one generic renderer (AIUISpec)
 	 * draws it. Confirm-gated actions arrive as pending_action instead and keep
-	 * their dedicated Apply/Skip card. */
+	 * their own confirm card. */
 	onClarify = async (data: {
 		question?: string;
 		ui?: Array<Record<string, any>>;
-		pending_action?: { kind: string; payload: Record<string, any> };
+		pending_action?: { kind: string; payload: Record<string, any>; confirm?: string };
 		session_id?: string;
 	}) => {
 		if (this.holdUntilSessionKnown(data, () => this.onClarify(data))) return;
@@ -785,6 +785,7 @@ export class AIChatController {
 				status: "pending_action",
 				kind: data.pending_action.kind,
 				payload: data.pending_action.payload,
+				confirm: data.pending_action.confirm,
 			});
 		} else {
 			this.replacePendingAssistant(data.question || "…", {

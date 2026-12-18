@@ -423,7 +423,7 @@ def request_create_doctype(ctx: "ToolContext", args: dict) -> str | PendingActio
 	if not pending.can_create_doctypes():
 		return pending.not_permitted("create DocTypes")
 	summary = f"Create a new DocType '{name}' with {len(fields)} field(s)?"
-	return PendingAction(summary, {"name": name, "fields": fields})
+	return PendingAction(summary, {"name": name, "fields": fields}, confirm="Create it")
 
 
 def request_seed_sample_data(ctx: "ToolContext", args: dict) -> str | PendingAction:
@@ -445,7 +445,7 @@ def request_seed_sample_data(ctx: "ToolContext", args: dict) -> str | PendingAct
 			f"fieldnames: {sorted(valid)}."
 		)
 	summary = f"Insert {len(rows)} sample record(s) into '{doctype}'?"
-	return PendingAction(summary, {"doctype": doctype, "rows": rows})
+	return PendingAction(summary, {"doctype": doctype, "rows": rows}, confirm="Add records")
 
 
 # --- schemas ------------------------------------------------------------
