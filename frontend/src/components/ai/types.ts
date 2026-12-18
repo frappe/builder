@@ -70,6 +70,8 @@ export interface AISetupState {
 	providers: number;
 	needs_migrate?: boolean;
 	presets: AIPreset[];
+	// this user's finished Bob edits go live without a Publish click
+	auto_publish?: boolean;
 }
 
 /** One entry of a turn's timeline (see the event contract in agent/loop.py):
