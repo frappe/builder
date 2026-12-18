@@ -34,16 +34,10 @@
 
 		<section v-if="trace.length" class="flex flex-col gap-1">
 			<h4 class="text-sm font-medium text-ink-gray-8">Trace</h4>
-			<!-- one line per call; a click opens its arguments or the whole reply -->
+			<!-- one line per call, a rule between rounds; a click opens its arguments or the whole reply -->
 			<ol class="m-0 flex list-none flex-col p-0">
-				<li
-					v-for="(round, r) in trace"
-					:key="r"
-					class="flex gap-3 border-t border-outline-gray-1 py-2 first:border-t-0">
-					<span class="w-4 shrink-0 text-right text-xs leading-5 tabular-nums text-ink-gray-4">
-						{{ (round.round ?? r) + 1 }}
-					</span>
-					<div class="flex min-w-0 flex-1 flex-col gap-1">
+				<li v-for="(round, r) in trace" :key="r" class="border-t border-outline-gray-1 py-2 first:border-t-0">
+					<div class="flex min-w-0 flex-col gap-1">
 						<button
 							v-for="(tool, t) in round.tools || []"
 							:key="t"
