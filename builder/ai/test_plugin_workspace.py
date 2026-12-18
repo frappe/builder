@@ -109,12 +109,25 @@ class TestPluginWorkspace(IntegrationTestCase):
 				get_screen_workspace("notes:1")
 
 	def test_the_page_workspace_takes_the_editors_screen_keys(self):
-		screen = {"selected_blocks": [{"id": "hero", "label": "Hero"}], "canvas_theme": "dark"}
+		screen = {
+			"selected_blocks": [{"id": "hero", "label": "Hero"}],
+			"canvas_theme": "dark",
+			"breakpoint": "tablet",
+			"route_variables": {"slug": "acme"},
+			"editing_fragment": {"type": "component", "name": "Navbar", "id": "navbar-1"},
+		}
 		workspace = PageWorkspace(ScreenContext(PLUGIN, screen))
 
 		self.assertEqual(PageWorkspace.screen_keys, tuple(screen))
 		self.assertEqual(
-			(workspace.selected_blocks, workspace.canvas_theme), (screen["selected_blocks"], "dark")
+			(
+				workspace.selected_blocks,
+				workspace.canvas_theme,
+				workspace.breakpoint,
+				workspace.route_variables,
+				workspace.editing_fragment,
+			),
+			tuple(screen.values()),
 		)
 
 	def test_every_home_gets_the_same_system_prompt_and_tools_in_the_same_order(self):
