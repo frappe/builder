@@ -36,17 +36,22 @@ export function modelLevel(ctx: BobContext, query = ""): MenuLevel {
 						},
 					})),
 				),
-				...(groups.length
+				// the site's own provider already offers every model its host serves: nothing to add there
+				...(groups.some((g) => !isIncluded(g))
 					? [
 							addModelItem(
 								ctx,
-								groups.map((g) => g.provider),
+								groups.filter((g) => !isIncluded(g)).map((g) => g.provider),
 							),
 						]
 					: []),
 			],
 		),
 	};
+}
+
+function isIncluded(group: AIProvider): boolean {
+	return group.models.some((m) => m.from_site_config);
 }
 
 /** The picker's providers, fetched fresh: a gateway adds and retires models without notice. */

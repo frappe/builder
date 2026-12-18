@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from builder.ai import llm
+from builder.ai import auto_publish, llm
 from builder.ai.agent.edits import EditScript
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
@@ -174,7 +174,9 @@ class TestPageChanges(IntegrationTestCase):
 	def test_another_pages_settings_wait_for_the_ok_then_apply(self):
 		changes = PageChanges()
 
-		content, lines = changes.set_fields(self.other, {"page_title": "Our story", "meta_description": "Who"})
+		content, lines = changes.set_fields(
+			self.other, {"page_title": "Our story", "meta_description": "Who"}
+		)
 
 		self.assertIn("NOT APPLIED YET", content)
 		self.assertEqual(lines, ["Set the title to “Our story”", "Set the meta description"])
@@ -214,7 +216,9 @@ class TestPageChanges(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "About")
 
 	def test_a_page_with_no_blocks_takes_a_data_script(self):
-		empty = frappe.get_doc({"doctype": "Builder Page", "page_title": "Empty", "route": "mp-empty"}).insert()
+		empty = frappe.get_doc(
+			{"doctype": "Builder Page", "page_title": "Empty", "route": "mp-empty"}
+		).insert()
 		changes = PageChanges()
 		changes.set_fields(empty.name, {"page_data_script": "data.title = 'Hello'"})
 
@@ -230,7 +234,9 @@ class TestPageChanges(IntegrationTestCase):
 		frappe.form_dict.method = "run_doc_method"
 		self.addCleanup(frappe.form_dict.pop, "method", None)
 
-		with patch.object(BuilderPage, "get_app_page_data", lambda page: asked.append(frappe.form_dict.method) or {}):
+		with patch.object(
+			BuilderPage, "get_app_page_data", lambda page: asked.append(frappe.form_dict.method) or {}
+		):
 			DataScriptTrial(self.other, "data.title = 'x'")
 
 		self.assertEqual(asked, ["get_page_data"])
@@ -462,7 +468,9 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			"Prepared both for About; apply them below.",
 		)
 
-		page = frappe.db.get_value("Builder Page", self.other, ["page_title", "page_data_script"], as_dict=True)
+		page = frappe.db.get_value(
+			"Builder Page", self.other, ["page_title", "page_data_script"], as_dict=True
+		)
 		self.assertEqual((page.page_title, page.page_data_script), ("About", None))
 		card = self.messages()[-1]
 		self.assertEqual(
@@ -474,7 +482,9 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		with patch("frappe.enqueue"):
 			confirm_pending_settings(card["id"], "apply")
 
-		page = frappe.db.get_value("Builder Page", self.other, ["page_title", "page_data_script"], as_dict=True)
+		page = frappe.db.get_value(
+			"Builder Page", self.other, ["page_title", "page_data_script"], as_dict=True
+		)
 		self.assertEqual((page.page_title, page.page_data_script), ("Our story", "data.title = 'Our story'"))
 
 	def test_the_open_pages_settings_still_apply_at_once(self):
@@ -638,3 +648,37 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 		builds = queue.call_args.args[1]
 		self.assertEqual([b["route"] for b in builds], ["/about", f"/{route}"])
+
+	def auto_published_edit(self) -> dict:
+		"""The reply to a turn that edits the open page with auto-publish on."""
+		auto_publish.set_on(True)
+		self.addCleanup(auto_publish.set_on, False)
+		with patch.object(BuilderPage, "enqueue_preview_image"):
+			self.run_turn([("edit_page", {"ops": '@homehead2 "Hello"'})], "Done.")
+		return self.messages()[-1]
+
+	def test_with_auto_publish_a_finished_edit_goes_live(self):
+		reply = self.auto_published_edit()
+
+		page = frappe.db.get_value(
+			"Builder Page", self.open_page, ["published", "draft_blocks"], as_dict=True
+		)
+		self.assertEqual((page.published, page.draft_blocks), (1, None))
+		self.assertEqual(texts(self.open_page)["homehead2"], "Hello")
+		self.assertEqual(reply["metadata"]["autoPublished"], "live")
+
+	def test_auto_publish_leaves_a_page_taken_offline_a_draft(self):
+		frappe.db.set_value("Builder Page", self.open_page, "published_at", frappe.utils.now())
+
+		reply = self.auto_published_edit()
+
+		self.assertEqual(frappe.db.get_value("Builder Page", self.open_page, "published"), 0)
+		self.assertNotIn("autoPublished", reply["metadata"])
+
+	def test_a_failed_auto_publish_keeps_the_edit_and_says_so(self):
+		with patch.object(BuilderPage, "publish", side_effect=frappe.ValidationError("Plan limit reached")):
+			reply = self.auto_published_edit()
+
+		self.assertEqual(frappe.db.get_value("Builder Page", self.open_page, "published"), 0)
+		self.assertEqual(texts(self.open_page)["homehead2"], "Hello")
+		self.assertIn("publishing it failed (Plan limit reached)", reply["content"])
