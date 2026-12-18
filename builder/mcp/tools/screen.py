@@ -43,10 +43,9 @@ def get_place(home: str, page_id: str | None) -> str:
 
 def get_selection(page_id: str, screen: dict) -> str:
 	selected = screen.get("selected_blocks") or []
-	is_readable = frappe.db.exists("Builder Page", page_id) and frappe.has_permission(
-		"Builder Page", "read", doc=page_id
-	)
-	if not selected or not is_readable:
+	if not selected or not frappe.db.exists("Builder Page", page_id):
+		return ""
+	if not frappe.has_permission("Builder Page", "read", doc=page_id):
 		return ""
 	if refs := render_selection(load_page_root(page_id), selected):
 		return f"Selected on the canvas: {refs}. read_page this page for their markup."
