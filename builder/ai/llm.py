@@ -89,6 +89,13 @@ def user_facing_error(exc: BaseException) -> str:
 	return GENERIC_FAILURE
 
 
+def rejects_thinking(exc: BaseException) -> bool:
+	"""Anthropic turned down the thinking a request sent back: a 400 naming a block or its signature.
+	Its docs' recovery is to drop the blocks and ask again, which costs the model that reasoning once."""
+	text = str(exc).lower()
+	return getattr(exc, "status_code", None) == 400 and ("signature" in text or "thinking" in text)
+
+
 def is_retryable(exc: BaseException) -> bool:
 	"""True if this exception looks like a transient network/provider hiccup worth
 	retrying. Walks the class MRO and matches by name (see TRANSIENT_ERROR_NAMES).

@@ -232,3 +232,22 @@ class TestWhatGoesBackOnTheWire(IntegrationTestCase):
 		[reply] = [m for m in api.bodies[1]["messages"] if m["role"] == "assistant"][-1:]
 		self.assertEqual(reply["content"], [PLAN, HIDDEN, call])
 		self.assertEqual(runner.stop_reason, "model_finished")
+
+	def test_thinking_the_api_turns_down_is_dropped_and_the_round_asked_again(self):
+		call = {"type": "tool_use", "id": "toolu_edit", "name": "edit_page", "input": EDIT}
+		runner = AgentRunner(
+			"go", OPUS, "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
+		# litellm tries a call that fails twice over (num_retries=1)
+		with (
+			ClaudeStandIn([PLAN, call], 400, 400, [{"type": "text", "text": "Done."}]) as api,
+			patch("frappe.publish_realtime"),
+			patch.object(AgentRunner, "maybe_name_session"),
+		):
+			runner.run()
+
+		[reply] = [m for m in api.bodies[-1]["messages"] if m["role"] == "assistant"]
+		self.assertEqual(reply["content"], [call])
+		self.assertEqual(len(api.bodies), 4)
+		self.assertTrue(runner.thinking_rejected)
+		self.assertEqual(runner.stop_reason, "model_finished")

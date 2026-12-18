@@ -256,6 +256,8 @@ class AgentRunner:
 		# Surfaced like args_repaired so a flaky provider shows up in the data, not as a
 		# silent turn failure.
 		self.stream_retries = 0
+		# Anthropic turned down the thinking sent back this turn, so the rest of it goes on without.
+		self.thinking_rejected = False
 		# Every turn runs on the model the user picked: edit taste matters as much as
 		# generation taste, and silently swapping a deliberately-picked model is the
 		# surest way to degrade output.
@@ -348,10 +350,14 @@ class AgentRunner:
 		return getattr(self.workspace, "page_id", None)
 
 	@cached_property
+	def on_anthropic_api(self) -> bool:
+		return llm.on_anthropic_api(self.loop_model)
+
+	@property
 	def keeps_thinking(self) -> bool:
 		"""Whether each round sends Claude's thinking back to the next. Other routes keep today's
 		messages: their providers either can't take the blocks back or would read them differently."""
-		return llm.on_anthropic_api(self.loop_model)
+		return self.on_anthropic_api and not self.thinking_rejected
 
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
@@ -510,13 +516,31 @@ class AgentRunner:
 	# --- LLM call ---------------------------------------------------------
 
 	def call_tool_llm(self, messages: list[dict]) -> tuple[list[dict], str, list[dict], list[dict]]:
-		"""Stream one tool-calling round, retrying the WHOLE round on a transient stream
+		"""Stream one tool-calling round. Thinking Anthropic turns down would otherwise fail the
+		whole turn, so the round is asked once more without any."""
+		self.round_skills = self.attached_skills.copy()
+		try:
+			return self.stream_with_retries(messages)
+		except Exception as exc:
+			if not (self.keeps_thinking and llm.rejects_thinking(exc)):
+				raise
+			logger.warning("Anthropic turned down the thinking sent back; going on without it: %s", exc)
+			self.drop_thinking(messages)
+			return self.stream_with_retries(messages)
+
+	def drop_thinking(self, messages: list[dict]) -> None:
+		"""Send no thinking back for the rest of the turn."""
+		self.thinking_rejected = True
+		for message in messages:
+			message.pop("thinking_blocks", None)
+
+	def stream_with_retries(self, messages: list[dict]) -> tuple[list[dict], str, list[dict], list[dict]]:
+		"""Stream one round, retrying the WHOLE round on a transient stream
 		failure (network drop, 429, 5xx, mid-stream reset). Safe because a round applies
 		nothing until it returns — ops are emitted and `messages` mutated by the caller only
 		after this returns, so a failed attempt leaves no partial state; we just re-issue the
 		identical completion (the cached prefix makes the retry cheap). litellm can't fall
 		back mid-stream (fallbacks are off while streaming), so this is the retry layer."""
-		self.round_skills = self.attached_skills.copy()
 		for attempt in range(STREAM_MAX_ATTEMPTS):
 			try:
 				return self.stream_tool_round(messages)
@@ -1084,6 +1108,7 @@ class AgentRunner:
 				"finishReasons": self.finish_reasons,
 				"toolFailures": self.tool_context.tool_failures,
 				"streamRetries": self.stream_retries,
+				"thinkingRejected": self.thinking_rejected,
 				"tokens": self.usage,
 				# How much room the conversation has: the loop model's window; the
 				# latest call's prompt_tokens (per_call) is the current context size.
