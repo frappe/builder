@@ -24,7 +24,8 @@
 	<Dialog v-if="clone" v-model="showProgress" :title="title" size="sm" :actions="dialogActions">
 		<template #default>
 			<div class="flex flex-col gap-4">
-				<p v-if="failed" class="text-p-sm text-ink-gray-7">{{ description }}</p>
+				<!-- a failed clone's last step is its error, which then needs no line of its own -->
+				<p v-if="failed && description !== latestStep" class="text-p-sm text-ink-gray-7">{{ description }}</p>
 				<CloneSteps :limit="8" />
 				<p v-if="running" class="text-p-sm text-ink-gray-5">
 					{{ __("You can close this and keep working. Your pages show up here once it's done.") }}
