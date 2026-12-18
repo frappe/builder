@@ -293,7 +293,7 @@ class TestDefinitions(IntegrationTestCase):
 	def test_on_page_stays_out_of_bobs_schemas(self):
 		# they open the prompt the provider caches
 		registry = build_default_registry()
-		for tool in map(registry.get, registry.names()):
+		for tool in (registry.get(name) for name in registry.names()):
 			with self.subTest(tool=tool.name):
 				self.assertEqual(replace(tool, on_page=not tool.on_page).schema(), tool.schema())
 

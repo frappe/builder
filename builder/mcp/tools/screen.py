@@ -31,7 +31,9 @@ def run_read_screen(ctx, args: dict) -> str:
 def get_place(home: str, page_id: str | None) -> str:
 	if page_id:
 		row = frappe.db.get_value("Builder Page", page_id, ["page_title", "route"], as_dict=True)
-		if row and frappe.has_permission("Builder Page", "read", doc=page_id):
+		if not row:
+			return "the editor, on a page that was deleted since."
+		if frappe.has_permission("Builder Page", "read", doc=page_id):
 			return f"the editor, on the page '{row.page_title}' (route: {row.route}, id: {page_id})."
 		return "the editor, on a page you cannot read."
 	if home == "dashboard":
@@ -41,7 +43,10 @@ def get_place(home: str, page_id: str | None) -> str:
 
 def get_selection(page_id: str, screen: dict) -> str:
 	selected = screen.get("selected_blocks") or []
-	if not selected or not frappe.has_permission("Builder Page", "read", doc=page_id):
+	is_readable = frappe.db.exists("Builder Page", page_id) and frappe.has_permission(
+		"Builder Page", "read", doc=page_id
+	)
+	if not selected or not is_readable:
 		return ""
 	if refs := render_selection(load_page_root(page_id), selected):
 		return f"Selected on the canvas: {refs}. read_page this page for their markup."

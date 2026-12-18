@@ -61,6 +61,12 @@ class TestScreen(IntegrationTestCase):
 		self.assertIn(f"Selected on the canvas: @{ref} (Heading 'Hello').", text)
 		self.assertNotIn("New block", text)
 
+	def test_a_page_deleted_since_it_was_shared(self):
+		page_id = make_page("Gone", f"screen-{frappe.generate_hash(length=6)}", [heading("screenhd02", "Hi")])
+		share_screen(page_home(page_id), {"selected_blocks": [{"id": "screenhd02", "label": "Heading"}]})
+		frappe.db.delete("Builder Page", page_id)
+		self.assertTrue(self.read().endswith("the editor, on a page that was deleted since."))
+
 	def test_a_view_tells_what_its_workspace_tells_bob(self):
 		share_shop_screen()
 		with patch("builder.mcp.tools.screen.get_workspace_class", return_value=ShopWorkspace):
