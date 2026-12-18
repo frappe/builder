@@ -4,6 +4,7 @@ import type { RouteLocationNormalized } from "vue-router";
 
 vi.mock("frappe-ui", () => ({ call: vi.fn() }));
 vi.mock("@framework/ui/telemetry", () => ({ useTelemetry: vi.fn() }));
+vi.mock("@/data/frappePageSite", () => ({ accountPersonaDone: vi.fn() }));
 vi.mock("@/data/builderSettings", async () => {
 	const { reactive } = await import("vue");
 	return {
@@ -12,7 +13,8 @@ vi.mock("@/data/builderSettings", async () => {
 });
 
 import { builderSettings } from "@/data/builderSettings";
-import { markPersonaSurveyDone, personaSurveyRedirect } from "./personaSurvey";
+import { accountPersonaDone } from "@/data/frappePageSite";
+import { accountSurveyStep, markPersonaSurveyDone, personaSurveyRedirect } from "./personaSurvey";
 
 const USER = "user@example.com";
 const SURVEY = { name: "persona-survey", query: {} };
@@ -40,6 +42,31 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
+});
+
+describe("account survey on frappe.page", () => {
+	beforeEach(() => vi.stubGlobal("window", { persona_survey_done: false }));
+
+	it("asks a new account even if another member already set up the site", async () => {
+		window.persona_survey_done = true;
+		vi.mocked(accountPersonaDone).mockResolvedValue(false);
+		expect(await accountSurveyStep(true)).toBe("questions");
+	});
+
+	it.each([
+		[false, "start"],
+		[true, "home"],
+	] as const)("skips questions on another site (has pages: %s)", async (hasPages, step) => {
+		vi.mocked(accountPersonaDone).mockResolvedValue(true);
+		expect(await accountSurveyStep(hasPages)).toBe(step);
+		expect(window.persona_survey_done).toBe(true);
+	});
+
+	it("doesn't record completion when the control session cannot be checked", async () => {
+		vi.mocked(accountPersonaDone).mockResolvedValue(undefined);
+		expect(await accountSurveyStep(false)).toBe("start");
+		expect(call).not.toHaveBeenCalled();
+	});
 });
 
 describe("persona survey redirect", () => {

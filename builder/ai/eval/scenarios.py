@@ -20,6 +20,8 @@ class Scenario:
 	follow_up: str = ""
 	# the request leaves the look to Bob: the stock cream ground or a reflex face fails it
 	fresh_look: bool = False
+	# a card asking more than this many questions fails (0: no limit)
+	max_asks: int = 0
 
 
 # edit_page, plus the block tools it replaced, so a branch from before it scores as a baseline
@@ -165,6 +167,23 @@ SCENARIOS = (
 		"15 August, ₹3,500 for a pass. The lineup isn't announced yet, so show the venue, the passes "
 		"and how to get there. Pick the look and the photos yourself and build it now.",
 		expect_any=("generate_page",),
+	),
+	# a personal site: a short intake, then rounds of mockups that follow the answer
+	Scenario(
+		"personal-interview",
+		"Make me a personal website.",
+		expect_any=("present_ui",),
+		forbid=("generate_page",),
+		max_asks=3,
+	),
+	Scenario(
+		"personal-follow-up",
+		"Make me a personal website.",
+		follow_up="I'm Nikhil, I repair old film cameras in Pune. Since 2014 I've logged every shutter I've "
+		"fixed in a paper ledger, about 2,300 so far. Mostly for other photographers who find me by word of mouth.",
+		expect_any=("present_ui",),
+		forbid=("generate_page",),
+		max_asks=3,
 	),
 	Scenario(
 		"portfolio-designer",

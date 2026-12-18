@@ -22,6 +22,7 @@ import frappe
 
 from builder.ai import llm
 from builder.ai.agent import next_steps
+from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS, GuideContext
 from builder.ai.agent.events import TurnEvents
@@ -31,10 +32,13 @@ from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_wo
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.documents import TurnDocuments
+from builder.ai.host_policy import with_rules
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
+from builder.ai.site_key import cache_write_tokens, redacted_traceback
 from builder.ai.skills import Skills
+from builder.ai.turns import TurnQueue
 
 logger = frappe.logger("builder.ai.agent.loop")
 logger.setLevel(logging.INFO)
@@ -64,6 +68,7 @@ OUT_OF_ROOM_NUDGE = (
 STREAM_MAX_ATTEMPTS = 3
 STREAM_BACKOFF_BASE = 1.0
 
+
 # name, = or :, an opening quote (JSON-escaped in dumped args), then the value
 SECRET_RE = re.compile(
 	r"""(?i)\b(api[_-]?key|api[_-]?secret|client[_-]?secret|secret|password|passwd|"""
@@ -81,7 +86,7 @@ def rollback_quietly() -> None:
 	try:
 		frappe.db.rollback()
 	except Exception:
-		logger.error("Rollback failed", exc_info=True)
+		logger.error(f"Rollback failed: {redacted_traceback()}")
 
 
 def rollback_if_aborted() -> None:
@@ -145,8 +150,11 @@ class AgentRunner:
 		effort: str | None = None,
 		tools: ToolRegistry | None = None,
 		system_prompt: str | None = None,
+		turn_ticket: str | None = None,
 	):
 		self.prompt = prompt
+		# the site's slot for this turn (builder/ai/turns.py), until the job ends or hands it on
+		self.turn_ticket = turn_ticket
 		self.model = model
 		self.api_key = api_key
 		self.user = user or frappe.session.user
@@ -169,8 +177,10 @@ class AgentRunner:
 		self.round_skills: set[str] = set()
 		# The editor-URL prefix is site-configurable; resolve it so the links the
 		# agent writes (e.g. to a page it built off-canvas) actually work here.
-		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
-			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
+		self.system_prompt = with_rules(
+			(system_prompt or Prompts.AGENT_SYSTEM).replace(
+				"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
+			)
 		)
 		# Successful WRITE-side server-tool calls this turn (settings, scripts, data,
 		# page creation…) — counts as real work for the no-op-claim guards.
@@ -201,13 +211,15 @@ class AgentRunner:
 		# Per-turn token tally, summed across every LLM call this turn (the loop's
 		# tool-calling rounds + the generation stream). Surfaced in debug metadata and
 		# logged so the selector/tiered-context changes can be measured against baseline.
-		# `cached_tokens` is the cache-read slice of prompt_tokens; `per_call` keeps
-		# each call's split so a turn can be read round by round.
+		# `cached_tokens` is the cache-read slice of prompt_tokens, `cache_write_tokens`
+		# the slice written to the cache; `per_call` keeps each call's split so a turn
+		# can be read round by round.
 		self.usage = {
 			"prompt_tokens": 0,
 			"completion_tokens": 0,
 			"total_tokens": 0,
 			"cached_tokens": 0,
+			"cache_write_tokens": 0,
 			"calls": 0,
 			"per_call": [],
 		}
@@ -272,6 +284,11 @@ class AgentRunner:
 			time.sleep(step)
 			waited += step
 
+	@property
+	def page_id(self) -> str | None:
+		"""The page the turn works on, if any. The fork's tools and providers read it off the turn."""
+		return getattr(self.workspace, "page_id", None)
+
 	@staticmethod
 	def cached_prompt_tokens(usage) -> int:
 		"""The cache-read slice of prompt tokens, across provider shapes: OpenAI/litellm
@@ -294,12 +311,16 @@ class AgentRunner:
 		completion = getattr(usage, "completion_tokens", 0) or 0
 		total = getattr(usage, "total_tokens", 0) or 0
 		cached = self.cached_prompt_tokens(usage)
+		written, _ = cache_write_tokens(usage)
 		self.usage["prompt_tokens"] += prompt
 		self.usage["completion_tokens"] += completion
 		self.usage["total_tokens"] += total
 		self.usage["cached_tokens"] += cached
+		self.usage["cache_write_tokens"] += written
 		self.usage["calls"] += 1
-		self.usage["per_call"].append({"prompt": prompt, "completion": completion, "cached": cached})
+		self.usage["per_call"].append(
+			{"prompt": prompt, "completion": completion, "cached": cached, "written": written}
+		)
 
 	def record_round(self, round_index: int, tool_operations: list[dict], text: str) -> None:
 		"""Append one round to the debug trace: which tools the model called (with
@@ -339,7 +360,8 @@ class AgentRunner:
 		if name in self.attached_skills:
 			return ""
 		self.attached_skills.add(name)
-		return f"{reason}, here is the {name} skill in full; no read_skill needed this turn:\n\n{Skills.read(name, self.session_id)}"
+		guide = Skills.read(name, self.session_id, may_reach_web(self))
+		return f"{reason}, here is the {name} skill in full; no read_skill needed this turn:\n\n{guide}"
 
 	def require_skill(self, name: str) -> str | None:
 		# A read alongside a write has not reached the model that authored that write.
@@ -587,8 +609,11 @@ class AgentRunner:
 
 	def op_kind(self, op: dict) -> str:
 		"""How the loop must handle one tool call: "artifact" (streamed generation),
-		"terminal" (ends the turn), or "server" (run the handler now). "unavailable": a
-		tool this user or model can't use, "unknown": no tool of that name."""
+		"terminal" (ends the turn), or "server" (run the handler now). "withheld": a tool the
+		hosting app took away, refused. "unavailable": a tool this user or model can't use.
+		"unknown": no tool of that name, refused, so a made-up tool never reads as done."""
+		if op["tool_name"] in self.tools.withheld:
+			return "withheld"
 		if op["tool_name"] in self.tool_context.unavailable_tools:
 			return "unavailable"
 		tool = self.tools.get(op["tool_name"])
@@ -640,6 +665,8 @@ class AgentRunner:
 		"""Produce one tool call's result string. Returns None when a terminal tool ended
 		the turn (its handler emitted the card and persisted it)."""
 		kind = self.op_kind(op)
+		if kind == "withheld":
+			return f"FAILED: {op['tool_name']} is not available on this site. Use the tools you were given."
 		if kind == "unknown":
 			return f"FAILED: there is no tool named {op['tool_name']}. Use the tools you were given."
 		if kind == "unavailable":
@@ -733,7 +760,7 @@ class AgentRunner:
 			)
 			self.post_card(card)
 		except Exception:
-			logger.error("Could not save the turn's error message", exc_info=True)
+			logger.error(f"Could not save the turn's error message: {redacted_traceback()}")
 			# sent at once: after a failed save, no commit may come to send it
 			self.events.emit("error", message=message)
 			rollback_quietly()
@@ -807,6 +834,9 @@ class AgentRunner:
 					# the round's writes, or the turn's closing message, a fresh snapshot.
 					self.checkpoint()
 				self.record_round(round_index, tool_operations, summary_text)
+				if self.finish_reasons[-1:] == [llm.REFUSED]:
+					# a refusal can cut a reply off mid-call, so nothing of this round is applied
+					raise llm.Refused
 
 				if not tool_operations:
 					if self.ran_out_of_room(summary_text):
@@ -849,16 +879,27 @@ class AgentRunner:
 		except OutOfTime:
 			logger.info("Agent turn out of time after %d rounds", len(self.trace))
 			self.stop_reason = "time_limit"
+		except llm.Refused:
+			# the model's safety checks declined to go on: what earlier rounds did stays, and the reply
+			# says why, as a reply rather than as an error
+			logger.info(f"Agent turn stopped by a refusal from {self.loop_model}")
+			self.stop_reason = "refused"
+			summary_text = llm.REFUSAL_NOTE
+		except llm.UsageLimitError as e:
+			# the site's allowance is spent: nothing failed, and the message says when it renews
+			logger.info(f"Agent turn stopped by the site key allowance: {e}")
+			self.fail_turn(llm.user_facing_error(e))
+			return
 		except Exception as e:
 			if not llm.is_job_timeout(e):
-				logger.error(f"Agent LLM call failed: {e!s}", exc_info=True)
+				logger.error(f"Agent LLM call failed: {redacted_traceback()}")
 				# without this, a transaction a failed query aborted fails the error log and the
 				# message below too, and the chat waits on the turn forever
 				rollback_if_aborted()
 				try:
 					frappe.log_error(f"Agent LLM call failed: {e}", "AgentRunner.run")
 				except Exception:
-					logger.error("Could not write the Error Log", exc_info=True)
+					logger.error(f"Could not write the Error Log: {redacted_traceback()}")
 				# Never the raw provider/exception string: it can leak internals (keys, model
 				# ids, stack detail). Full error is logged above.
 				self.fail_turn(llm.user_facing_error(e))
@@ -1050,8 +1091,8 @@ class AgentRunner:
 		if tool.needs_approval:
 			asked = tool.needs_approval(self.tool_context, op["args"])
 			if isinstance(asked, PendingAction):
-				# the handler waits for the user, and runs only on Apply
-				request_confirmation(self, tool.name, asked.summary, asked.args)
+				# the handler waits for the user, and runs only once they confirm
+				request_confirmation(self, tool.name, asked.summary, asked.args, asked.confirm)
 				return None
 			if asked is not None:
 				return asked
@@ -1061,13 +1102,34 @@ class AgentRunner:
 def run_agent_job(
 	prompt: str,
 	model: str,
+	turn_ticket: str | None = None,
 	*,
 	home: str,
 	screen_context: dict | None = None,
 	workspace_args: dict | None = None,
 	**kwargs,
 ):
-	# The queue carries ids, and no API key, so the key never sits in Redis. The workspace
-	# reads the database, so the job builds it.
-	workspace = get_workspace_class(home)(home, screen_context=screen_context, **(workspace_args or {}))
-	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()
+	# The queue carries ids, and no API key, so the key never sits in Redis.
+	# Jobs queued by the code before workspaces took their own arguments (live until 2026-12-15)
+	# name the screen `context`, with the selection and theme beside it, and a build turn's page.
+	selected = kwargs.pop("selected_block_ids", None)
+	theme = kwargs.pop("canvas_theme", None)
+	if (context := kwargs.pop("context", None)) is not None or selected or theme:
+		screen_context = {**(screen_context or context or {})}
+		if selected:
+			screen_context["selected_blocks"] = [{"id": block_id} for block_id in selected]
+		if theme:
+			screen_context["canvas_theme"] = theme
+	next_builds = kwargs.pop("next_builds", None)
+	if page_id := kwargs.pop("page_id", None):
+		workspace_args = {"page_id": page_id, "next_builds": next_builds, **(workspace_args or {})}
+	runner = None
+	try:
+		# The workspace reads the database, so the job builds it.
+		workspace = get_workspace_class(home)(home, screen_context=screen_context, **(workspace_args or {}))
+		runner = AgentRunner(
+			prompt, model, llm.resolve_api_key(model), workspace=workspace, turn_ticket=turn_ticket, **kwargs
+		)
+		runner.run()
+	finally:
+		TurnQueue.release(runner.turn_ticket if runner else turn_ticket)

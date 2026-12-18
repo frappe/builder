@@ -200,7 +200,9 @@ class PageWorkspace(AgentWorkspace):
 			locks.release(*self.lock)
 			self.lock = None
 		if self.is_complete and self.next_builds and not self.page_changes:
-			queue_page_build(turn.session_id, self.next_builds, turn.user)
+			# the next build takes over this turn's slot, so a busy site can't break the chain
+			if queue_page_build(turn.session_id, self.next_builds, turn.user, turn.turn_ticket):
+				turn.turn_ticket = None
 
 	def ensure_revert_snapshot(self) -> None:
 		"""Snapshot the page's pre-turn state the first time the turn changes it, before
@@ -249,7 +251,8 @@ class PageWorkspace(AgentWorkspace):
 	def publish(self, turn: "ToolContext", ops: list[dict]) -> None:
 		"""Save the draft, so a cancel or crash keeps the work so far, then mirror applied ops
 		to the canvas. Saved first: a tool that fails rolls back to its savepoint, which keeps
-		the events waiting for the round's commit, so the canvas would get an unsaved edit."""
+		the events waiting for the round's commit, so the canvas would get an unsaved edit,
+		and a draft the hosting app refuses raises here and never reaches the canvas."""
 		if not ops:
 			return
 		self.save_draft()

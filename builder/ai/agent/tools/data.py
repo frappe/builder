@@ -24,6 +24,7 @@ from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
 from builder.ai.public_files import publish_attachments
+from builder.utils import refuse_unsafe_write
 
 if TYPE_CHECKING:
 	from builder.ai.agent.registry import ToolContext
@@ -120,6 +121,10 @@ def get_document(ctx: "ToolContext", args: dict) -> str:
 			doc = frappe.get_doc(dt, name)
 	except Exception as e:
 		return json.dumps({"error": str(e)})
+	# the DocType check above passes on any one readable record; this one is the record's own
+	# (user permissions, owner-only rules, a controller's has_permission)
+	if not doc.has_permission("read"):
+		return json.dumps({"error": f"You don't have permission to read {dt} '{doc.name}'"})
 
 	data = doc.as_dict()
 	wanted = args.get("fields")
@@ -345,11 +350,15 @@ def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
 		return problem
 	if page_id != ctx.workspace.page_id:
 		# its attachments publish on the user's OK, with the script
+		refuse_unsafe_write("Builder Page", page_id, {"page_data_script": script})
 		if (trial := DataScriptTrial(page_id, script)).blocks_save:
 			return trial_failure(trial, script)
 		return hold_page_fields(ctx, page_id, {"page_data_script": script}) + trial.warning()
 	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
 	script = publish_attachments(script)
+	# set_value skips validate, so the hosting app is asked first (builder_content_problems),
+	# before the test run executes the script at all
+	refuse_unsafe_write("Builder Page", page_id, {"page_data_script": script})
 	trial = DataScriptTrial(page_id, script)
 	if trial.blocks_save:
 		return trial_failure(trial, script)
@@ -418,7 +427,7 @@ def request_create_doctype(ctx: "ToolContext", args: dict) -> str | PendingActio
 	if not pending.can_create_doctypes():
 		return pending.not_permitted("create DocTypes")
 	summary = f"Create a new DocType '{name}' with {len(fields)} field(s)?"
-	return PendingAction(summary, {"name": name, "fields": fields})
+	return PendingAction(summary, {"name": name, "fields": fields}, confirm="Create it")
 
 
 def request_seed_sample_data(ctx: "ToolContext", args: dict) -> str | PendingAction:
@@ -440,7 +449,7 @@ def request_seed_sample_data(ctx: "ToolContext", args: dict) -> str | PendingAct
 			f"fieldnames: {sorted(valid)}."
 		)
 	summary = f"Insert {len(rows)} sample record(s) into '{doctype}'?"
-	return PendingAction(summary, {"doctype": doctype, "rows": rows})
+	return PendingAction(summary, {"doctype": doctype, "rows": rows}, confirm="Add records")
 
 
 # --- schemas ------------------------------------------------------------

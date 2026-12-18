@@ -12,7 +12,7 @@ export function modelLevel(ctx: BobContext, query = ""): MenuLevel {
 		items: withCredits(
 			ctx,
 			() => loadGroups(ctx),
-			(groups) => groups.filter((g) => g.models.some((m) => m.api_base)).map((g) => g.provider),
+			(groups) => groups.filter((g) => g.models.some((m) => m.gateway)).map((g) => g.provider),
 			(groups, credits) => [
 				// the effort goes with the model: the composer shows them as one, "Opus 5.5 High"
 				{

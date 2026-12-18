@@ -23,8 +23,12 @@ const WEB_ADDRESS = /\b(?:https?:\/\/|www\.)[^\s<>"']*[^\s<>"'.,;:!?)\]}]/g;
 
 /** A user's plain-text message as runs of text and the web addresses in it, so the
  * addresses render as links without the message going through markdown. */
-export function linkParts(text: string): { text: string; href?: string }[] {
-	const parts: { text: string; href?: string }[] = [];
+export function linkParts(text: string, command = ""): { text: string; href?: string; command?: boolean }[] {
+	const parts: { text: string; href?: string; command?: boolean }[] = [];
+	if (command) {
+		parts.push({ text: command, command: true });
+		text = text.slice(command.length);
+	}
 	let last = 0;
 	for (const match of text.matchAll(WEB_ADDRESS)) {
 		const start = match.index ?? 0;

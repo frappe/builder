@@ -1,11 +1,14 @@
+import type { AttachedImage } from "@/components/ai/attachments";
+
 export interface AIModel {
 	name: string;
 	label: string;
 	vision?: boolean;
 	/** Has a usable key — its provider's own, or the shared one in Builder Settings. */
 	ready?: boolean;
-	/** Set for a gateway with its own base URL, the only kind that can report credits. */
-	api_base?: string | null;
+	/** Its provider is a gateway with a base URL, the only kind that can report credits. The URL stays
+	 * on the server. */
+	gateway?: boolean;
 	/** Builder Settings names this model as the one to start with. */
 	default?: boolean;
 	/** Its provider comes with the site (site config): the host lists every model it serves. */
@@ -74,6 +77,18 @@ export interface AISetupState {
 	presets: AIPreset[];
 	// this user's finished Bob edits go live without a Publish click
 	auto_publish?: boolean;
+}
+
+/** A turn another screen asks Bob to start on a page it opened, as if the user had typed
+ * `prompt` there; the chat shows `display` for it. */
+export interface AITurnRequest {
+	pageId: string;
+	prompt: string;
+	display?: string;
+	/** images that go with the prompt, as if the user had attached them (frappe.page's start images) */
+	images?: AttachedImage[];
+	/** told once whether Bob accepted the turn, or it never started (the words are back in the composer) */
+	settled?: (accepted: boolean) => void;
 }
 
 /** One entry of a turn's timeline (see the event contract in agent/loop.py):

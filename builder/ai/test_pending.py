@@ -56,13 +56,16 @@ class TestRequestConfirmation(IntegrationTestCase):
 			loop_model="openrouter/test-model",
 		)
 
-		pending.request_confirmation(ctx, "create_doctype", "Create it?", {"name": "X", "fields": [1]})
+		pending.request_confirmation(
+			ctx, "create_doctype", "Create X?", {"name": "X", "fields": [1]}, "Create it"
+		)
 
 		message = frappe.get_all(
 			"Builder AI Message", filters={"session": session.name}, fields=["status", "metadata_json"]
 		)[0]
 		meta = json.loads(message.metadata_json)
 		self.assertEqual(message.status, "pending_action")
+		self.assertEqual(meta["confirm"], "Create it")
 		self.assertEqual(meta["steps"][0]["tool"], "generate_page")
 		self.assertEqual(meta["debug"]["trace"][0]["tools"][0]["name"], "generate_page")
 
@@ -206,7 +209,7 @@ CALLS = []
 def describe(ctx, args: dict):
 	if not args["what"]:
 		return "DECLINED: nothing to delete."
-	return None if args.get("now") else PendingAction(f"Delete {args['what']}?", args)
+	return None if args.get("now") else PendingAction(f"Delete {args['what']}?", args, confirm="Delete")
 
 
 def delete(ctx, args: dict) -> str:
@@ -245,7 +248,8 @@ class TestToolsThatNeedApproval(UnitTestCase):
 
 	def test_bob_turn_asks_declines_or_runs_as_needs_approval_says(self):
 		self.assertEqual(
-			self.call({"what": "it"}), (None, ((self.turn, "app_delete", "Delete it?", {"what": "it"}),))
+			self.call({"what": "it"}),
+			(None, ((self.turn, "app_delete", "Delete it?", {"what": "it"}, "Delete"),)),
 		)
 		self.assertTrue(self.call({"what": ""})[0].startswith("DECLINED"))
 		self.assertEqual(CALLS, [])

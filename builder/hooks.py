@@ -133,6 +133,9 @@ scheduler_events = {
 	}
 }
 
+# a full clear_cache, which every set_default of a site default does, must not drop a clone start's lock
+persistent_cache_keys = ["builder_clone_start"]
+
 # Testing
 # -------
 
