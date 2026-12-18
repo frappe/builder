@@ -1,6 +1,7 @@
 """The page writer gets the user's message this turn: told plainly what it picked when it answers a card,
 with only the picked mockup, and the pages the turn read."""
 
+import copy
 from unittest.mock import patch
 
 import frappe
@@ -58,7 +59,8 @@ class TestWhatTheWriterIsGiven(IntegrationTestCase):
 			patch.object(Sketch, "screenshots", side_effect=lambda sketches: [None] * len(sketches)),
 			patch("frappe.publish_realtime"),
 		):
-			run_present_ui(self.turn("Build a page for my bookshop").tool_context, card)
+			# a copy: present_ui lifts each option's sketch off the card it is given
+			run_present_ui(self.turn("Build a page for my bookshop").tool_context, copy.deepcopy(card))
 
 	def writer_reads(self, prompt: str, brief="A bookshop page") -> str:
 		self.say(prompt)
