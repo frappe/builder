@@ -16,9 +16,9 @@ def turn(model="openrouter/test-model", page_id="page-x"):
 	return SimpleNamespace(loop_model=model, model=model, api_key="key", workspace=workspace)
 
 
-def offered(ctx, skills=("forms-and-data",)):
+def offered(ctx):
 	registry = build_default_registry()
-	return {s["function"]["name"] for s in registry.schemas(set(skills), registry.unavailable(ctx))}
+	return {s["function"]["name"] for s in registry.schemas(registry.unavailable(ctx))}
 
 
 class TestToolAvailability(UnitTestCase):
@@ -34,17 +34,24 @@ class TestToolAvailability(UnitTestCase):
 		self.assertNotIn("connect_form", tools)
 		self.assertIn("write_page_data_script", tools)
 
-	def test_a_chat_with_no_page_holds_back_the_canvas_tools_but_keeps_their_schemas(self):
+	def test_a_chat_with_no_page_refuses_the_page_tools_but_keeps_their_schemas(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
 		runner.workspace.open(runner)
 
-		self.assertEqual(offered(turn(page_id=None)), offered(turn()) | {"work_on_page"})
-		out = runner.run_op({"tool_name": "edit_page", "args": {"ops": "@a {color:red}"}})
-		self.assertTrue(out.startswith("FAILED: this turn has no working page yet"), out)
+		self.assertFalse(runner.workspace.is_open)
+		self.assertEqual(offered(turn(page_id=None)), offered(turn()))
+		for name in ("edit_page", "generate_page", "set_page_script"):
+			with self.subTest(name):
+				out = runner.run_op({"tool_name": name, "args": {}})
+				self.assertTrue(out.startswith("FAILED: this turn has no working page yet"), out)
 
-	def test_only_a_dashboard_chat_takes_a_working_page(self):
-		self.assertIn("work_on_page", offered(turn(page_id=None)))
-		self.assertNotIn("work_on_page", offered(turn()))
+	def test_a_turn_on_the_editors_page_changes_other_pages_with_edit_other_page(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+
+		out = runner.workspace.take(runner.tool_context, "page-y")
+
+		self.assertIn("edit_other_page", out)
+		self.assertEqual(runner.workspace.page_id, "page-x")
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))

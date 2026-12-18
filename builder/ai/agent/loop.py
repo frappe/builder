@@ -27,7 +27,13 @@ from builder.ai.agent.context import CONTEXT_PROVIDERS, GuideContext
 from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry
-from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_workspace_class
+from builder.ai.agent.workspace import (
+	AgentWorkspace,
+	Card,
+	TurnBlocked,
+	get_app_guides,
+	get_workspace_class,
+)
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.documents import TurnDocuments
@@ -172,6 +178,9 @@ class AgentRunner:
 		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
 			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 		)
+		# the same at every home and on every page, as the provider caches the prompt from its start
+		if guides := get_app_guides():
+			self.system_prompt += f"\n\n# Installed apps\n\n{guides}"
 		# Successful WRITE-side server-tool calls this turn (settings, scripts, data,
 		# page creation…) — counts as real work for the no-op-claim guards.
 		self.server_mutations = 0
@@ -463,7 +472,7 @@ class AgentRunner:
 		stream = llm.complete_with_tools(
 			self.loop_model,
 			messages,
-			self.tools.schemas(self.round_skills, self.tool_context.unavailable_tools),
+			self.tools.schemas(self.tool_context.unavailable_tools),
 			self.effort.params("agent"),
 			api_key=self.api_key,
 			stream=True,
@@ -649,6 +658,10 @@ class AgentRunner:
 		if held := self.tool_context.held_back.get(op["tool_name"]):
 			return held
 		tool = self.tools.get(op["tool_name"])
+		if (needed := tool.require_workspace) and not (
+			isinstance(self.workspace, needed) and self.workspace.is_open
+		):
+			return needed.NOT_OPEN
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
 			# already exists") — the reason goes back as a tool result and the loop
