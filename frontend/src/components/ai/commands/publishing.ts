@@ -1,26 +1,16 @@
-import type { MenuItem, MenuLevel } from "@/components/ai/commandMenu";
 import useBuilderStore from "@/stores/builderStore";
+import { getErrorMessage } from "@/utils/helpers";
+import { toast } from "frappe-ui";
 
-const CHOICES = [
-	{ on: false, key: "draft", label: "Keep as draft", description: "You publish when you're ready" },
-	{ on: true, key: "auto", label: "Publish automatically", description: "Each finished edit goes live by itself" },
-];
-
-/** What happens to the page when Bob finishes an edit: the user's own choice, kept on the server. */
-export function publishLevel(): MenuLevel {
+/** Flip whether Bob's finished edits publish themselves: the user's own choice, kept on the server. */
+export async function toggleAutoPublish(): Promise<void> {
 	const builderStore = useBuilderStore();
-	return {
-		title: "When Bob finishes an edit",
-		note: "A page on staging stays on staging. Revert takes the live page back too.",
-		items: () =>
-			CHOICES.map(
-				(choice): MenuItem => ({
-					key: choice.key,
-					label: choice.label,
-					description: choice.description,
-					selected: choice.on === builderStore.aiAutoPublish,
-					run: () => builderStore.setAIAutoPublish(choice.on),
-				}),
-			),
-	};
+	const on = !builderStore.aiAutoPublish;
+	try {
+		await builderStore.setAIAutoPublish(on);
+	} catch (error) {
+		toast.error(getErrorMessage(error, "Couldn't change auto-publish"));
+		return;
+	}
+	toast.success(on ? "Auto-publish on: Bob's finished edits go live" : "Auto-publish off: you publish Bob's edits");
 }
