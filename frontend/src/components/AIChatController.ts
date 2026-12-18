@@ -4,7 +4,7 @@ import { webPages } from "@/data/webPage";
 import { type AIChatHandlers, attachAIChatListeners, detachAIChatListeners } from "@/components/ai/realtime";
 import { type AffectedItems, type PageCanvas, ToolDispatcher } from "@/components/ai/toolDispatch";
 import { type Credits, creditsFor } from "@/components/ai/commands/shared";
-import { shortModelLabel } from "@/components/ai/modelLabel";
+import { shortModelLabels } from "@/components/ai/modelLabel";
 import { ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
@@ -185,10 +185,8 @@ export class AIChatController {
 	detachBlock = (id: string) => {
 		this.attachedBlocks.value = this.attachedBlocks.value.filter((b) => b.id !== id);
 	};
-	readonly modelLabel = computed(() => {
-		const model = this.currentProviderModels.value.find((m) => m.name === this.selectedModel.value);
-		return model ? shortModelLabel(model.label) : "Select model";
-	});
+	readonly modelLabels = computed(() => shortModelLabels(this.availableModels.value));
+	readonly modelLabel = computed(() => this.modelLabels.value.get(this.selectedModel.value) ?? "Select model");
 	/** The provider of the picked model, when it is a gateway that can report credits. */
 	readonly selectedGateway = computed(
 		() =>

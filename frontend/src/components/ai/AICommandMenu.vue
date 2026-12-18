@@ -49,14 +49,12 @@
 					:key="item.key"
 					role="option"
 					class="cursor-pointer"
-					:class="item.description && '[&>[data-slot=item-prefix]]:self-start'"
 					:aria-selected="index === highlighted"
 					:active="index === highlighted"
 					@mouseenter="hover(index)"
 					@mousedown.prevent="menu.choose(item)">
 					<!-- the same row frappe-ui's Dropdown draws (MenuItemContent): the icon slot is
-					     kept for the whole section once any row has an icon, so labels line up; over a
-					     description the icon sits by the label's line, not between the two -->
+					     kept for the whole section once any row has an icon, so labels line up -->
 					<template v-if="section.hasIcons" #prefix>
 						<span
 							:class="[

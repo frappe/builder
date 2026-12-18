@@ -1,7 +1,6 @@
 import type { MenuItem, MenuLevel } from "@/components/ai/commandMenu";
 import { addModelItem } from "@/components/ai/commands/addModel";
 import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
-import { shortModelLabel } from "@/components/ai/modelLabel";
 import { api, creditsLabel, withCredits, type BobContext } from "@/components/ai/commands/shared";
 import type { AIProvider } from "@/components/ai/types";
 
@@ -28,7 +27,7 @@ export function modelLevel(ctx: BobContext, query = ""): MenuLevel {
 				...groups.flatMap((group) =>
 					group.models.map((model): MenuItem => ({
 						key: model.name,
-						label: shortModelLabel(model.label),
+						label: ctx.chat.modelLabels.value.get(model.name) ?? model.label,
 						description: model.ready === false ? "No API key" : undefined,
 						group: [group.provider, creditsLabel(credits[group.provider])].filter(Boolean).join(" · "),
 						selected: model.name === ctx.chat.selectedModel.value,
