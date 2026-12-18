@@ -24,8 +24,14 @@ def run_edit_page(ctx, args: dict) -> str:
 	content = ctx.workspace.edit(ctx, args.get("ops") or "")
 	# a page built this turn gets a preview before the turn may end: its self-review
 	# catches empty rows and fonts that never loaded
-	if not ctx.workspace.unreviewed_build:
-		ctx.propose_reply(str(args.get("reply") or ""))
+	if ctx.workspace.unreviewed_build:
+		return content
+	reply = str(args.get("reply") or "")
+	# a reply on edits that changed the look waits for one look at them; a failure goes back anyway
+	if reply and "FAILED" not in content and (look := ctx.workspace.look(ctx)):
+		ctx.hold_reply(reply)
+		return f"{content}\n\n{look}"
+	ctx.propose_reply(reply)
 	return content
 
 

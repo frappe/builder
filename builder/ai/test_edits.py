@@ -249,7 +249,9 @@ class TestClosingReply(UnitTestCase):
 		from builder.ai.agent.tools.blocks import run_edit_page
 
 		proposed = []
-		workspace = SimpleNamespace(edit=lambda turn, script: "Applied 1 op(s).", unreviewed_build=True)
+		workspace = SimpleNamespace(
+			edit=lambda turn, script: "Applied 1 op(s).", unreviewed_build=True, look=lambda turn: ""
+		)
 		turn = SimpleNamespace(workspace=workspace, propose_reply=proposed.append)
 		run_edit_page(turn, {"ops": "@a {color:red}", "reply": "Done."})
 		self.assertEqual(proposed, [])

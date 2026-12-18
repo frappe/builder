@@ -239,6 +239,7 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	if own_page:
 		# a look at the page, even one the renderer can't finish, lets the turn end
 		ctx.workspace.unreviewed_build = False
+		ctx.workspace.unseen = []
 		ctx.workspace.preview_count += 1
 	else:
 		ctx.workspace.reference_previews += 1

@@ -76,6 +76,10 @@ class PageWorkspace(AgentWorkspace):
 		# it that did not parse.
 		self.unreviewed_build = False
 		self.generation_errors: list[str] = []
+		# Blocks edit_page changed the look of since the last look at the page, and whether
+		# the turn took its one look at them before a reply.
+		self.unseen: list[str] = []
+		self.looked = False
 		# For the generation step, as a brief loses them: every photo search_images found,
 		# and the layout of every reference page read this turn.
 		self.found_images: list[dict] = []
@@ -227,11 +231,32 @@ class PageWorkspace(AgentWorkspace):
 		"""Run an edit_page script on the tree, the source of truth. The block ops it
 		compiled to and the tree accepted reach the canvas: a refused op never does."""
 		self.ensure_revert_snapshot()
-		content, accepted = EditScript(self.tree, self.style_sets).run(script)
+		edit = EditScript(self.tree, self.style_sets)
+		content, accepted = edit.run(script)
 		if accepted:
 			turn.events.set_done_summary(describe_changes(accepted))
+		self.unseen = list(dict.fromkeys([*self.unseen, *edit.visual]))
 		self.publish(turn, accepted)
 		return content
+
+	def look(self, turn: "ToolContext") -> str:
+		"""Before a reply closes the turn on edits that changed how the page looks, the turn's one
+		look at the blocks they changed: the note the model gets with the screenshots, or "" when
+		the reply may close as it is."""
+		from builder.ai.agent.page.look import EditLook
+		from builder.ai.agent.tools.preview import MAX_PREVIEWS_PER_TURN
+		from builder.ai.models import ModelRegistry
+
+		if not self.unseen or self.looked or self.preview_count >= MAX_PREVIEWS_PER_TURN:
+			return ""
+		if not ModelRegistry.supports_vision(turn.loop_model):
+			return ""
+		self.looked = True
+		note = EditLook(self, turn).take(self.unseen)
+		if note:
+			self.preview_count += 1
+			self.unseen = []
+		return note
 
 	def replace_blocks(self, turn: "ToolContext", blocks: dict) -> None:
 		"""Point the tree and the canvas at a new block tree a tool wrote to the page."""

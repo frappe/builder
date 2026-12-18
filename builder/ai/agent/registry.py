@@ -83,9 +83,15 @@ class ToolContext:
 	plugins_written: list[str] = field(default_factory=list)
 	# The final reply a tool offered this round, which the model wrote with its call.
 	proposed_reply: str = ""
+	# A reply held back for a look at the edit it came with: a later round that ends with
+	# nothing to add sends it.
+	held_reply: str = ""
 
 	def propose_reply(self, text: str) -> None:
 		self.proposed_reply = text.strip()
+
+	def hold_reply(self, text: str) -> None:
+		self.held_reply = text.strip()
 
 
 @dataclass

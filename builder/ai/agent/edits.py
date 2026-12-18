@@ -26,6 +26,8 @@ class EditScript:
 		self.render_check = RenderCheck(tree)
 		# Patches the tree took that the page doesn't show, checked once the whole script ran.
 		self.unrendered: list[str] = []
+		# The blocks whose look changed, where a look at the page would see it.
+		self.visual: list[str] = []
 
 	def run(self, text: str) -> tuple[str, list[dict]]:
 		"""Returns (the report for the model, the accepted internal ops in order)."""
@@ -65,6 +67,8 @@ class EditScript:
 			if not self.apply(op, "update_block", args):
 				continue
 			self.render_check.expect(op.number, block["blockId"], args)
+			if changes_look(op.fields):
+				self.visual.append(block["blockId"])
 			if needs_border_box(block):
 				# the mirrored args must carry what the tree now holds
 				block["baseStyles"]["boxSizing"] = "border-box"
@@ -75,8 +79,11 @@ class EditScript:
 			if (block := self.resolve(op, ref)) is not None:
 				if block is self.tree.root:
 					self.fail(op, "the page root can't be removed")
-				else:
-					self.apply(op, "remove_block", {"block_id": block["blockId"]})
+					continue
+				parent = self.tree.parent_of(block["blockId"])
+				if self.apply(op, "remove_block", {"block_id": block["blockId"]}) and parent:
+					# what is gone shows only in how its parent closes up
+					self.visual.append(parent["blockId"])
 
 	def run_move(self, op: markup.Op) -> None:
 		block = self.resolve(op, op.refs[0])
@@ -84,11 +91,9 @@ class EditScript:
 		if block is None or place is None:
 			return
 		parent, index = place
-		self.apply(
-			op,
-			"move_block",
-			{"block_id": block["blockId"], "new_parent_block_id": parent["blockId"], "index": index},
-		)
+		args = {"block_id": block["blockId"], "new_parent_block_id": parent["blockId"], "index": index}
+		if self.apply(op, "move_block", args):
+			self.visual.append(block["blockId"])
 
 	def run_add(self, op: markup.Op) -> None:
 		place = self.place(op)
@@ -119,6 +124,7 @@ class EditScript:
 			return
 		block_id = args["block_json"]["blockId"]
 		self.added.append(block_id)
+		self.visual.append(block_id)
 		if extras:
 			self.apply(op, "update_block", {"block_id": block_id, **extras})
 
@@ -325,6 +331,16 @@ PATCH_KEYS = {
 
 
 STYLE_ARGS = ("base_styles", "tablet_styles", "mobile_styles")
+# Patch fields that change what a block says or where it links, not how the page looks.
+CONTENT_FIELDS = frozenset({"text", "attrs", "bind", "name"})
+# Attributes that do change the look: the picture, its size, an inline style.
+LOOK_ATTRS = frozenset({"src", "darksrc", "srcset", "poster", "style", "width", "height"})
+
+
+def changes_look(fields: dict) -> bool:
+	if any(key not in CONTENT_FIELDS for key in fields):
+		return True
+	return any(str(key).lower() in LOOK_ATTRS for key in fields.get("attrs") or {})
 
 
 def patch_args(fields: dict) -> dict:

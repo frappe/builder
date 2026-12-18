@@ -839,6 +839,8 @@ class AgentRunner:
 					raise llm.Refused
 
 				if not tool_operations:
+					# a round with nothing to add after a look at an edit sends the reply held for it
+					summary_text = summary_text or self.tool_context.held_reply
 					if self.ran_out_of_room(summary_text):
 						messages.append({"role": "user", "content": OUT_OF_ROOM_NUDGE})
 						continue

@@ -121,9 +121,7 @@ class RenderedBlock:
 
 	@property
 	def signature(self) -> frozenset:
-		"""The block's style rules, which find it among the page's: style class names differ
-		on every render, their rules don't."""
-		return frozenset(self.rules.items())
+		return style_signature(self.rules)
 
 	def misses(self, want: dict) -> list[tuple[int, str]]:
 		out = []
@@ -216,6 +214,17 @@ def declaration(key: str, value) -> str:
 	if state:
 		return f";{camel_case_to_kebab_case(prop)}: {value};"
 	return ";" + get_style({prop: value})
+
+
+def style_signature(rules: dict) -> frozenset:
+	"""A block's style rules, which find it among the page's: style class names differ on every
+	render, their rules don't. Its font is left out, as the page drops one its parent already set."""
+	return frozenset(
+		(width, state, part.strip())
+		for (width, state), body in rules.items()
+		for part in body.split(";")
+		if part.strip() and not part.strip().startswith("font-family")
+	)
 
 
 def lineage(root: dict | None, block_id: str) -> list[dict]:
