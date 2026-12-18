@@ -1,15 +1,20 @@
-"""Bob's prompt eval: fixed scenarios through the real agent loop, scored without a
-judge model, so a prompt change is measured before it ships. A built page is also checked
-for the facts and links its request asked it to carry (intent.py).
+"""Bob's prompt eval: fixed scenarios through the real agent loop, so a prompt or harness
+change is measured before it ships. Each attempt is scored on its tools and the built page's
+design measures, on the intent checks (the facts and links the request asked the page to carry,
+intent.py), and, when two runs are compared with judge=True, by a blind pairwise model judge
+reading both pages' screenshots (judge.py).
 
 	bench --site builder.test execute builder.ai.eval.run \\
-		--kwargs "{'model': 'codex/gpt-6-luna', 'fixture': 'page-94873e7a', 'label': 'develop'}"
-	bench --site builder.test execute builder.ai.eval.compare --kwargs "{'a': '<dir>', 'b': '<dir>'}"
+		--kwargs "{'model': 'anthropic/claude-opus-5-5', 'fixture': 'page-94873e7a', 'label': 'develop'}"
+	bench --site builder.test execute builder.ai.eval.compare \\
+		--kwargs "{'a': 'develop', 'b': 'my-branch', 'judge': True}"
 
-For an A/B, run the same eval from a worktree of each branch (PYTHONPATH=<worktree>),
-one after the other: clean-up deletes what the site minted since a scenario began, so
-two runs on one site delete each other's tokens. The scenarios accept either edit
-tool vocabulary, so an older branch scores too.
+`model` is named as the site's model list names it. For an A/B, run the same eval from a
+worktree of each branch (PYTHONPATH=<worktree>), one after the other: clean-up deletes what
+the site minted since a scenario began, so two runs on one site delete each other's tokens.
+The scenarios accept either edit tool vocabulary, so an older branch scores too, though a run
+made before the phone capture and the cache split is judged on desktop only and compared on
+raw tokens (compare.py).
 
 Each scenario runs on a scratch page (empty, or a copy of `fixture`, a designed page)
 and everything the turn minted is deleted after, so scenarios don't leak into each
@@ -19,12 +24,11 @@ other. One run per scenario is a smoke test: pass repeat=3 before calling a clos
 import json
 import os
 import time
-from collections import Counter
-from statistics import median
 
 import frappe
 
 from .capture import PageCapture
+from .compare import compare
 from .measures import (
 	PageMeasure,
 	authored_text,
@@ -77,47 +81,6 @@ def run(
 		results = [r for r in read_json(summary_path)["results"] if r["scenario"] not in ran] + results
 	write_json(summary_path, {"model": model, "label": label, "effort": effort, "results": results})
 	return out_dir
-
-
-def compare(a: str, b: str):
-	"""Two runs side by side: per scenario, the pass count, median prompt tokens and
-	rounds, how often each tool ran, and the median of each page measure."""
-	arms = [(os.path.basename(d.rstrip("/")), by_scenario(d)) for d in (a, b)]
-	for name in sorted(arms[0][1].keys() | arms[1][1].keys()):
-		print(f"\n## {name}")  # nosemgrep
-		for label, scenarios in arms:
-			if results := scenarios.get(name):
-				print(f"  {label}: {arm_line(results)}")  # nosemgrep
-
-
-def by_scenario(out_dir: str) -> dict[str, list[dict]]:
-	scenarios: dict[str, list[dict]] = {}
-	for result in read_json(os.path.join(out_dir, "summary.json"))["results"]:
-		scenarios.setdefault(result["scenario"], []).append(result)
-	return scenarios
-
-
-def arm_line(results: list[dict]) -> str:
-	scored = [r for r in results if "run" in r]
-	line = f"{sum(r['ok'] for r in results)}/{len(results)} pass"
-	if not scored:
-		return line
-	line += f" | prompt {median([r['run']['prompt_tokens'] or 0 for r in scored])}"
-	line += f" | rounds {median([r['run']['rounds'] for r in scored])}"
-	line += f" | seconds {median([r['run'].get('seconds', 0) for r in scored])}"
-	line += f" | longest output {median([r['run'].get('longest_output', 0) for r in scored])}"
-	tools = Counter(tool for r in scored for tool in r["tools"])
-	line += " | " + ", ".join(f"{tool} {n}" for tool, n in tools.most_common())
-	if pages := [r["page"] for r in scored if r.get("page")]:
-		line += " | " + " ".join(f"{k}={median([p.get(k, 0) for p in pages])}" for k in pages[0])
-	if looks := [tuple(r["look"]["fonts"]) for r in scored if r.get("look")]:
-		# the same pairing on every attempt is a reflex, whatever the face
-		line += f" | pairings {len(set(looks))}/{len(looks)}"
-	replies = [r["reply"] for r in scored]
-	line += f" | reply words {median([r['words'] for r in replies])}"
-	line += f" process {sum(r.get('process_talk', 0) for r in replies)}"
-	line += f" pills {sum(bool(r.get('suggestions')) for r in scored)}/{len(scored)}"
-	return line + f" | reply dashes {sum(r['dashes'] for r in replies)}"
 
 
 class ScenarioRun:
