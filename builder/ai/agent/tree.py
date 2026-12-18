@@ -106,14 +106,15 @@ def merge_styles(block: dict, args: dict) -> None:
 
 
 def merge_attributes(block: dict, attrs: dict) -> None:
-	# Same standard/custom split the editor applies (toolDispatch.applyBlockUpdate).
+	# Same standard/custom split the editor applies (toolDispatch.applyBlockUpdate). Each key keeps one copy: the
+	# published page applies customAttributes over attributes, so a copy left in the other map shadows this write or
+	# outlives its removal (a generated link's target="_blank" outlived every "open it in the same tab").
 	for key, value in attrs.items():
 		target = "attributes" if key in STANDARD_ATTRS else "customAttributes"
-		if target == "attributes":
-			# An older write may have filed it as custom, where it would shadow this one.
-			block.get("customAttributes", {}).pop(key, None)
+		other = "customAttributes" if target == "attributes" else "attributes"
+		(block.get(other) or {}).pop(key, None)
 		if value is None:
-			block.get(target, {}).pop(key, None)
+			(block.get(target) or {}).pop(key, None)
 		else:
 			block.setdefault(target, {})[key] = value
 

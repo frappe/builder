@@ -68,6 +68,25 @@ class TestMutatingUpdate(unittest.TestCase):
 		self.assertEqual(hero["attributes"]["darkSrc"], "/files/new.png")
 		self.assertEqual(hero["customAttributes"], {"data-x": "1"})
 
+	def test_removing_a_custom_attribute_reaches_a_copy_under_attributes(self):
+		# generate_page files a link's target and rel under attributes; the update tools file them as custom
+		cta = self.tree.resolve("cta")
+		cta["attributes"] = {"href": "/buy", "target": "_blank", "rel": "noopener"}
+
+		self.tree.apply("update_block", {"block_id": "cta", "attributes": {"target": None, "rel": None}})
+
+		self.assertEqual(cta["attributes"], {"href": "/buy"})
+		self.assertFalse(cta.get("customAttributes"))
+
+	def test_setting_a_custom_attribute_drops_its_copy_under_attributes(self):
+		cta = self.tree.resolve("cta")
+		cta["attributes"] = {"href": "/buy", "target": "_blank"}
+
+		self.tree.apply("update_block", {"block_id": "cta", "attributes": {"target": "_self"}})
+
+		self.assertEqual(cta["attributes"], {"href": "/buy"})
+		self.assertEqual(cta["customAttributes"], {"target": "_self"})
+
 	def test_html_wins_over_text_and_classes_replace(self):
 		self.tree.apply(
 			"update_block",
