@@ -92,6 +92,13 @@ class TestRenderCheck(IntegrationTestCase):
 		self.assertIn("shows its bound data", report)
 		self.assertIn("bind(text=)", report)
 
+	def test_text_bound_in_the_same_patch_is_its_fallback_on_purpose(self):
+		report = self.run_script(
+			'@title123 "Our plans" bind(text=title)\n@hero1234 [title=Hero] bind(title=name)'
+		)
+
+		self.assertEqual(report, "Applied 2 op(s).")
+
 	def test_an_element_the_tree_kept_names_what_renders(self):
 		report = self.run_script("@title123 script")
 

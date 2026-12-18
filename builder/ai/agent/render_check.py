@@ -60,6 +60,10 @@ class RenderCheck:
 			want[("classes",)] = (line, args["classes"])
 		if args.get("element") is not None:
 			want[("element",)] = (line, str(args["element"]).strip().lower())
+		# text or an attribute bound to data now shows the data, and its value is the fallback on purpose
+		bound = bound_now(args)
+		for field in [f for f in want if f[0] in ("attr", "text") and f[-1].lower() in bound]:
+			del want[field]
 
 	def failures(self) -> list[str]:
 		"""'line N: @ref what the page shows instead', for each field that doesn't show."""
@@ -195,6 +199,14 @@ class RenderedBlock:
 
 
 STYLE_KEYS = {"base_styles": "baseStyles", "tablet_styles": "tabletStyles", "mobile_styles": "mobileStyles"}
+
+
+def bound_now(args: dict) -> set[str]:
+	"""What an update_block patch binds to data, lowercased, with its text as "text" (a None
+	value unbinds)."""
+	bind = args.get("bind") if isinstance(args.get("bind"), dict) else {}
+	names = {str(prop).lower() for prop, key in bind.items() if key is not None}
+	return {"text" if name == "innerhtml" else name for name in names}
 
 
 def media_width(arg: str) -> str | None:
