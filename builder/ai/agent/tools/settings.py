@@ -42,13 +42,13 @@ PAGE_SETTING_FIELDS = {
 
 
 def set_page_settings(ctx: "ToolContext", args: dict) -> str:
-	if not ctx.workspace.page_id:
-		return "No page in context."
+	page_id, why = settings_page(ctx, args)
+	if not page_id:
+		return why
 	updates = {f: args[f] for f in PAGE_SETTING_FIELDS if f in args and args[f] is not None}
 	if args.get("route"):
 		route = args["route"].strip().strip("/")
-		taken = frappe.db.get_value("Builder Page", {"route": route, "name": ("!=", ctx.workspace.page_id)})
-		if taken:
+		if taken := route_taken(page_id, route):
 			return (
 				f"FAILED: route '/{route}' is already used by page {taken} — read the site's "
 				"routes (query_records 'Builder Page') and fit this page into the hierarchy "
@@ -57,20 +57,49 @@ def set_page_settings(ctx: "ToolContext", args: dict) -> str:
 		updates["route"] = route
 	if not updates:
 		return "No recognised settings to update."
+	if page_id != ctx.workspace.page_id:
+		return hold_page_fields(ctx, page_id, updates)
+	note = save_page_settings(page_id, updates)
+	emit_refetch(ctx, "page")
+	return f"Updated page settings: {', '.join(updates)}.{note}"
+
+
+def settings_page(ctx: "ToolContext", args: dict) -> tuple[str | None, str]:
+	"""The page a settings or data script tool changes: the working page, or another page it names.
+	A named page the turn has open becomes the working page, so it changes now, not on the card."""
+	if not (ref := str(args.get("page") or "").strip()):
+		return ctx.workspace.page_id, "" if ctx.workspace.page_id else "No page in context."
+	page_id, why = resolve_page_reference(ref)
+	if page := ctx.workspace.pages.get(page_id):
+		ctx.workspace.page = page
+	return page_id, "" if page_id else f"FAILED: {why}. Nothing was changed."
+
+
+def hold_page_fields(ctx: "ToolContext", page_id: str, updates: dict) -> str:
+	"""Another page's settings or data script, already checked, held for the user's OK on the turn's card."""
+	content, changes = ctx.workspace.page_changes.set_fields(page_id, updates)
+	ctx.workspace.hold_back_cards(ctx)
+	ctx.events.set_done_summary(f"Prepared for {page_row(page_id)['title']}: {'; '.join(changes)}")
+	return content
+
+
+def route_taken(page_id: str, route: str) -> str | None:
+	return frappe.db.get_value("Builder Page", {"route": route, "name": ("!=", page_id)})
+
+
+def save_page_settings(page_id: str, updates: dict) -> str:
+	"""Write settings to a page. Returns a note on a dynamic route."""
 	# guests fetch the meta image, and a favicon or og:image in head_html
 	publish_attachments(updates)
-	note = ""
 	if "route" in updates:
 		# A route change must run the doc lifecycle (dynamic-route detection,
 		# website cache clear) or the new URL won't resolve until a manual clear.
-		doc = frappe.get_doc("Builder Page", ctx.workspace.page_id)
+		doc = frappe.get_doc("Builder Page", page_id)
 		doc.update(updates)
 		doc.save()
-		note = dynamic_route_note(doc)
-	else:
-		frappe.db.set_value("Builder Page", ctx.workspace.page_id, updates)
-	emit_refetch(ctx, "page")
-	return f"Updated page settings: {', '.join(updates)}.{note}"
+		return dynamic_route_note(doc)
+	frappe.db.set_value("Builder Page", page_id, updates)
+	return ""
 
 
 def dynamic_route_note(doc) -> str:
@@ -94,12 +123,15 @@ def emit_refetch(ctx: "ToolContext", *resources: str) -> None:
 	canvas loads these once at editor start and would otherwise show stale state
 	until a manual refresh."""
 	# None when a card's Apply runs the tool, with no turn
-	if events := getattr(ctx, "events", None):
-		# after_commit: the client re-READS these rows, so the emit must not outrun
-		# the round's commit (AgentRunner.checkpoint).
-		events.emit("refetch", resources=list(resources), after_commit=True)
-		if getattr(ctx.workspace, "off_screen", False):
-			ctx.workspace.emit_to_canvas(ctx, "refetch", resources=list(resources), after_commit=True)
+	if not (events := getattr(ctx, "events", None)):
+		return
+	# after_commit: the client re-READS these rows, so the emit must not outrun
+	# the round's commit (AgentRunner.checkpoint).
+	if "variables" in resources:
+		# the site's tokens: every chat panel of the user reloads them
+		events.emit("refetch", resources=["variables"], after_commit=True)
+	if page_resources := [resource for resource in resources if resource != "variables"]:
+		ctx.workspace.emit_to_canvas(ctx, "refetch", resources=page_resources, after_commit=True)
 
 
 def clean_variable_id(raw: str) -> str:
@@ -240,11 +272,25 @@ set_page_settings_tool = Tool(
 	name="set_page_settings",
 	label=("Updating page settings", "Updated page settings"),
 	side="server",
-	description="Update the current page's SEO/meta and page-level settings (title, URL route, meta description, meta image, canonical URL, language, custom head/body HTML, disable indexing). Applies immediately.",
+	description=(
+		"Update a page's SEO/meta and page-level settings (title, URL route, meta description, meta image, "
+		"canonical URL, language, custom head/body HTML, disable indexing). The open page's apply "
+		"immediately; another page's (`page`) wait for the user's OK on a card when your turn ends."
+	),
 	parameters={
 		"type": "object",
 		"properties": {
-			"page_title": {"type": "string"},
+			"page": {
+				"type": "string",
+				"description": "Another page of this site (id, route or title). Leave out for the open page.",
+			},
+			"page_title": {
+				"type": "string",
+				"description": (
+					"A page that shows one record per URL (a collection's post page, a route with "
+					"params) titles each from its data script: data.title = the record's title."
+				),
+			},
 			"route": {
 				"type": "string",
 				"description": (

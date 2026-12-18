@@ -30,7 +30,7 @@ const innermost = computed(() =>
 );
 const screen = computed(() => {
 	const view = innermost.value;
-	return view ? JSON.stringify({ home: view.home(), screen_context: view.screenContext() }) : "";
+	return view ? JSON.stringify({ screen_context: { home: view.home(), ...view.screenContext() } }) : "";
 });
 let sent = "";
 let isStarted = false;
@@ -60,11 +60,10 @@ export function chatHome(plugin: string | null, home?: string) {
 	return home ? `${plugin}:${home}` : plugin;
 }
 
-/** What the screen shows at a chat home, or undefined when it shows another home or nothing. */
+/** The screen context Bob's chat sends from a chat home: the home, and what the screen shows there. */
 export function getScreenContext(home: string) {
 	const view = innermost.value;
-	const screenContext = view?.home() === home ? view.screenContext() : {};
-	return Object.keys(screenContext).length ? screenContext : undefined;
+	return { home, ...(view?.home() === home ? view.screenContext() : {}) };
 }
 
 export function blockLabel(block: Block) {

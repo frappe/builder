@@ -67,6 +67,7 @@ export interface BuilderToken extends DocType {
   is_standard: 0 | 1;
   /** Dark Value: Data */
   dark_value?: string;
+  copy_of?: string;
   /** Group: Data */
   group?: string;
 }
@@ -111,6 +112,10 @@ export interface BuilderClientScript extends DocType {
   script_type: string;
   /** Public URL: Read Only */
   public_url?: string;
+  /** Owner Page: Link (Builder Page) */
+  owner_page?: string;
+  /** Copy Of: Link (Builder Client Script) */
+  copy_of?: string;
 }
 
 // Last updated: 2026-09-11 16:00:00.000000

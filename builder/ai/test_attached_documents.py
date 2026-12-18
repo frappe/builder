@@ -13,6 +13,7 @@ from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.documents import AttachedDocument, TurnDocuments
 from builder.ai.models import ModelRegistry
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_agent_jobs import chat_session
 from builder.ai.test_attached_images import DATA_URL
@@ -237,7 +238,7 @@ class TestDocumentParts(IntegrationTestCase):
 			"make a menu page",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(page)),
+			workspace=PageWorkspace(ScreenContext(page_home(page))),
 			session_id=session,
 			documents=turn.payload(),
 		)
@@ -251,7 +252,7 @@ class TestDocumentParts(IntegrationTestCase):
 			"make a menu page",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(page)),
+			workspace=PageWorkspace(ScreenContext(page_home(page))),
 			session_id=session,
 			documents=self.saved_menu().payload(),
 		)
@@ -327,7 +328,7 @@ class TestSendingDocuments(IntegrationTestCase):
 		self.assertFalse(ModelRegistry.supports_vision(MODEL["name"]))
 		api.run(
 			"a menu page",
-			page_home(self.page),
+			{"home": page_home(self.page)},
 			model=MODEL["name"],
 			documents=[request("menu.md", MENU.encode())],
 		)
@@ -337,8 +338,10 @@ class TestSendingDocuments(IntegrationTestCase):
 		sent = AISession.get(self.enqueue.call_args.kwargs["session_id"]).get_messages()[-1]
 		self.assertEqual(sent["metadata"]["attachedDocuments"][0]["name"], "menu.md")
 		with self.assertRaises(frappe.ValidationError):
-			api.run("like this", page_home(self.page), model=MODEL["name"], images=[{"data": DATA_URL}])
+			api.run(
+				"like this", {"home": page_home(self.page)}, model=MODEL["name"], images=[{"data": DATA_URL}]
+			)
 
 	def test_a_turn_without_documents_queues_none(self):
-		api.run("hi", page_home(self.page), model=MODEL["name"])
+		api.run("hi", {"home": page_home(self.page)}, model=MODEL["name"])
 		self.assertNotIn("documents", self.enqueue.call_args.kwargs)

@@ -77,12 +77,17 @@ def query_records(ctx: "ToolContext", args: dict) -> str:
 	filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
 	limit = min(int(args.get("limit") or 20), 100)
 	start = max(int(args.get("start") or 0), 0)
+	meta = frappe.get_meta(dt)
+	# get_list drops an unknown field without an error, so Bob would read its absence as data
+	columns = meta.get_valid_columns()
+	if unknown := [field for field in fields if field.isidentifier() and field not in columns]:
+		missing = ", ".join(f"'{field}'" for field in unknown)
+		return json.dumps({"error": f"no field {missing} on {dt}. Its fields: {', '.join(columns)}"})
 	try:
 		# get_list, not get_all — reads answer with the session user's permissions.
 		rows = frappe.get_list(dt, filters=filters, fields=fields, limit=limit + 1, start=start)
 	except Exception as e:
 		return json.dumps({"error": str(e)})
-	meta = frappe.get_meta(dt)
 	records = [truncate_record(dt, meta, dict(r)) for r in rows[:limit]]
 	if len(rows) <= limit:
 		return json.dumps(records, default=str)
@@ -300,11 +305,18 @@ class DataScriptTrial:
 		page = frappe.get_doc("Builder Page", page_id)
 		page.page_data_script = self.script
 		frappe.db.savepoint(self.SAVEPOINT)
+		# asked as the editor's canvas asks (BuilderPage.get_page_data), apps give the page sample
+		# data: a collection's post page gets its newest entry, not "No entry at this address"
+		method = frappe.form_dict.pop("method", None)
+		frappe.form_dict.method = "get_page_data"
 		try:
 			page._get_page_data()
 		except Exception as error:
 			return error
 		finally:
+			frappe.form_dict.pop("method", None)
+			if method is not None:
+				frappe.form_dict.method = method
 			frappe.db.rollback(save_point=self.SAVEPOINT)
 		return None
 
@@ -325,12 +337,35 @@ class DataScriptTrial:
 
 
 def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
-	"""Save the server-side Python that populates `data` for the current page (e.g.
+	"""Save the server-side Python that populates `data` for a page (e.g.
 	`data.events = frappe.db.get_all("Event", ...)`). Runs sandboxed at render time;
-	bind blocks/repeaters to the keys it sets."""
-	if not ctx.workspace.page_id:
-		return "No page in context to attach a data script to."
+	bind blocks/repeaters to the keys it sets. Another page's script waits for the user's OK."""
+	from builder.ai.agent.tools.settings import emit_refetch, hold_page_fields, settings_page
+
+	page_id, why = settings_page(ctx, args)
+	if not page_id:
+		return why
 	script = args.get("script") or ""
+	if problem := data_script_problem(script):
+		return problem
+	if page_id != ctx.workspace.page_id:
+		# its attachments publish on the user's OK, with the script
+		if (trial := DataScriptTrial(page_id, script)).blocks_save:
+			return trial_failure(trial, script)
+		return hold_page_fields(ctx, page_id, {"page_data_script": script}) + trial.warning()
+	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
+	script = publish_attachments(script)
+	trial = DataScriptTrial(page_id, script)
+	if trial.blocks_save:
+		return trial_failure(trial, script)
+	ctx.workspace.ensure_revert_snapshot()
+	frappe.db.set_value("Builder Page", page_id, "page_data_script", script)
+	emit_refetch(ctx, "page_data")
+	return f"Saved the page data script (runs server-side to populate `data`).{LIVE_NOTE}{trial.warning()}"
+
+
+def data_script_problem(script: str) -> str | None:
+	"""Why a data script would fail at render, or None."""
 	if any(token in script for token in DATA_SCRIPT_FORBIDDEN):
 		return (
 			"FAILED: a page data script only READS data into `data` for bindings — it runs on "
@@ -359,20 +394,14 @@ def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
 			f"{', '.join(missing)} don't exist, so the page would fail to render. Use "
 			f"{PORTABLE_HINT}."
 		)
-	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
-	script = publish_attachments(script)
-	trial = DataScriptTrial(ctx.workspace.page_id, script)
-	if trial.blocks_save:
-		return (
-			"FAILED: a test run of this data script raised the error below. Nothing was saved, so "
-			f"the page keeps its previous script.\n{ScriptError(trial.error, script)}"
-		)
-	ctx.workspace.ensure_revert_snapshot()
-	frappe.db.set_value("Builder Page", ctx.workspace.page_id, "page_data_script", script)
-	from builder.ai.agent.tools.settings import emit_refetch
+	return None
 
-	emit_refetch(ctx, "page_data")
-	return f"Saved the page data script (runs server-side to populate `data`).{LIVE_NOTE}{trial.warning()}"
+
+def trial_failure(trial: "DataScriptTrial", script: str) -> str:
+	return (
+		"FAILED: a test run of this data script raised the error below. Nothing was saved, so "
+		f"the page keeps its previous script.\n{ScriptError(trial.error, script)}"
+	)
 
 
 # --- writes (terminal, confirm-gated) -----------------------------------
@@ -586,11 +615,20 @@ write_page_data_script_tool = Tool(
 		"frappe.form_dict.<param>: data.partner = frappe.get_doc('Partner', "
 		"frappe.form_dict.partner_id). Keys are descriptive names (data.products), never dict "
 		"method names like data.items/keys/values/get, which shadow and break the render. "
-		"Read-only: never save, insert or delete documents here."
+		"Read-only: never save, insert or delete documents here. A page showing one record per URL "
+		"(a collection's post page) titles each from here: data.title sets the tab and share "
+		"title. On such a page apps' data is there already, e.g. data.builder_collections['entry']. "
+		"Another page's script (`page`) waits for the user's OK on a card when your turn ends."
 	),
 	parameters={
 		"type": "object",
-		"properties": {"script": {"type": "string", "description": "The full Python data script."}},
+		"properties": {
+			"script": {"type": "string", "description": "The full Python data script."},
+			"page": {
+				"type": "string",
+				"description": "Another page of this site (id, route or title). Leave out for the open page.",
+			},
+		},
 		"required": ["script"],
 	},
 	handler=write_page_data_script,

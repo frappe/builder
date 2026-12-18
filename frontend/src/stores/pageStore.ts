@@ -1,5 +1,6 @@
 import type Block from "@/block";
 import { builderSettings } from "@/data/builderSettings";
+import builderTokens from "@/data/builderToken";
 import { webPages } from "@/data/webPage";
 import router from "@/router";
 import useBuilderStore from "@/stores/builderStore";
@@ -7,6 +8,7 @@ import useCanvasStore from "@/stores/canvasStore";
 import useComponentStore from "@/stores/componentStore.js";
 import { __ } from "@/translation";
 import { BuilderClientScript, BuilderPage } from "@/types/doctypes";
+import type { RestoreChange, SharedRestore } from "@/types/pageVersion";
 import getBlockTemplate from "@/utils/blockTemplate";
 import { editorDemo } from "@/utils/editorDemo";
 import {
@@ -147,7 +149,7 @@ const usePageStore = defineStore("pageStore", {
 			}
 			const scriptsResource = createListResource({
 				doctype: "Builder Client Script",
-				fields: ["script_type", "name", "script"],
+				fields: ["script_type", "name", "script", "owner_page"],
 				filters: [["name", "in", page.client_scripts.map((script) => script.builder_script)]],
 				auto: true,
 			});
@@ -335,13 +337,46 @@ const usePageStore = defineStore("pageStore", {
 			return res;
 		},
 
-		async restoreSnapshot(snapshotName: string) {
+		// a version's blocks carry its token values, so the preview shows its colors
+		async previewVersion(snapshotName: string) {
+			const res = await webPages.runDocMethod.submit({
+				name: this.selectedPage as string,
+				method: "get_version_preview",
+				snapshot: snapshotName,
+			});
+			useCanvasStore().previewVersionBlocks(res?.message, snapshotName);
+		},
+
+		async getRestorePlan(snapshotName: string): Promise<RestoreChange[]> {
+			const res = await webPages.runDocMethod.submit({
+				name: this.selectedPage as string,
+				method: "get_restore_plan",
+				snapshot: snapshotName,
+			});
+			return res?.message || [];
+		},
+
+		async removePageOverrides() {
+			await this.waitTillPageIsSaved();
+			await webPages.runDocMethod.submit({
+				name: this.selectedPage as string,
+				method: "remove_page_overrides",
+			});
+			this.setPage(this.selectedPage as string, false);
+			builderTokens.reload();
+			toast.success(__("This page uses the current tokens and scripts"));
+		},
+
+		/** `live` puts an AI revert out as well, for an edit auto-publish put out. */
+		async restoreSnapshot(snapshotName: string, shared: SharedRestore = "none", live = false) {
 			// wait out any in-flight autosave so it can't clobber the restored draft
 			await this.waitTillPageIsSaved();
 			const res = await webPages.runDocMethod.submit({
 				name: this.selectedPage as string,
 				method: "restore_snapshot",
 				snapshot: snapshotName,
+				shared,
+				...(live ? { live } : {}),
 			});
 			// surface any deleted-dependency warnings after the upcoming reload
 			const warnings = (res?.message?.warnings || []) as string[];
@@ -351,6 +386,10 @@ const usePageStore = defineStore("pageStore", {
 			// router.go(0);
 			// Instead of a hard reload, we could are just re-fetching the page document
 			this.setPage(this.selectedPage as string, false);
+			// a restore can add token copies or change shared tokens
+			builderTokens.reload();
+			// a restore auto-saves the draft it replaces, and a live page also gets a Publish version
+			this.snapshotsVersion++;
 			toast.success(__("Version restored"));
 		},
 

@@ -185,6 +185,11 @@ const blockController = {
 			Object.assign(block.customAttributes, customAttributes);
 		});
 	},
+	removeCustomAttribute: (attribute: string) => {
+		canvasStore.activeCanvas?.selectedBlocks.forEach((block) => {
+			delete block.customAttributes[attribute];
+		});
+	},
 	isClickTrackingEnabled: () => {
 		const attributes = blockController.getCustomAttributes();
 		return Boolean(attributes && attributes["data-track"]);

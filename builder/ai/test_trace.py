@@ -9,13 +9,14 @@ from builder.ai import llm
 from builder.ai.agent.loop import CUT_OFF_CALL, AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.workspace import AgentWorkspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import chunk, heading, make_page, texts, tool_call
 
 
 class TestTraceRedaction(UnitTestCase):
 	def recorded_args(self, args: dict) -> str:
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		runner.record_round(0, [{"tool_name": "write_page_data_script", "args": args}], "")
 		return runner.trace[0]["tools"][0]["args"]
 
@@ -36,13 +37,13 @@ class TestTraceRedaction(UnitTestCase):
 
 class TestOutOfRoom(UnitTestCase):
 	def test_nudges_a_step_that_thought_until_max_tokens(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		runner.finish_reasons = ["length"]
 
 		self.assertEqual([runner.ran_out_of_room("") for _ in range(3)], [True, True, False])
 
 	def test_lets_a_finished_or_spoken_step_end_the_turn(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		runner.finish_reasons = ["stop"]
 		self.assertFalse(runner.ran_out_of_room(""))
 
@@ -55,7 +56,7 @@ class TestCutOffCall(IntegrationTestCase):
 		tag = frappe.generate_hash(length=6)
 		plans = [heading("cuthead1", "Starter"), heading("cuthead2", "Pro"), heading("cuthead3", "Team")]
 		self.page = make_page("Plans", f"cut-off-{tag}", plans)
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 		self.sent = []
 
 	def complete(self, *args, **kwargs):
@@ -73,7 +74,7 @@ class TestCutOffCall(IntegrationTestCase):
 			"set the prices",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(self.page)),
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
 			session_id=self.session_id,
 		)
 		with (

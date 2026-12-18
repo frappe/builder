@@ -13,6 +13,7 @@ from builder.ai.agent.tools.query import (
 	resolve_page_reference,
 	run_read_page,
 )
+from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 from builder.utils import Block
 
@@ -20,7 +21,7 @@ from builder.utils import Block
 def reader(page_id: str, **state) -> SimpleNamespace:
 	"""A turn at a page workspace, as read_page sees it."""
 	workspace = SimpleNamespace(
-		page_id=page_id, root=None, **{"page_read_count": 0, "style_sets": {}, **state}
+		page_id=page_id, root=None, pages={}, **{"page_read_count": 0, "style_sets": {}, **state}
 	)
 	return SimpleNamespace(workspace=workspace)
 
@@ -64,7 +65,7 @@ class TestReadPage(IntegrationTestCase):
 		out = run_read_page(self.ctx(), {"page_id": self.page.name})
 
 		self.assertIn("Reference Page", out)
-		self.assertIn(f"edit_other_page(page='{self.page.name}')", out)
+		self.assertIn(f"open_workspace('builder/page', '{self.page.name}')", out)
 		self.assertIn("fonts: Libre Baskerville x1 (div), Cinzel x1 (h1)", out)
 		self.assertIn("colors: #E6DECA x1, #161412 x1", out)
 		self.assertIn('h1 "Ravens" {color:#161412;font-family:Cinzel}', out)
@@ -80,7 +81,10 @@ class TestReadPage(IntegrationTestCase):
 		from builder.ai.agent.tree import WorkingTree
 
 		runner = AgentRunner(
-			"edit this", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
+			"edit this",
+			model="m",
+			api_key="k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page.name))),
 		)
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "element": "div", "children": [{"blockId": "live", "innerHTML": "Updated"}]}
@@ -98,7 +102,10 @@ class TestReadPage(IntegrationTestCase):
 		from builder.ai.agent.tree import WorkingTree
 
 		runner = AgentRunner(
-			"edit this", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page.name))
+			"edit this",
+			model="m",
+			api_key="k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page.name))),
 		)
 		runner.workspace.tree = WorkingTree(
 			{"blockId": "root", "children": [{"blockId": "k3x9abcde", "element": "h2", "innerHTML": "Hi"}]}
@@ -216,7 +223,9 @@ class TestOpenPageContext(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home(page.name)))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home(page.name)))
+		)
 
 		out = PageContext(runner.workspace).open_page_text(runner)
 
@@ -231,7 +240,9 @@ class TestOpenPageContext(IntegrationTestCase):
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.tree import WorkingTree
 
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home("page-x")))
+		)
 		runner.workspace.tree = WorkingTree(root)
 		return runner
 
@@ -275,7 +286,7 @@ class TestOpenPageContext(IntegrationTestCase):
 				"draft_blocks": Block(element="div", originalElement="body").as_json(wrap_in_array=True),
 			}
 		).insert(ignore_if_duplicate=True)
-		workspace = PageWorkspace(page_home(page.name), screen_context={"canvas_theme": "dark"})
+		workspace = PageWorkspace(ScreenContext(page_home(page.name), {"canvas_theme": "dark"}))
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
 
 		self.assertIn(
@@ -285,7 +296,7 @@ class TestOpenPageContext(IntegrationTestCase):
 	def test_resume_recovers_the_latest_theme(self):
 		from builder.ai.session import AISession
 
-		session = AISession.create({"home": "dashboard"})
+		session = AISession.create()
 		session_id = session._doc.name
 		for theme in ("light", "dark"):
 			metadata = {"screen_context": {"canvas_theme": theme}}

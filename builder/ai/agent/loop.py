@@ -25,9 +25,16 @@ from builder.ai.agent import next_steps
 from builder.ai.agent.clock import OutOfTime, TurnClock
 from builder.ai.agent.context import CONTEXT_PROVIDERS, GuideContext
 from builder.ai.agent.events import TurnEvents
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry
-from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_workspace_class
+from builder.ai.agent.workspace import (
+	AgentWorkspace,
+	Card,
+	TurnBlocked,
+	get_app_guides,
+	get_workspace_classes,
+)
 from builder.ai.attachments import PLACING_NOTE, TurnImages
 from builder.ai.block_codec import BlockCodec
 from builder.ai.documents import TurnDocuments
@@ -63,6 +70,12 @@ OUT_OF_ROOM_NUDGE = (
 CUT_OFF_CALL = (
 	"FAILED: your reply hit the output limit before this call's arguments ended, so none of "
 	"it was applied. Make the change again in smaller edits, a section at a time."
+)
+
+# A fact, so the model does not take it as a new request.
+SCREEN_MOVED = (
+	"(While you worked, the user moved to {place}. Finish this turn's work as asked. "
+	"Their next message comes from there.)"
 )
 
 # A streaming round is retried on transient failure (litellm can't fall back mid-stream).
@@ -157,8 +170,10 @@ class AgentRunner:
 		self.api_key = api_key
 		self.user = user or frappe.session.user
 		self.workspace = workspace
+		# Every workspace the turn has, Builder's page workspace first. The runner closes them all.
+		self.workspaces: list[AgentWorkspace] = [workspace]
 		self.session_id = session_id
-		self.events = TurnEvents(self.user, session_id, workspace.home)
+		self.events = TurnEvents(self.user, session_id)
 		self.context_providers = (
 			*workspace.context_providers,
 			GuideContext(workspace.page_id),
@@ -178,6 +193,9 @@ class AgentRunner:
 		self.system_prompt = (system_prompt or Prompts.AGENT_SYSTEM).replace(
 			"{BUILDER_PATH}", frappe.conf.builder_path or "builder"
 		)
+		# the same at every home and on every page, as the provider caches the prompt from its start
+		if guides := get_app_guides():
+			self.system_prompt += f"\n\n# Installed apps\n\n{guides}"
 		# Successful WRITE-side server-tool calls this turn (settings, scripts, data,
 		# page creation…) — counts as real work for the no-op-claim guards.
 		self.server_mutations = 0
@@ -202,6 +220,8 @@ class AgentRunner:
 		# Cache-breakpoint anchors, set by build_messages (see refresh_cache_markers).
 		self.history_end_index = 0
 		self.prompt_index = 0
+		# The home the user's tab moved to while this turn ran, once told (read_screen_move).
+		self.moved_to: str | None = None
 		# Redis run-lock token for this session's turn (see AISession.start_run).
 		self.run_token: str | None = None
 		# Per-turn token tally, summed across every LLM call this turn (the loop's
@@ -238,6 +258,7 @@ class AgentRunner:
 			stop_requested=self.stop_requested,
 			interruptible_sleep=self.interruptible_sleep,
 			checkpoint=self.checkpoint,
+			open_workspace=self.open_workspace,
 		)
 
 	# --- cancellation -----------------------------------------------------
@@ -469,7 +490,7 @@ class AgentRunner:
 		stream = llm.complete_with_tools(
 			self.loop_model,
 			messages,
-			self.tools.schemas(self.round_skills, self.tool_context.unavailable_tools),
+			self.tools.schemas(self.tool_context.unavailable_tools),
 			self.effort.params("agent"),
 			api_key=self.api_key,
 			stream=True,
@@ -669,6 +690,8 @@ class AgentRunner:
 		if held := self.tool_context.held_back.get(op["tool_name"]):
 			return held
 		tool = self.tools.get(op["tool_name"])
+		if (needed := tool.require_workspace) and (refused := self.check_workspace(needed, op["args"])):
+			return refused
 		if kind == "terminal":
 			# A terminal handler may DECLINE by returning a string (e.g. "that DocType
 			# already exists") — the reason goes back as a tool result and the loop
@@ -708,6 +731,19 @@ class AgentRunner:
 			)
 		self.tool_context.pending_images.clear()
 
+	def read_screen_move(self, messages: list[dict]) -> None:
+		"""Tell the model once when the user's tab moves to another home while the turn runs.
+		The turn keeps its work. Not saved: the next turn opens where the user is."""
+		from builder.ai.screen import ScreenContext, get_shared_screen
+
+		if not (shared := get_shared_screen()):
+			return
+		screen = ScreenContext.from_dict(shared["screen_context"])
+		if screen.home in (self.workspace.screen_context.home, self.moved_to):
+			return
+		self.moved_to = screen.home
+		messages.append({"role": "user", "content": SCREEN_MOVED.format(place=screen.describe())})
+
 	def read_notes(self, messages: list[dict]) -> None:
 		"""Messages the user sent while this turn ran, read in between rounds. Each is
 		saved as a user message of its own so later turns see it too."""
@@ -718,15 +754,86 @@ class AgentRunner:
 				note,
 				message_type="chat",
 				task_type="agent",
-				metadata={"screen_context": self.workspace.screen_context, "effort": self.effort.level},
+				metadata={
+					"screen_context": self.workspace.screen_context.as_dict(),
+					"effort": self.effort.level,
+				},
 			)
 			messages.append({"role": "user", "content": f"(Sent while you were working.)\n{note}"})
 			self.events.emit("note", text=note)
 
+	# --- workspaces -------------------------------------------------------
+
+	def get_open_workspace(self, workspace_class: type[AgentWorkspace]) -> AgentWorkspace | None:
+		return next((each for each in self.workspaces if isinstance(each, workspace_class)), None)
+
+	def check_workspace(self, needed: type[AgentWorkspace], args: dict) -> str | None:
+		"""Why a tool that requires a workspace can't run now, or None once the workspace
+		points at what the call names."""
+		workspace = self.get_open_workspace(needed)
+		if workspace and workspace.is_open:
+			return workspace.select(args)
+		if needed.NOT_OPEN:
+			return needed.NOT_OPEN
+		names = [name for name, each in get_workspace_classes().items() if each is needed]
+		if not names:
+			return "FAILED: this tool works only on its app's screen."
+		return f"FAILED: open its workspace first, with open_workspace('{names[0]}', <target>)."
+
+	def open_screen_workspace(self) -> None:
+		"""Open the workspace of the app whose screen sent the turn, beside the page workspace.
+		One that can't open only keeps its own tools refused."""
+		if not (app := getattr(self.workspace, "screen_app", None)):
+			return
+		workspace = app(self.workspace.screen_context)
+		self.workspaces.append(workspace)
+		try:
+			workspace.open(self)
+		except TurnBlocked as blocked:
+			logger.info(f"{app.__name__} did not open: {blocked}")
+
+	def open_workspace(self, name: str, target: str | None) -> str:
+		"""open_workspace: open a workspace for the rest of the turn, or point an open one at
+		another target, and return what Bob reads about it."""
+		if not (workspace_class := get_workspace_classes().get(name)):
+			return (
+				f"FAILED: there is no workspace named '{name}'. Use 'builder/page', or a name your "
+				"instructions give under an installed app."
+			)
+		if not (workspace := self.get_open_workspace(workspace_class)):
+			workspace = workspace_class(self.workspace.screen_context)
+			self.workspaces.append(workspace)
+		text = workspace.take(self.tool_context, target)
+		return text or f"The {name} workspace is open. Its tools work now."
+
+	def close_workspaces(self) -> None:
+		"""Close every workspace, the page's last. One that fails to close still lets the others
+		free their locks, then its error goes up."""
+		errors = []
+		for workspace in reversed(self.workspaces):
+			try:
+				workspace.close(self)
+			except Exception as error:
+				errors.append(error)
+		if errors:
+			raise errors[0]
+
+	def reply_from_workspaces(self, text: str, status: str) -> tuple[str, dict, Card | None]:
+		"""The reply as every workspace tells it, the page's last: each adds to the text and the
+		metadata. One card ends the turn, since only the chat's last message takes a click."""
+		metadata, cards = {}, []
+		for workspace in reversed(self.workspaces):
+			text, more, card = workspace.reply(self, text, status)
+			metadata.update(more)
+			cards += [card] if card else []
+		if len(cards) > 1:
+			logger.error(f"{len(cards)} workspaces ended the turn on a card: only the last is posted")
+		return text, metadata, cards[-1] if cards else None
+
 	# --- orchestration ----------------------------------------------------
 
 	def emit_cancelled(self) -> None:
-		msg, metadata, card = self.workspace.reply(self, "Cancelled.", "cancelled")
+		msg, metadata, card = self.reply_from_workspaces("Cancelled.", "cancelled")
 		self.events.finish_running_steps()
 		AISession.try_append_message(
 			self.session_id,
@@ -742,7 +849,7 @@ class AgentRunner:
 		"""End the turn with a persisted error message + error event. The event goes out
 		even when the message can't be saved: the chat waits for it to end the turn."""
 		try:
-			message, metadata, card = self.workspace.reply(self, message, "error")
+			message, metadata, card = self.reply_from_workspaces(message, "error")
 			self.events.finish_running_steps()
 			AISession.try_append_message(
 				self.session_id,
@@ -766,7 +873,7 @@ class AgentRunner:
 		AISession.clear_notes(self.session_id)
 		started = time.monotonic()
 		logger.info(
-			f"AgentRunner.run: home={self.workspace.home}, model={self.model}, "
+			f"AgentRunner.run: home={self.workspace.screen_context.home}, model={self.model}, "
 			f"session_id={self.session_id}, user={self.user}"
 		)
 
@@ -787,7 +894,7 @@ class AgentRunner:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
 			AISession.clear_notes(self.session_id)
-			self.workspace.close(self)
+			self.close_workspaces()
 			if self.session_id:
 				AISession.end_run(self.session_id, self.run_token)
 
@@ -797,6 +904,7 @@ class AgentRunner:
 		except TurnBlocked as blocked:
 			self.fail_turn(str(blocked))
 			return
+		self.open_screen_workspace()
 
 		self.tool_context.unavailable_tools = self.tools.unavailable(self.tool_context)
 		label = ModelRegistry.get_label(self.loop_model)
@@ -857,6 +965,7 @@ class AgentRunner:
 					break
 				self.flush_pending_images(messages)
 				self.read_notes(messages)
+				self.read_screen_move(messages)
 				self.checkpoint()
 			else:
 				# Loop ran the full MAX_ROUNDS without the model finishing — a very large
@@ -919,7 +1028,7 @@ class AgentRunner:
 	def finish_turn(self, summary_text: str, started: float):
 		"""Wrap up a completed loop: pick/emit the final summary and persist the turn."""
 		summary_text, suggestions = next_steps.split(summary_text)
-		summary_text, reply_metadata, card = self.workspace.reply(self, summary_text, "complete")
+		summary_text, reply_metadata, card = self.reply_from_workspaces(summary_text, "complete")
 		unfinished = UNFINISHED_NOTES.get(self.stop_reason)
 		if not summary_text and not unfinished:
 			# A soft miss, not a failure: the model may have done real tool work (reads)
@@ -963,7 +1072,7 @@ class AgentRunner:
 			"AI turn done | home=%s rounds=%d llm_calls=%d prompt_tokens=%d "
 			"cached_tokens=%d completion_tokens=%d total_tokens=%d tool_failures=%d "
 			"stream_retries=%d elapsed_ms=%d stop=%s",
-			self.workspace.home,
+			self.workspace.screen_context.home,
 			len(self.trace),
 			self.usage["calls"],
 			self.usage["prompt_tokens"],
@@ -1082,12 +1191,13 @@ def run_agent_job(
 	prompt: str,
 	model: str,
 	*,
-	home: str,
-	screen_context: dict | None = None,
+	screen_context: dict,
 	workspace_args: dict | None = None,
 	**kwargs,
 ):
+	from builder.ai.screen import ScreenContext
+
 	# The queue carries ids, and no API key, so the key never sits in Redis. The workspace
 	# reads the database, so the job builds it.
-	workspace = get_workspace_class(home)(home, screen_context=screen_context, **(workspace_args or {}))
+	workspace = PageWorkspace(ScreenContext.from_dict(screen_context), **(workspace_args or {}))
 	AgentRunner(prompt, model, llm.resolve_api_key(model), workspace=workspace, **kwargs).run()

@@ -87,11 +87,10 @@ def render_selection(root: dict | None, blocks: list[dict]) -> str:
 
 DASHBOARD_CONTEXT = (
 	"No page is open: the user chats outside the editor, so there is no canvas and no "
-	"selected block. read_page reads any page, create_page proposes a new one, and "
-	"edit_other_page proposes changes to one. To change an existing page directly, call "
-	"work_on_page with it: it becomes this turn's working page, and every page tool works on it "
-	"as in the editor, generate_page for an empty page included. Its edits apply at once, and "
-	"the user can revert the turn. One page per turn. Do not ask the user to open the page."
+	"selected block. read_page reads any page, and create_page proposes a new one. To change "
+	"an existing page, open it with open_workspace('builder/page', <page>): every page tool then works on "
+	"it as in the editor, generate_page for an empty page included. Its edits apply at once, and "
+	"the user can revert the turn. Do not ask the user to open the page."
 )
 
 # A site whose first page Bob builds has no home page yet, so its address shows none of its pages, which a new user
@@ -108,6 +107,14 @@ PAGE_CHANGED = (
 	"This page has changed outside this chat since your last turn on it. Where your earlier "
 	"replies describe it differently, go by the page as it is now, and keep those changes "
 	"unless asked."
+)
+
+# A chat goes on from any page, so a follow-up that names no page may mean the one the last turn
+# worked on. Bob asks before he changes the wrong one.
+PAGE_MOVED = (
+	"Your last turn in this chat worked on {pages}, not on this one: the user has moved here "
+	"since. If the request names no page and could be about another, ask which page before you "
+	"change one."
 )
 
 
@@ -128,6 +135,7 @@ class PageContext(ContextProvider):
 			return DASHBOARD_CONTEXT + self.last_page_text(turn)
 		parts = (
 			self.open_page_text(turn),
+			self.moved_text(turn),
 			self.selection_text(),
 			self.changed_text(turn),
 			self.tree_text(turn),
@@ -136,14 +144,23 @@ class PageContext(ContextProvider):
 		return "\n\n".join(part for part in parts if part)
 
 	def last_page_text(self, turn: "AgentRunner") -> str:
-		"""A dashboard turn starts with no page, and a follow-up most often means the last one."""
-		page = AISession.last_working_page(turn.session_id)
-		if not page:
+		"""A dashboard turn starts with no page, and a follow-up most often means the last ones."""
+		pages = AISession.latest_reply_metadata(turn.session_id).get("workingPages") or []
+		if not pages:
 			return ""
+		names = ", ".join(f"'{page['title']}' ({page['route']})" for page in pages)
 		return (
-			f" Last turn you worked on '{page['title']}' ({page['route']}). To go on with it, "
-			f"call work_on_page('{page['page_id']}')."
+			f" Last turn you worked on {names}. To go on, open one with "
+			f"open_workspace('builder/page', '{pages[0]['page_id']}')."
 		)
+
+	def moved_text(self, turn: "AgentRunner") -> str:
+		"""On the page open in the editor, when the chat's last turn worked on another page."""
+		worked = list(AISession.latest_reply_metadata(turn.session_id).get("pageMarks") or {})
+		if not worked or self.page_id in worked or self.workspace.off_screen:
+			return ""
+		titles = ", ".join(f"'{page_row(page_id)['title']}'" for page_id in worked)
+		return PAGE_MOVED.format(pages=f"the page{'s' if len(worked) > 1 else ''} {titles}")
 
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a
@@ -169,7 +186,10 @@ class PageContext(ContextProvider):
 		pulled on demand (run_python, read_page, query_records) — nothing is pre-baked
 		into the context."""
 		row = frappe.db.get_value(
-			"Builder Page", self.page_id, ["page_title", "route", "published", "staging"], as_dict=True
+			"Builder Page",
+			self.page_id,
+			["page_title", "route", "published", "staging", "published_at"],
+			as_dict=True,
 		)
 		if not row:
 			return ""
@@ -180,7 +200,8 @@ class PageContext(ContextProvider):
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
 				f"{state}. {'A new page the user approved. ' if self.workspace.build_page else ''}"
 				f"{self.chat_place()} where this chat is, so they follow your progress here, not on a "
-				"canvas. Everything this turn applies to the working page except edit_other_page."
+				"canvas. Everything this turn applies to the working page except what names another page."
+				f"{auto_publish_text(turn, row)}"
 			)
 		context = (
 			f"Open page: '{row.page_title or self.page_id}' — id {self.page_id}, route {route}, {state}."
@@ -190,7 +211,7 @@ class PageContext(ContextProvider):
 				f" The user is viewing it in {self.workspace.canvas_theme} mode in the editor, so what they "
 				f"describe seeing is the {self.workspace.canvas_theme}-mode rendering."
 			)
-		return context
+		return context + auto_publish_text(turn, row)
 
 	def selection_text(self) -> str:
 		"""What the user has selected on the canvas. Unlike attached blocks, it does not limit the request."""
@@ -252,4 +273,20 @@ def site_has_home_page() -> bool:
 	return bool(
 		frappe.db.get_single_value("Builder Settings", "home_page")
 		or frappe.db.get_single_value("Website Settings", "home_page")
+	)
+
+
+def auto_publish_text(turn: "AgentRunner", page) -> str:
+	"""What the user's auto-publish does with this turn's edits, so the reply doesn't ask them to publish."""
+	from builder.ai import auto_publish
+
+	if not auto_publish.is_on(turn.user):
+		return ""
+	if not (where := auto_publish.destination(page)):
+		return " Auto-publish is on, but this page was taken offline, so its edits stay in the draft."
+	place = "on staging" if where == "staging" else "live"
+	return (
+		f" The user's auto-publish is on: once this turn completes, its edits to this page go {place} "
+		f"by themselves, so say they're {place}, never ask the user to publish, and don't call "
+		"publish_page for it."
 	)
