@@ -25,6 +25,7 @@ def ctx(**overrides):
 		"web_read_count": 0,
 		"research_count": 0,
 		"web_sources": [],
+		"web_reads": [],
 		"loop_model": "openrouter/test-model",
 		"model": "openrouter/test-model",
 		"api_key": "key",
@@ -105,6 +106,16 @@ class TestReadUrl(UnitTestCase):
 
 		self.assertTrue(out.startswith("Read https://example.com/"))
 		self.assertIn("Hello there", out)
+
+	def test_keeps_the_text_it_read_for_the_page_writer(self):
+		context = ctx()
+		with fetched(b"<title>Example</title><nav><a href='/a'>A</a></nav><p>Hello there</p>"):
+			run_read_url(context, {"url": "https://example.com"})
+
+		[read] = context.web_reads
+		self.assertTrue(read.startswith("https://example.com/ — 'Example'\n"))
+		self.assertIn("Hello there", read)
+		self.assertNotIn("Links on the page", read)
 
 	def test_lists_the_data_links_a_page_declares(self):
 		markup = (

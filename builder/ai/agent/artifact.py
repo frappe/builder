@@ -24,10 +24,6 @@ import frappe
 from builder.ai import llm
 from builder.ai.agent.selectors import block_label
 from builder.ai.block_codec import BlockCodec
-from builder.ai.host_policy import with_rules
-from builder.ai.models import ModelRegistry
-from builder.ai.prompts import Prompts
-from builder.ai.session import AISession
 from builder.public_fetch import public_session
 
 if TYPE_CHECKING:
@@ -303,50 +299,11 @@ def generate_page_markup(ctx: "ToolContext", args: dict, step: dict) -> list[dic
 	(live preview only; the returned op is the final word).
 	Returns [] if the model produced nothing usable.
 	"""
-	brief = (args.get("brief") or "").strip()
+	# imported here, as what the writer is given is put together from this module's helpers
+	from builder.ai.agent.page_request import fresh_messages
 
-	messages: list[dict] = [
-		# 1h TTL: the generation system prompt is identical across every build on
-		# the site, so it stays a cache read from one page build to the next.
-		{
-			"role": "system",
-			"content": with_rules(Prompts.GENERATION),
-			"cache_control": {"type": "ephemeral", "ttl": "1h"},
-		},
-	]
-	# Prior conversation (incl. the approved plan) as proper role-tagged turns, with
-	# the newest attached images re-shown — a reference design pasted on an earlier
-	# turn must reach the step that actually draws the page.
-	messages.extend(
-		AISession.build_context_messages_from_id(
-			ctx.session_id, include_images=ModelRegistry.supports_vision(ctx.model)
-		)
-	)
-	# The photos this turn actually found. Without them the generator can only use
-	# urls the model retyped into the brief, which is why pages came back with one
-	# photo or none: transcribing urls by hand is work, so it mostly didn't happen.
-	if photos := found_photo_list(ctx):
-		messages.append({"role": "user", "content": photos})
-	if videos := found_video_list(ctx):
-		messages.append({"role": "user", "content": videos})
-	# The geometry of reference pages read this turn — the brief alone cannot carry it.
-	if geometry := reference_geometry(ctx):
-		messages.append({"role": "user", "content": geometry})
-	if brief:
-		build_text = f"Build this page now:\n{brief}"
-		# The documents attached THIS turn are what the page is often made of (a menu, a CV),
-		# and every model reads their text. Vision models also get the reference/hero images
-		# themselves, not just their URLs: the user's attached image for THIS turn, plus the
-		# brief's marker images. Text-only models keep working from the marker URLs.
-		parts: list[dict] = ctx.documents.parts()
-		if ModelRegistry.supports_vision(ctx.model):
-			parts.extend(ctx.images.parts())
-			web = may_reach_web(ctx)
-			parts.extend(brief_image_parts(brief, skip=ctx.images.file_urls(), web=web))
-		if parts:
-			messages.append({"role": "user", "content": [{"type": "text", "text": build_text}, *parts]})
-		else:
-			messages.append({"role": "user", "content": build_text})
+	brief = (args.get("brief") or "").strip()
+	messages = fresh_messages(ctx, brief)
 
 	title = (
 		frappe.db.get_value("Builder Page", ctx.workspace.page_id, "page_title")

@@ -37,6 +37,8 @@ class Sketch:
 	PER_CARD = 4
 	MAX_CHARS = 20000
 	REPLAY_CHARS = 6000  # a minimal mockup fits; a bigger one would crowd the chat's history
+	# Opens the markup a card's history keeps, as "label:\nmarkup" entries one blank line apart.
+	REPLAY_HEAD = "\n\n[mockup markup, to vary in a later round]\n"
 
 	def __init__(self, markup: str):
 		self.markup = markup
@@ -65,7 +67,24 @@ class Sketch:
 			for option in choice_options(ui)
 			if id(option) in taken and len(taken[id(option)].markup) <= cls.REPLAY_CHARS
 		]
-		return "\n\n[mockup markup, to vary in a later round]\n" + "\n\n".join(kept) if kept else ""
+		return cls.REPLAY_HEAD + "\n\n".join(kept) if kept else ""
+
+	@classmethod
+	def without_replay(cls, content: str) -> str:
+		"""A card's history without the mockup markup it keeps."""
+		return content.partition(cls.REPLAY_HEAD)[0]
+
+	@classmethod
+	def replayed(cls, content: str, label: str, labels: list[str]) -> str | None:
+		"""The markup a card's history keeps for the option `label`, ending where another of the card's
+		options, `labels`, begins its entry."""
+		kept = "\n\n" + content.partition(cls.REPLAY_HEAD)[2]
+		entry = f"\n\n{label}:\n"
+		if not label or entry not in kept:
+			return None
+		start = kept.index(entry) + len(entry)
+		ends = (kept.find(f"\n\n{other}:\n", start) for other in labels if other and other != label)
+		return kept[start : min((end for end in ends if end != -1), default=len(kept))]
 
 	@classmethod
 	def render_into(cls, ui, taken: dict[int, "Sketch"]) -> None:

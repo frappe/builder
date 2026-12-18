@@ -255,6 +255,7 @@ class AgentRunner:
 			stop_requested=self.stop_requested,
 			interruptible_sleep=self.interruptible_sleep,
 			checkpoint=self.checkpoint,
+			prompt=prompt,
 		)
 
 	# --- cancellation -----------------------------------------------------

@@ -180,18 +180,25 @@ class AISession:
 	def skills_behind_open_card(cls, session_id: str | None) -> list[str]:
 		"""The skills in context when the conversation's latest reply, a card, was asked: a
 		flow that spans turns (the personal-site interview) needs its guide on the answer."""
+		card = cls.open_card(session_id)
+		return (card["metadata"].get("skills") or []) if card else []
+
+	@classmethod
+	def open_card(cls, session_id: str | None) -> dict | None:
+		"""The conversation's latest reply when it is a card, which the user's latest message answers: its
+		content, as the model reads it back, and its metadata."""
 		if not session_id:
-			return []
+			return None
 		row = frappe.db.get_value(
 			cls.MESSAGE_DOCTYPE,
 			{"session": session_id, "role": "assistant"},
-			["message_type", "metadata_json"],
+			["message_type", "content", "metadata_json"],
 			order_by="creation desc",
 			as_dict=True,
 		)
 		if not row or row.message_type != "clarification":
-			return []
-		return cls.load_metadata(row.metadata_json).get("skills") or []
+			return None
+		return {"content": row.content or "", "metadata": cls.load_metadata(row.metadata_json)}
 
 	@classmethod
 	def page_mark(cls, session_id: str | None, page_id: str | None) -> str | None:

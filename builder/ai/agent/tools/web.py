@@ -73,6 +73,7 @@ def run_read_url(ctx: "ToolContext", args: dict) -> str:
 		head += data_links_note(raw, final_url)
 		tail = PageLinks.read(raw, final_url)
 	body = text if text.strip() else "(no readable text on the page)"
+	ctx.web_reads.append(f"{final_url}" + (f" — '{title}'" if title else "") + f"\n{body}")
 	return f"{head}\n\n{body}{tail}"
 
 

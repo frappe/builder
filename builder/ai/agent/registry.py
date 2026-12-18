@@ -77,9 +77,13 @@ class ToolContext:
 	tool_failures: list[str] = field(default_factory=list)
 	# Cream grounds set_design_token turned back this turn: the same value again is deliberate.
 	stock_grounds: set[str] = field(default_factory=set)
+	# The user's message this turn, as they wrote it.
+	prompt: str = ""
 	web_read_count: int = 0
 	research_count: int = 0
 	web_sources: list[dict] = field(default_factory=list)
+	# The text of each page read_url read this turn, headed by its address.
+	web_reads: list[str] = field(default_factory=list)
 	plugins_written: list[str] = field(default_factory=list)
 	# The final reply a tool offered this round, which the model wrote with its call.
 	proposed_reply: str = ""

@@ -103,3 +103,17 @@ class TestSketches(IntegrationTestCase):
 
 		self.assertIn("[mockup screenshot: /private/files/a.webp]", line)
 		self.assertIn("fonts Fraunces", line)
+
+	def test_one_mockup_reads_back_out_of_the_cards_history(self):
+		ui = card(
+			{"label": "The Long Shelf", "sketch": SHELF},
+			{"label": "The Line Map", "sketch": "<p>Lines</p>\n\n<p>Stops</p>"},
+			{"label": "Something else"},
+		)
+		history = "Which look?\n* The Long Shelf\n* The Line Map" + Sketch.replay(ui, Sketch.take(ui))
+		labels = ["The Long Shelf", "The Line Map", "Something else"]
+
+		self.assertEqual(Sketch.replayed(history, "The Long Shelf", labels), SHELF)
+		self.assertEqual(Sketch.replayed(history, "The Line Map", labels), "<p>Lines</p>\n\n<p>Stops</p>")
+		self.assertIsNone(Sketch.replayed(history, "Something else", labels))
+		self.assertEqual(Sketch.without_replay(history), "Which look?\n* The Long Shelf\n* The Line Map")
