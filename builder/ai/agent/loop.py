@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+from dataclasses import dataclass
 from functools import cached_property
 
 import frappe
@@ -134,6 +135,50 @@ def marker_position(messages: list[dict], pos: int) -> int:
 	while pos > 0 and not messages[pos].get("content"):
 		pos -= 1
 	return pos
+
+
+def place_cache_markers(messages: list[dict], positions: set[int], long_lived: set[int]) -> None:
+	"""Clear every cache marker, then mark `positions`, the newest MAX_CACHE_MARKERS of them; those in
+	`long_lived` hold the prefix the next turn re-matches, so they last an hour."""
+	for m in messages:
+		m.pop("cache_control", None)
+		if isinstance(m.get("content"), list):
+			for block in m["content"]:
+				if isinstance(block, dict):
+					block.pop("cache_control", None)
+	for pos in sorted(positions)[-MAX_CACHE_MARKERS:]:
+		messages[pos]["cache_control"] = SYSTEM_CACHE_CONTROL if pos in long_lived else TURN_CACHE_CONTROL
+
+
+@dataclass
+class RoundRequest:
+	"""What the round in progress sent the model, and its reply: kept so a tool's own model call can
+	continue the agent's conversation, sharing its context and its prompt cache, instead of starting a
+	new one (see page_request.forked_request)."""
+
+	# the turn's messages, ending with the round's reply
+	messages: list[dict]
+	tools: list[dict]
+	params: dict
+	history_end: int
+	# the last message the round's request marked, where the cache entry it wrote ends
+	cached_upto: int
+
+	def continued(self, tail: list[dict]) -> list[dict]:
+		"""A copy of the conversation with `tail` after it, marked where the round's request was, so all of
+		it up to the reply is read from the cache rather than written again."""
+		messages = [copied(m) for m in self.messages] + tail
+		ends = {0, self.history_end, self.cached_upto, len(messages) - 1}
+		place_cache_markers(messages, ends, long_lived={0, self.history_end})
+		return messages
+
+
+def copied(message: dict) -> dict:
+	"""A copy of a message that marking it for the cache leaves the original alone."""
+	content = message.get("content")
+	if isinstance(content, list):
+		content = [dict(block) if isinstance(block, dict) else block for block in content]
+	return {**message, "content": content}
 
 
 def assistant_turn(text: str, tool_calls: list[dict], thinking: list[dict]) -> dict:
@@ -441,12 +486,6 @@ class AgentRunner:
 		long turn's rounds stay inside Anthropic's cache-lookback window. Capped
 		at 4 markers, oldest dropped first — their cache entries were already
 		written by earlier rounds."""
-		for m in messages:
-			m.pop("cache_control", None)
-			if isinstance(m.get("content"), list):
-				for block in m["content"]:
-					if isinstance(block, dict):
-						block.pop("cache_control", None)
 		last = marker_position(messages, len(messages) - 1)
 		history_end = max(self.history_end_index, 0)
 		positions = {0, history_end, self.prompt_index, last}
@@ -454,9 +493,18 @@ class AgentRunner:
 		if span > MID_TURN_MARKER_EVERY + 3:
 			anchor = self.prompt_index + MID_TURN_MARKER_EVERY * (span // MID_TURN_MARKER_EVERY)
 			positions.add(marker_position(messages, min(anchor, last)))
-		long_lived = {0, history_end}
-		for pos in sorted(positions)[-MAX_CACHE_MARKERS:]:
-			messages[pos]["cache_control"] = SYSTEM_CACHE_CONTROL if pos in long_lived else TURN_CACHE_CONTROL
+		place_cache_markers(messages, positions, long_lived={0, history_end})
+
+	def round_tools_and_params(self) -> tuple[list[dict], dict]:
+		"""What every round of the turn is sent besides its messages. The same each round: the prompt cache
+		and Claude's thinking are bound to them, and a call forked from a round must match them."""
+		return self.tools.schemas(self.tool_context.unavailable_tools), self.effort.params("agent")
+
+	def this_round(self, messages: list[dict]) -> RoundRequest:
+		"""The round in progress, its reply just appended to `messages`."""
+		tools, params = self.round_tools_and_params()
+		cached_upto = marker_position(messages, len(messages) - 2)
+		return RoundRequest(list(messages), tools, params, max(self.history_end_index, 0), cached_upto)
 
 	# --- LLM call ---------------------------------------------------------
 
@@ -500,11 +548,12 @@ class AgentRunner:
 		calls an artifact tool with a short brief, and the loop hands generation
 		to that tool's generator, which streams the artifact as content.
 		"""
+		tools, params = self.round_tools_and_params()
 		stream = llm.complete_with_tools(
 			self.loop_model,
 			messages,
-			self.tools.schemas(self.tool_context.unavailable_tools),
-			self.effort.params("agent"),
+			tools,
+			params,
 			api_key=self.api_key,
 			stream=True,
 			timeout=self.effort.stall_timeout,
@@ -874,6 +923,8 @@ class AgentRunner:
 				self.commit_round_text(summary_text)
 
 				messages.append(assistant_turn(summary_text, raw_tool_calls, thinking))
+				# where Claude's thinking comes back, a tool's own call can carry on from here instead
+				self.tool_context.round_request = self.this_round(messages) if self.keeps_thinking else None
 				results = self.run_round(tool_operations)
 				if results is None:
 					return  # terminal card emitted + persisted

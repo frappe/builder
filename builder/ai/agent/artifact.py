@@ -27,6 +27,7 @@ from builder.ai.block_codec import BlockCodec
 from builder.public_fetch import public_session
 
 if TYPE_CHECKING:
+	from builder.ai.agent.page_request import ForkedRequest
 	from builder.ai.agent.registry import ToolContext
 
 logger = frappe.logger("builder.ai.agent.artifact")
@@ -299,12 +300,7 @@ def generate_page_markup(ctx: "ToolContext", args: dict, step: dict) -> list[dic
 	(live preview only; the returned op is the final word).
 	Returns [] if the model produced nothing usable.
 	"""
-	# imported here, as what the writer is given is put together from this module's helpers
-	from builder.ai.agent.page_request import fresh_messages
-
 	brief = (args.get("brief") or "").strip()
-	messages = fresh_messages(ctx, brief)
-
 	title = (
 		frappe.db.get_value("Builder Page", ctx.workspace.page_id, "page_title")
 		if ctx.workspace.off_screen
@@ -312,56 +308,7 @@ def generate_page_markup(ctx: "ToolContext", args: dict, step: dict) -> list[dic
 	)
 	ctx.events.emit("progress", message=f"Building {title}…" if title else "Building the page…")
 
-	text = ""
-	finish_reason = None
-	preview = PagePreview(ctx, step)
-	# Claude plans the whole page before it writes a line of it, a minute or more in which only its thinking
-	# summary streams and the canvas has nothing to show. That goes into a thinking step, as in a round of the
-	# loop, ending when the page starts; a model that shows no thinking leaves the step empty, off the message.
-	thinking = ctx.events.add_step("thinking", status="running")
-	thinking_since: float | None = time.monotonic()
-	stream = llm.complete(
-		ctx.model,  # heavy model — generation quality
-		messages,
-		ctx.effort.params("complex"),
-		stream=True,
-		api_key=ctx.api_key,
-		timeout=ctx.effort.stall_timeout,
-	)
-	try:
-		for chunk in stream:
-			if ctx.stop_requested():
-				# Stop, but KEEP: what already streamed is paid-for, visible work.
-				# Fall through to persist the partial page; a cancel ends the turn right
-				# after this step returns, and notes sent now are read before the next round.
-				try:
-					stream.close()
-				except Exception:
-					pass
-				logger.info("generate_page: stopped mid-stream, keeping the partial page")
-				break
-			ctx.record_usage(chunk, model=ctx.model)  # generation streams on the heavy model
-			if not chunk.choices:
-				continue
-			if fr := chunk.choices[0].finish_reason:
-				finish_reason = fr
-			delta = chunk.choices[0].delta
-			if reasoning := getattr(delta, "reasoning_content", None):
-				thinking["text"] = (thinking.get("text") or "") + reasoning
-				ctx.events.emit("stream", chunk=reasoning, kind="reasoning")
-			if content := getattr(delta, "content", None):
-				if thinking_since is not None:
-					ctx.events.finish_step(thinking, started=thinking_since)
-					thinking_since = None
-				text += content
-				preview.update(text)
-	finally:
-		# a cancel or a dropped stream must not leave the step spinning
-		if thinking_since is not None:
-			ctx.events.finish_step(thinking, started=thinking_since)
-		# The buffer only serves mid-build refreshes; once this function returns the
-		# draft is persisted (or the turn failed/cancelled) and the DB is the truth.
-		clear_stream_buffer(ctx.workspace.page_id)
+	text, finish_reason = write_page(ctx, brief, step)
 
 	if finish_reason == llm.REFUSED:
 		# a page the model declined part way is not one to keep: the turn ends, saying why
@@ -399,3 +346,107 @@ def generate_page_markup(ctx: "ToolContext", args: dict, step: dict) -> list[dic
 		)
 		return []
 	return [{"tool_name": "generate_page", "args": {"blocks": [root], "data_script": data_script}}]
+
+
+def write_page(ctx: "ToolContext", brief: str, step: dict) -> tuple[str, str | None]:
+	"""Stream the page's markup and return it with the reason the model stopped. On Anthropic's API the
+	agent writes it itself, carrying on from its own round (page_request.forked_request); elsewhere, or
+	when that gives no page, a writer of its own does, on the generation tier."""
+	# imported here, as what the writer is given is put together from this module's helpers
+	from builder.ai.agent.page_request import forked_request, fresh_messages
+
+	if (fork := forked_request(ctx, brief)) and (written := agent_writes(ctx, fork, step)):
+		return written
+	messages = fresh_messages(ctx, brief)
+	text, finish_reason, _ = stream_markup(
+		ctx,
+		step,
+		lambda: llm.complete(
+			ctx.model,  # heavy model — generation quality
+			messages,
+			ctx.effort.params("complex"),
+			stream=True,
+			api_key=ctx.api_key,
+			timeout=ctx.effort.stall_timeout,
+		),
+	)
+	return text, finish_reason
+
+
+def agent_writes(ctx: "ToolContext", fork: "ForkedRequest", step: dict) -> tuple[str, str | None] | None:
+	"""The page as the agent writes it in its own conversation, or None where it wrote none: it called a
+	tool instead, or the API turned the request down (a 400), which a writer of its own would not get."""
+	try:
+		text, finish_reason, stopped = stream_markup(
+			ctx,
+			step,
+			lambda: llm.complete_with_tools(
+				ctx.model,
+				fork.messages,
+				fork.tools,
+				fork.params,
+				stream=True,
+				api_key=ctx.api_key,
+				timeout=ctx.effort.stall_timeout,
+			),
+		)
+	except Exception as exc:
+		if getattr(exc, "status_code", None) != 400:
+			raise
+		logger.warning("generate_page: the API turned down the agent's own request, asking anew: %s", exc)
+		return None
+	if (text.strip() and finish_reason != "tool_calls") or stopped or finish_reason == llm.REFUSED:
+		return text, finish_reason
+	logger.warning("generate_page: the agent wrote no page (finish_reason=%s), asking anew", finish_reason)
+	return None
+
+
+def stream_markup(ctx: "ToolContext", step: dict, start) -> tuple[str, str | None, bool]:
+	"""Stream the call `start` makes onto the canvas as the page grows. Returns the text, the reason the
+	model stopped and whether the user stopped it."""
+	text = ""
+	finish_reason = None
+	stopped = False
+	preview = PagePreview(ctx, step)
+	# Claude plans the whole page before it writes a line of it, a minute or more in which only its thinking
+	# summary streams and the canvas has nothing to show. That goes into a thinking step, as in a round of the
+	# loop, ending when the page starts; a model that shows no thinking leaves the step empty, off the message.
+	thinking = ctx.events.add_step("thinking", status="running")
+	thinking_since: float | None = time.monotonic()
+	try:
+		stream = start()
+		for chunk in stream:
+			if ctx.stop_requested():
+				# Stop, but KEEP: what already streamed is paid-for, visible work.
+				# Fall through to persist the partial page; a cancel ends the turn right
+				# after this step returns, and notes sent now are read before the next round.
+				try:
+					stream.close()
+				except Exception:
+					pass
+				logger.info("generate_page: stopped mid-stream, keeping the partial page")
+				stopped = True
+				break
+			ctx.record_usage(chunk, model=ctx.model)  # generation streams on the heavy model
+			if not chunk.choices:
+				continue
+			if fr := chunk.choices[0].finish_reason:
+				finish_reason = fr
+			delta = chunk.choices[0].delta
+			if reasoning := getattr(delta, "reasoning_content", None):
+				thinking["text"] = (thinking.get("text") or "") + reasoning
+				ctx.events.emit("stream", chunk=reasoning, kind="reasoning")
+			if content := getattr(delta, "content", None):
+				if thinking_since is not None:
+					ctx.events.finish_step(thinking, started=thinking_since)
+					thinking_since = None
+				text += content
+				preview.update(text)
+	finally:
+		# a cancel or a dropped stream must not leave the step spinning
+		if thinking_since is not None:
+			ctx.events.finish_step(thinking, started=thinking_since)
+		# The buffer only serves mid-build refreshes; once this function returns the
+		# draft is persisted (or the turn failed/cancelled) and the DB is the truth.
+		clear_stream_buffer(ctx.workspace.page_id)
+	return text, finish_reason, stopped

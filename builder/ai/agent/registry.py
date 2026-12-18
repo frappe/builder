@@ -31,6 +31,7 @@ import frappe
 if TYPE_CHECKING:
 	from builder.ai.agent.clock import TurnClock
 	from builder.ai.agent.events import TurnEvents
+	from builder.ai.agent.loop import RoundRequest
 
 	# pending imports this module, so its PendingAction is for type checkers only
 	from builder.ai.agent.pending import PendingAction
@@ -87,6 +88,8 @@ class ToolContext:
 	plugins_written: list[str] = field(default_factory=list)
 	# The final reply a tool offered this round, which the model wrote with its call.
 	proposed_reply: str = ""
+	# The round in progress, on a route where a tool's own model call can continue it (Anthropic's API).
+	round_request: "RoundRequest | None" = None
 
 	def propose_reply(self, text: str) -> None:
 		self.proposed_reply = text.strip()

@@ -108,7 +108,7 @@ class TestThinkingGoesBack(IntegrationTestCase):
 
 class ClaudeStandIn:
 	"""A local stand-in for api.anthropic.com that streams scripted replies as Anthropic's API does, and
-	records the request bodies litellm sends it."""
+	records the request bodies litellm sends it. A reply that is a status code is an error of that status."""
 
 	def __init__(self, *replies: list[dict]):
 		self.replies = list(replies)
@@ -120,9 +120,14 @@ class ClaudeStandIn:
 		class Handler(BaseHTTPRequestHandler):
 			def do_POST(self):
 				stand_in.bodies.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
-				data = server_sent(stand_in.replies.pop(0))
-				self.send_response(200)
-				self.send_header("content-type", "text/event-stream")
+				reply = stand_in.replies.pop(0)
+				status, kind, data = (
+					(reply, "application/json", turned_down())
+					if isinstance(reply, int)
+					else (200, "text/event-stream", server_sent(reply))
+				)
+				self.send_response(status)
+				self.send_header("content-type", kind)
 				self.send_header("content-length", str(len(data)))
 				self.end_headers()
 				self.wfile.write(data)
@@ -143,6 +148,11 @@ class ClaudeStandIn:
 		self.route.stop()
 		self.server.shutdown()
 		self.server.server_close()
+
+
+def turned_down() -> bytes:
+	error = {"type": "invalid_request_error", "message": "messages.1.content.0: invalid signature"}
+	return json.dumps({"type": "error", "error": error}).encode()
 
 
 def server_sent(content: list[dict]) -> bytes:

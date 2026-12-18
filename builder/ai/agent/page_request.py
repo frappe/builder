@@ -1,10 +1,13 @@
 """What the page writer is given.
 
-generate_page's markup is written by a model call of its own, which knows only what it is handed here:
-the chat so far, the user's message this turn (and the option it picked, when it answers a card), what the
-turn read and found, and the agent's brief.
+On Anthropic's API the agent writes generate_page's markup itself: its round is continued with the
+generation rules in place of the tool's result (forked_request), so it keeps all it knew and reads its
+prompt from the cache. Elsewhere a model call of its own writes it, knowing only what it is handed
+(fresh_messages): the chat so far, the user's message this turn (and the option it picked, when it answers a
+card), what the turn read and found, and the agent's brief.
 """
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from builder.ai.agent.artifact import (
@@ -26,6 +29,66 @@ if TYPE_CHECKING:
 # What the writer gets of the pages read_url read this turn, all told: their gist, as the brief carries
 # what the page takes from them.
 SOURCE_CHARS = 4000
+
+# A forked writer is the agent itself, offered its tools still; only the request keeps it to markup.
+WRITE_IT_YOURSELF = (
+	"Now write this page yourself, as this reply: the complete page markup and nothing else, by the rules "
+	"below, with everything above in mind (the user's words, what you read and found, your plan). Call no "
+	"tool: this reply is the page."
+)
+# The results of the round's calls. Any call besides generate_page runs once the page is written.
+WRITE_IT = "Write the page now, in your reply. The rules follow."
+NOT_YET = "Not run yet: it runs once the page is written."
+BUILD_IT = "Build this page now, as the brief in your generate_page call describes."
+
+
+@dataclass
+class ForkedRequest:
+	"""A request continuing the agent's round, as complete_with_tools takes it."""
+
+	messages: list[dict]
+	tools: list[dict]
+	params: dict
+
+
+def forked_request(ctx: "ToolContext", brief: str) -> ForkedRequest | None:
+	"""The writer as the agent itself, carrying on from the round that called generate_page: it keeps all
+	the agent knew (the request, what it read, its thinking) and reads the agent's cached prompt instead of
+	writing a new one. Tools, system prompt and effort stay the round's, as a change to any would miss that
+	cache; a tool_choice would too, so the request alone keeps it to markup. It writes at the agent's
+	effort, then, not the generation tier's. None where the round can't be continued."""
+	round_ = getattr(ctx, "round_request", None)
+	if not round_ or ctx.model != ctx.loop_model:
+		return None
+	answers = [
+		{
+			"role": "tool",
+			"tool_call_id": call["id"],
+			"content": WRITE_IT if call["function"]["name"] == "generate_page" else NOT_YET,
+		}
+		for call in round_.messages[-1].get("tool_calls") or []
+	]
+	found = (found_photo_list(ctx), found_video_list(ctx), reference_geometry(ctx), answer_note(ctx))
+	text = "\n\n".join([WRITE_IT_YOURSELF, with_rules(Prompts.GENERATION), *filter(None, found), BUILD_IT])
+	# the turn's own images and documents are in the conversation already
+	images = brief_images(ctx, brief, skip=ctx.images.file_urls())
+	tail = [*answers, {"role": "user", "content": [{"type": "text", "text": text}, *images]}]
+	room = max(round_.params["max_tokens"], ctx.effort.params("complex")["max_tokens"])
+	return ForkedRequest(round_.continued(tail), round_.tools, {**round_.params, "max_tokens": room})
+
+
+def answer_note(ctx: "ToolContext") -> str:
+	"""What the user's message picked, when it answers a card, the mockups being in the conversation."""
+	prompt = (getattr(ctx, "prompt", "") or "").strip()
+	answer = CardAnswer.to(ctx.session_id, prompt) if prompt else None
+	return answer.note(mockups=False) if answer else ""
+
+
+def brief_images(ctx: "ToolContext", brief: str, skip: set[str]) -> list[dict]:
+	"""The images the brief marks, for a model that sees them."""
+	if not ModelRegistry.supports_vision(ctx.model):
+		return []
+	return brief_image_parts(brief, skip=skip, web=may_reach_web(ctx))
 
 
 def fresh_messages(ctx: "ToolContext", brief: str) -> list[dict]:
@@ -70,7 +133,7 @@ def build_message(ctx: "ToolContext", brief: str) -> dict:
 	parts: list[dict] = ctx.documents.parts()
 	if ModelRegistry.supports_vision(ctx.model):
 		parts.extend(ctx.images.parts())
-		parts.extend(brief_image_parts(brief, skip=ctx.images.file_urls(), web=may_reach_web(ctx)))
+	parts.extend(brief_images(ctx, brief, skip=ctx.images.file_urls()))
 	if parts:
 		return {"role": "user", "content": [{"type": "text", "text": build_text}, *parts]}
 	return {"role": "user", "content": build_text}
