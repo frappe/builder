@@ -241,6 +241,13 @@ class TestCompare(UnitTestCase):
 		self.comparison().judge(PairJudge(model))
 		self.assertEqual(len(model.calls), 2)
 
+	def test_judges_only_the_scenarios_named(self):
+		model = FakeJudgeModel(likes="blue")
+
+		self.comparison().judge(PairJudge(model), only=["free-build"])
+
+		self.assertEqual(model.calls, [])
+
 	def test_a_failed_judge_call_is_shown_but_not_kept(self):
 		comparison = self.comparison()
 		comparison.judge(PairJudge(FakeJudgeModel(reply="I can't tell.")))

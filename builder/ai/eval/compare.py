@@ -46,9 +46,11 @@ def compare(
 	judge_model: str | None = None,
 	effort: str = "medium",
 	seed: int | None = None,
+	only=None,
 ):
 	"""Print each scenario's line per run, then the summary table and the judge's reasons. With
-	`judge`, pairs not judged yet go to `judge_model` (by default the model `b` ran on)."""
+	`judge`, pairs not judged yet go to `judge_model` (by default the model `b` ran on), those of
+	the scenarios named in `only` if it is given."""
 	baseline, candidate = RunFolder.find(a), RunFolder.find(b)
 	comparison = Comparison(baseline, candidate)
 	for name in comparison.names:
@@ -58,7 +60,7 @@ def compare(
 				print(f"  {run.name}: {arm_line(results)}")  # nosemgrep
 	if judge:
 		model = JudgeModel(judge_model or candidate.model, effort)
-		comparison.judge(PairJudge(model, random.Random(seed)))
+		comparison.judge(PairJudge(model, random.Random(seed)), only)
 	print("\n" + comparison.table())  # nosemgrep
 	if reasons := comparison.reasons():
 		print("\n" + reasons)  # nosemgrep
@@ -126,12 +128,12 @@ class Comparison:
 		]
 		self.weighted = all(allowance_tokens(r["run"]) is not None for r in scored)
 
-	def judge(self, judge: PairJudge):
-		"""Judge each pair without a verdict for its current screenshots, saving as it goes. A failed
-		call isn't saved, so the next compare tries that pair again."""
+	def judge(self, judge: PairJudge, only=None):
+		"""Judge each pair (of the scenarios in `only`, if given) without a verdict for its current
+		screenshots, saving as it goes. A failed call isn't saved, so the next compare retries it."""
 		done = self.verdicts()
 		for key, name, stamp, base, cand in self.pairs():
-			if key in done:
+			if key in done or (only and name not in only):
 				continue
 			try:
 				found = judge.judge(SCENARIO[name].request, base, cand)
