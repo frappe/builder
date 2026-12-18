@@ -149,10 +149,14 @@ The workspace is a subclass of `builder.ai.agent.workspace.AgentWorkspace`. It w
 
 | Level | When | Members |
 | --- | --- | --- |
-| The app | In every turn, at every home, while the app is installed. An agent outside Builder gets these too | `get_tools()`: the app's tools. `get_guide(page_id)`: what the app is for, how to use its tools, and the turn's page if it is one of the app's. `page_id` is `None` for a turn without a page. Both are class methods |
+| The app | In every turn, at every home, while the app is installed. An agent outside Builder gets these too | `guide`: what the app is for and how to use its tools. `get_tools()`: the app's tools. `get_page_context(page_id)`: what the turn's page is, if it is one of the app's pages |
 | The app's home | While a chat is at one of the homes of the app's plugin | `screen_keys` and `context_providers`: the keys of the screen it takes, and what Bob reads about the home, such as those keys in words. `open`, `reply` and `close`: how a turn there starts and ends |
 
-Bob has one system prompt, and the same tools at every home: Builder's, then every installed app's, in the order of the installed apps. His context starts with the home's `context_providers`, then every app's guide. A workspace changes none of these, so a chat keeps its prompt cache when it moves from one home to another.
+Bob has one system prompt, which ends with every installed app's `guide`, and the same tools at every home: Builder's, then every installed app's, in the order of the installed apps. His context starts with the home's `context_providers`, then each app's `get_page_context`. A workspace changes none of the first two, so a chat keeps its prompt cache when it moves from one home to another.
+
+The provider caches the system prompt, so a `guide` holds no site data, such as the names of records. Tell those in `get_page_context` or in the screen.
+
+A tool with `require_workspace=PageWorkspace` changes the turn's working page. Bob gets it at every home, but a turn with no page yet refuses it until `work_on_page`. A tool without `require_workspace` works with no workspace open.
 
 A workspace that opens at a chat home must be a subclass of `builder.ai.agent.page.workspace.PageWorkspace`. Every turn has Builder's page tools, and they work on its working page. An app without a plugin home can subclass `AgentWorkspace` and give only tools and a guide.
 

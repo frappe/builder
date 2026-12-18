@@ -102,9 +102,12 @@ class Tool:
 	# and returns the canonical client op(s) to apply. None = ordinary tool.
 	artifact: str | None = None
 	generator: Callable | None = None
-	# A skill-bound tool is offered only once its skill is in the model's context:
-	# rarely used schemas stay off the rounds that never need them.
+	# A skill-bound tool is refused until its skill is in the model's context. Its schema is
+	# offered all along: one that joined mid-turn would miss the provider's prompt cache.
 	skill: str | None = None
+	# The workspace the tool works in. The runner refuses the tool while the turn's workspace is
+	# not this one, or is not open (AgentWorkspace.is_open). None: the tool works without one.
+	require_workspace: type["AgentWorkspace"] | None = None
 	# The step's line in the chat, (while running, once done). The fallback, the tool's name,
 	# speaks the tool API ("Get doctype schema"), not the user's words.
 	label: tuple[str, str] | None = None
@@ -161,12 +164,8 @@ class ToolRegistry:
 	def get(self, name: str) -> Tool | None:
 		return self._tools.get(name)
 
-	def schemas(self, skills: set[str] | None = None, hidden: frozenset[str] = frozenset()) -> list[dict]:
-		return [
-			tool.schema()
-			for tool in self._tools.values()
-			if tool.name not in hidden and (not tool.skill or tool.skill in (skills or ()))
-		]
+	def schemas(self, hidden: frozenset[str] = frozenset()) -> list[dict]:
+		return [tool.schema() for tool in self._tools.values() if tool.name not in hidden]
 
 	def unavailable(self, ctx: "ToolContext") -> frozenset[str]:
 		return frozenset(

@@ -28,36 +28,46 @@ def hooks(hook, *args, **kwargs):
 
 
 class AppWorkspace(AgentWorkspace):
+	guide = "Notes are the app's lists."
+
 	@classmethod
-	def get_guide(cls, page_id):
+	def get_page_context(cls, page_id):
 		return f"Context for {page_id}"
 
 
+def installed(*workspaces):
+	return patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=list(workspaces))
+
+
 class TestAgentContext(UnitTestCase):
-	def test_every_installed_workspace_gives_its_guide_after_the_hooks(self):
+	def test_every_installed_workspace_tells_about_the_page_after_the_hooks(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("dashboard"))
-		with (
-			patch("frappe.get_hooks", side_effect=hooks),
-			patch(
-				"builder.ai.agent.workspace.get_installed_workspaces",
-				return_value=[AppWorkspace, AgentWorkspace],
-			),
-		):
+		with patch("frappe.get_hooks", side_effect=hooks), installed(AppWorkspace, AgentWorkspace):
 			self.assertEqual(
 				GuideContext("page-x").text(runner), "Instructions for page-x\n\nContext for page-x"
 			)
 
-	def test_the_turn_adds_the_apps_guides_for_its_page_after_the_homes_context(self):
+	def test_the_turn_adds_the_apps_page_context_after_the_homes_context(self):
 		workspace = PageWorkspace(page_home("page-x"))
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
 		provider = runner.context_providers[len(workspace.context_providers)]
 		with patch("frappe.get_hooks", side_effect=hooks):
 			self.assertEqual(provider.text(runner), "Instructions for page-x")
 
-	def test_a_dashboard_chat_asks_apps_with_no_page(self):
+	def test_a_turn_with_no_page_asks_only_the_hooks(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
-		with patch("frappe.get_hooks", side_effect=hooks):
+		with patch("frappe.get_hooks", side_effect=hooks), installed(AppWorkspace):
 			self.assertEqual(GuideContext().text(runner), "Instructions for None")
+
+	def test_every_apps_guide_is_in_the_system_prompt_at_every_home(self):
+		with installed(AppWorkspace, AgentWorkspace):
+			prompts = {
+				AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(home)).system_prompt
+				for home in (page_home("page-x"), "dashboard")
+			}
+
+		self.assertEqual(len(prompts), 1)
+		self.assertTrue(prompts.pop().endswith("# Installed apps\n\nNotes are the app's lists."))
 
 
 class Fixed(ContextProvider):

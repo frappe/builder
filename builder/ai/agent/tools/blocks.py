@@ -2,6 +2,7 @@
 page: the workspace applies it to the WorkingTree and mirrors the accepted ops to the canvas.
 edit_other_page changes another page: the edit waits for the user's OK on a card."""
 
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import page_row
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
@@ -57,6 +58,7 @@ def hold_other_page_edit(ctx, args: dict) -> str:
 
 edit_page = Tool(
 	name="edit_page",
+	require_workspace=PageWorkspace,
 	side="server",
 	handler=run_edit_page,
 	label=("Editing the page", "Edited the page"),

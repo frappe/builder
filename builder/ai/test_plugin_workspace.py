@@ -106,11 +106,11 @@ class TestPluginWorkspace(IntegrationTestCase):
 		homes = (PageWorkspace(page_home("missing-page")), PageWorkspace("dashboard"), NotesWorkspace(PLUGIN))
 		runners = [self.runner(workspace) for workspace in homes]
 
+		schemas = [runner.tools.schemas(runner.tools.unavailable(runner.tool_context)) for runner in runners]
+
 		self.assertEqual({runner.system_prompt for runner in runners}, {runners[0].system_prompt})
-		self.assertEqual(
-			{tuple(runner.tools.names()) for runner in runners}, {tuple(runners[0].tools.names())}
-		)
-		self.assertTrue({"edit_page", "query_records"} <= set(runners[0].tools.names()))
+		self.assertEqual(schemas[1:], schemas[:1] * 2)
+		self.assertTrue({"edit_page", "query_records", "work_on_page"} <= set(runners[0].tools.names()))
 
 	def test_a_turn_runs_at_a_plugin_home(self):
 		session_id = AISession.create({"home": PLUGIN}).name

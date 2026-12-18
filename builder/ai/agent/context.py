@@ -24,7 +24,8 @@ class ContextProvider:
 
 
 class GuideContext(ContextProvider):
-	"""Every installed app's guide (AgentWorkspace.get_guide), about the turn's page."""
+	"""What the turn's page is to each installed app (AgentWorkspace.get_page_context). The apps'
+	guides are in the system prompt."""
 
 	def __init__(self, page_id: str | None = None):
 		self.page_id = page_id
@@ -36,8 +37,9 @@ class GuideContext(ContextProvider):
 		legacy = [
 			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
 		]
-		guides = [workspace.get_guide(self.page_id) for workspace in get_installed_workspaces()]
-		return "\n\n".join(text for text in (*legacy, *guides) if text)
+		workspaces = get_installed_workspaces() if self.page_id else []
+		contexts = [workspace.get_page_context(self.page_id) for workspace in workspaces]
+		return "\n\n".join(text for text in (*legacy, *contexts) if text)
 
 
 class MemoryContext(ContextProvider):
@@ -61,5 +63,5 @@ class PluginsContext(ContextProvider):
 		return ""
 
 
-# Every turn has these, after the home's context (AgentWorkspace.context_providers) and every app's guide.
+# Every turn has these, after the home's context and the apps' page context.
 CONTEXT_PROVIDERS = (MemoryContext(), PluginsContext())

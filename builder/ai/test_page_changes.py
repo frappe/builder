@@ -380,15 +380,17 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		)
 		runner.workspace.open(runner)
 		self.addCleanup(lambda: runner.workspace.close(runner))
-		self.assertIn("generate_page", runner.tool_context.held_back)
+		self.assertFalse(runner.workspace.is_open)
 
 		context = runner.workspace.take(runner.tool_context, self.other)
 		second = runner.workspace.take(runner.tool_context, self.open_page)
 
 		self.assertIn(f"id {self.other}", context)
 		self.assertIn("outside the editor", context)
-		self.assertNotIn("generate_page", runner.tool_context.held_back)
+		self.assertTrue(runner.workspace.is_open)
 		self.assertIn("FAILED", second)
+		runner.workspace.close(runner)
+		self.assertFalse(runner.workspace.is_open)
 		self.assertEqual(runner.workspace.page_id, self.other)
 
 	def test_the_next_dashboard_turn_hears_of_the_last_working_page(self):
