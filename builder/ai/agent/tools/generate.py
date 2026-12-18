@@ -58,8 +58,10 @@ def run_generate_page(ctx: "ToolContext", args: dict) -> str:
 	)
 	return (
 		f"{lead}finish the build: add the page scripts the brief "
-		"calls for (set_page_script), preview_page it and fix what's broken with edit_page, "
-		"preview again only to confirm a layout fix, then finish with a short summary."
+		"calls for (set_page_script), preview_page it (one look shows desktop and the top of mobile) "
+		"and fix what's broken with edit_page, giving your short summary as the last fix's reply: "
+		"when the fixes change the look, the blocks they changed come back to you at both widths "
+		"before it goes out."
 		f"{script_hook_gap_note(ctx.workspace.page_id, root)}{composition_notes(root)}{dropped_lines_note(ctx)}\n"
 		f"{render_page_context(root, sets=ctx.workspace.style_sets)}"
 	)
