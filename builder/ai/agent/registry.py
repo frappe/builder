@@ -66,6 +66,8 @@ class ToolContext:
 	stop_requested: Callable[[], Exception | None]
 	interruptible_sleep: Callable[[float], None]
 	checkpoint: Callable[[], None]
+	# open_workspace(name, target): open a workspace for the rest of the turn.
+	open_workspace: Callable[[str, str | None], str]
 	# Tools that can't work for this user or model: left out of the schemas.
 	unavailable_tools: frozenset[str] = frozenset()
 	# Tools the model still sees but may not run now, with why. Kept in the schemas, which

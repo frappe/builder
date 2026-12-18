@@ -28,6 +28,7 @@ def hooks(hook, *args, **kwargs):
 
 
 class AppWorkspace(AgentWorkspace):
+	name = "notes"
 	guide = "Notes are the app's lists."
 
 	@classmethod
@@ -36,7 +37,8 @@ class AppWorkspace(AgentWorkspace):
 
 
 def installed(*workspaces):
-	return patch("builder.ai.agent.workspace.get_installed_workspaces", return_value=list(workspaces))
+	apps = [(f"app_{index}", workspace) for index, workspace in enumerate(workspaces)]
+	return patch("builder.ai.agent.workspace.get_app_workspaces", return_value=apps)
 
 
 class TestAgentContext(UnitTestCase):
@@ -67,7 +69,12 @@ class TestAgentContext(UnitTestCase):
 			}
 
 		self.assertEqual(len(prompts), 1)
-		self.assertTrue(prompts.pop().endswith("# Installed apps\n\nNotes are the app's lists."))
+		self.assertTrue(
+			prompts.pop().endswith(
+				"# Installed apps\n\n## app_0\nOpen its workspace with open_workspace('app_0/notes', <target>).\n"
+				"Notes are the app's lists."
+			)
+		)
 
 
 class Fixed(ContextProvider):

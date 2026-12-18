@@ -77,18 +77,18 @@ class TestAgentJobs(IntegrationTestCase):
 	def test_the_job_resolves_its_own_key(self):
 		with (
 			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
-			patch("builder.ai.agent.loop.get_workspace_class"),
+			patch("builder.ai.agent.loop.PageWorkspace"),
 			patch("builder.ai.agent.loop.AgentRunner") as runner,
 		):
 			run_agent_job("hi", MODEL["name"], home="page:home")
 
 		self.assertEqual(runner.call_args.args, ("hi", MODEL["name"], SECRET))
 
-	def test_the_job_builds_the_workspace_of_the_home(self):
+	def test_the_job_builds_the_page_workspace_at_the_home(self):
 		build = {"page_id": "new-page", "title": "Jobs"}
 		with (
 			patch("builder.ai.llm.resolve_api_key", return_value=SECRET),
-			patch("builder.ai.agent.loop.get_workspace_class") as workspace_class,
+			patch("builder.ai.agent.loop.PageWorkspace") as build_workspace,
 			patch("builder.ai.agent.loop.AgentRunner") as runner,
 		):
 			run_agent_job(
@@ -99,8 +99,6 @@ class TestAgentJobs(IntegrationTestCase):
 				workspace_args={"page_id": "new-page", "next_builds": [build]},
 			)
 
-		workspace_class.assert_called_once_with("page:home")
-		build_workspace = workspace_class.return_value
 		build_workspace.assert_called_once_with(
 			"page:home", screen_context={"tab": 1}, page_id="new-page", next_builds=[build]
 		)

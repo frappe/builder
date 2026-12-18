@@ -5,7 +5,7 @@ from frappe.tests import UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.registry import Tool, build_default_registry
 from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.session import page_home
 
@@ -45,13 +45,32 @@ class TestToolAvailability(UnitTestCase):
 				out = runner.run_op({"tool_name": name, "args": {}})
 				self.assertTrue(out.startswith("FAILED: this turn has no working page yet"), out)
 
-	def test_a_turn_on_the_editors_page_changes_other_pages_with_edit_other_page(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+	def test_open_workspace_refuses_a_workspace_no_app_gives(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
 
-		out = runner.workspace.take(runner.tool_context, "page-y")
+		out = runner.open_workspace("nope", None)
 
-		self.assertIn("edit_other_page", out)
-		self.assertEqual(runner.workspace.page_id, "page-x")
+		self.assertTrue(out.startswith("FAILED: there is no workspace named 'nope'"), out)
+
+	def test_an_app_tool_waits_until_the_turn_opens_its_workspace(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace("dashboard"))
+		runner.tools.extend([PIN_NOTE])
+		op = {"tool_name": "pin_note", "args": {}}
+
+		with patch(
+			"builder.ai.agent.workspace.get_app_workspaces", return_value=[("notes_app", NotesWorkspace)]
+		):
+			refused = runner.run_op(op)
+			opened = runner.open_workspace("notes_app/notes", "n1")
+		ran = runner.run_op(op)
+		runner.close_workspaces()
+
+		self.assertEqual(
+			refused, "FAILED: open its workspace first, with open_workspace('notes_app/notes', <target>)."
+		)
+		self.assertEqual(opened, "The notes_app/notes workspace is open. Its tools work now.")
+		self.assertEqual(ran, "pinned")
+		self.assertFalse(runner.workspaces[-1].is_open)
 
 	def test_a_call_to_an_unavailable_tool_is_refused(self):
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
@@ -60,6 +79,20 @@ class TestToolAvailability(UnitTestCase):
 		out = runner.run_op({"tool_name": "research", "args": {"question": "q"}})
 
 		self.assertTrue(out.startswith("FAILED: research isn't available"), out)
+
+
+class NotesWorkspace(AgentWorkspace):
+	name = "notes"
+
+
+PIN_NOTE = Tool(
+	name="pin_note",
+	side="server",
+	description="Pin the open note.",
+	parameters={"type": "object", "properties": {}},
+	handler=lambda ctx, args: "pinned",
+	require_workspace=NotesWorkspace,
+)
 
 
 class TestCachedToolOrder(UnitTestCase):
@@ -74,9 +107,8 @@ class TestCachedToolOrder(UnitTestCase):
 CACHED_ORDER = [
 	"generate_page",
 	"edit_page",
-	"edit_other_page",
 	"create_page",
-	"work_on_page",
+	"open_workspace",
 	"read_page",
 	"set_page_script",
 	"attach_page_script",

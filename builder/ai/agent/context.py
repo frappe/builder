@@ -9,6 +9,7 @@ from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.workspace import AgentWorkspace
 
 
 class ContextProvider:
@@ -40,6 +41,17 @@ class GuideContext(ContextProvider):
 		workspaces = get_installed_workspaces() if self.page_id else []
 		contexts = [workspace.get_page_context(self.page_id) for workspace in workspaces]
 		return "\n\n".join(text for text in (*legacy, *contexts) if text)
+
+
+class AppScreenContext(ContextProvider):
+	"""What a plugin's screen shows, in the words of its app's workspace."""
+
+	def __init__(self, workspace: type["AgentWorkspace"], screen_context: dict):
+		self.workspace = workspace
+		self.screen_context = screen_context
+
+	def text(self, turn: "AgentRunner") -> str:
+		return self.workspace.get_screen_text(self.screen_context)
 
 
 class MemoryContext(ContextProvider):

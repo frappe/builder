@@ -127,16 +127,16 @@ The screen is a dict of keys that the workspace of the plugin's app takes, in it
 
 #### What Bob gets at the plugin's home
 
-Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. The open workspace tells him its `screen_keys` in words, with a context provider of its own:
+Bob works as in the dashboard. He can read pages, propose new pages and changes on a card, and take one page each turn as his working page. The workspace of the plugin's app tells him its `screen_keys` in words:
 
 ```python
-class NotesWorkspace(PageWorkspace):
-	screen_keys = (*PageWorkspace.screen_keys, "entry")
+class NotesWorkspace(AgentWorkspace):
+	screen_keys = ("entry",)
 
-	@property
-	def context_providers(self):
-		entry = self.screen_context.get("entry")
-		return (EntryScreen(entry), *super().context_providers)
+	@classmethod
+	def get_screen_text(cls, screen_context):
+		entry = screen_context.get("entry")
+		return f"The user has the note {entry} open." if entry else ""
 ```
 
 An app gives Bob one workspace, through the `builder_agent_workspace` hook in its `hooks.py`:
@@ -145,20 +145,23 @@ An app gives Bob one workspace, through the `builder_agent_workspace` hook in it
 builder_agent_workspace = "acme_notes.bob.NotesWorkspace"
 ```
 
-The workspace is a subclass of `builder.ai.agent.workspace.AgentWorkspace`. It works at two levels:
+The workspace is a subclass of `builder.ai.agent.workspace.AgentWorkspace`. It works at three levels:
 
 | Level | When | Members |
 | --- | --- | --- |
 | The app | In every turn, at every home, while the app is installed. An agent outside Builder gets these too | `guide`: what the app is for and how to use its tools. `get_tools()`: the app's tools. `get_page_context(page_id)`: what the turn's page is, if it is one of the app's pages |
-| The app's home | While a chat is at one of the homes of the app's plugin | `screen_keys` and `context_providers`: the keys of the screen it takes, and what Bob reads about the home, such as those keys in words. `open`, `reply` and `close`: how a turn there starts and ends |
+| The app's screen | While a chat is at one of the homes of the app's plugin | `screen_keys`: the keys of the screen it takes, with the editor's. `get_screen_text(screen_context)`: what the screen shows, in words. Both are on the class |
+| A turn | From when the turn opens the workspace to the end of the turn | `name`: what Bob calls it in `open_workspace`, after the app's name: `<app>/<name>`. `open(turn)`: opens it when the turn starts on the app's screen. `take(turn, target)`: opens it on what Bob names, and returns what Bob reads about it. `select(args)`: points it at what a tool call names. `reply(turn, text, status)` and `close(turn)`: end the turn |
 
 Bob has one system prompt, which ends with every installed app's `guide`, and the same tools at every home: Builder's, then every installed app's, in the order of the installed apps. His context starts with the home's `context_providers`, then each app's `get_page_context`. A workspace changes none of the first two, so a chat keeps its prompt cache when it moves from one home to another.
 
 The provider caches the system prompt, so a `guide` holds no site data, such as the names of records. Tell those in `get_page_context` or in the screen.
 
-A tool with `require_workspace=PageWorkspace` changes the turn's working page. Bob gets it at every home, but a turn with no page yet refuses it until `work_on_page`. A tool without `require_workspace` works with no workspace open.
+A tool with `require_workspace` runs only while the turn has that workspace open. Bob gets the tool at every home, and the runner refuses it until Bob calls `open_workspace("<app>/<name>", target)`. Then the runner calls the workspace's `select(args)` before each call of the tool. A tool without `require_workspace` works with no workspace open. Builder puts each app's `guide` under the app's name in Bob's system prompt, with a line that gives the full workspace name, so Bob knows what to open.
 
-A workspace that opens at a chat home must be a subclass of `builder.ai.agent.page.workspace.PageWorkspace`. Every turn has Builder's page tools, and they work on its working page. An app without a plugin home can subclass `AgentWorkspace` and give only tools and a guide.
+A turn can have several workspaces open. Builder's page workspace is in every turn, and holds each open page with its lock and its Revert snapshot. A turn at a home of an app's plugin opens that app's workspace when it starts. When the turn ends, the runner calls `reply` and `close` on every workspace it opened, so a lock the workspace took in `open` or `take` is freed even when the turn fails.
+
+The schemas of all tools and every `guide` are in every turn, so opening a workspace does not change the prompt the provider caches. What Bob reads about a workspace comes back as the result of `open_workspace`.
 
 Builder finds the app of a plugin from the plugin's row, or from the app's manifests for a plugin in development.
 

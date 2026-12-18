@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
-from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.page.workspace import PAGE_ARG, PageWorkspace
 from builder.ai.agent.registry import Tool
 from builder.ai.public_files import publish_attachments
 
@@ -191,6 +191,7 @@ set_page_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script": {
 				"type": "string",
 				"description": "The full JavaScript or CSS source code to add to the page.",
@@ -230,6 +231,7 @@ attach_page_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script_name": {
 				"type": "string",
 				"description": (
@@ -259,6 +261,7 @@ update_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script_name": {
 				"type": "string",
 				"description": "The exact 'script_name' value returned by get_page_scripts (e.g. 'BSC-00001'). Never invent this value.",
@@ -292,6 +295,7 @@ detach_page_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script_name": {
 				"type": "string",
 				"description": "The exact 'script_name' value returned by get_page_scripts. Never invent this value.",

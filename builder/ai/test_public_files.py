@@ -149,13 +149,14 @@ class TestPublicFiles(IntegrationTestCase):
 		self.assertEqual(second, f"url({first['src']})")
 		self.assertEqual(frappe.db.count("File", {"file_url": first["src"]}), 1)
 
-	def test_an_edit_held_for_another_page_publishes_only_on_the_users_ok(self):
+	def test_a_data_script_held_for_another_page_publishes_only_on_the_users_ok(self):
 		page = make_page("About", f"pub-held-{self.tag}", [heading("pubhead3", "About us")])
 		changes = PageChanges()
 		before = public_copies()
 
-		changes.edit(page, f"add @root\n  img [src={self.url}]", {})
+		changes.set_fields(page, {"page_data_script": f"data.photo = '{self.url}'"})
 		self.assertEqual(public_copies(), before)
 
 		apply_page_changes(changes.payload())
-		self.assertPublicCopy(load_page_root(page)["children"][-1]["attributes"]["src"])
+		script = frappe.db.get_value("Builder Page", page, "page_data_script")
+		self.assertPublicCopy(script.split("'")[1])

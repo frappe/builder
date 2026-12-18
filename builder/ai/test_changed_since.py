@@ -6,7 +6,6 @@ from frappe.tests import IntegrationTestCase
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root, save_draft_blocks
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
@@ -70,11 +69,12 @@ class TestChangedSince(IntegrationTestCase):
 
 		self.assertNotIn(CHANGED, self.turn("Done."))
 
-	def test_an_approved_edit_to_another_page_is_not_taken_for_the_users(self):
+	def test_bobs_edit_to_a_page_he_opened_is_not_taken_for_the_users(self):
 		self.turn("Hi.", page_id=self.other)
-		self.turn([("edit_other_page", {"page": self.other, "ops": '@csabout "Our story"'})], "Ready.")
-		card = AISession.get(self.session_id).get_messages()[-1]
-		with patch("frappe.enqueue"):
-			confirm_pending_settings(card["id"], "apply")
+		self.turn(
+			[("open_workspace", {"workspace": "builder/page", "target": self.other})],
+			[("edit_page", {"page": self.other, "ops": '@csabout "Our story"'})],
+			"Done.",
+		)
 
 		self.assertNotIn(CHANGED, self.turn("Done.", page_id=self.other))

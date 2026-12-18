@@ -78,9 +78,8 @@ class TestPageWorkspace(IntegrationTestCase):
 		metadata = self.last_message()["metadata"]
 		self.assertEqual(texts(self.page)["pchead"], "Hello")
 		self.assertEqual(metadata["status"], status)
-		self.assertEqual(metadata["pageMarks"], {self.page: runner.workspace.saved_mark})
-		self.assertEqual(metadata["revertSnapshot"], runner.workspace.revert_snapshot)
-		self.assertEqual(metadata["pageId"], self.page)
+		self.assertEqual(metadata["pageMarks"], {self.page: runner.workspace.page.saved_mark})
+		self.assertEqual(metadata["revertSnapshots"], {self.page: runner.workspace.page.revert_snapshot})
 
 	def opened(self) -> AgentRunner:
 		runner = AgentRunner(
@@ -94,10 +93,10 @@ class TestPageWorkspace(IntegrationTestCase):
 		runner = self.turn([("edit_page", {"ops": '@pchead "Hello"'})], "Done.")
 
 		self.assertEqual(texts(self.page)["pchead"], "Hello")
-		self.assertTrue(runner.workspace.revert_snapshot)
+		self.assertTrue(runner.workspace.page.revert_snapshot)
 		self.assertEqual(
-			{key: self.last_message()["metadata"].get(key) for key in ("revertSnapshot", "pageId")},
-			{"revertSnapshot": runner.workspace.revert_snapshot, "pageId": self.page},
+			self.last_message()["metadata"]["revertSnapshots"],
+			{self.page: runner.workspace.page.revert_snapshot},
 		)
 		self.assert_page_is_free()
 
@@ -139,9 +138,9 @@ class TestPageWorkspace(IntegrationTestCase):
 
 		with patch("frappe.publish_realtime"):
 			runner.run_handler(runner.tools.get("read_page"), {"args": {}})
-			self.assertIsNone(runner.workspace.revert_snapshot)
+			self.assertIsNone(runner.workspace.page.revert_snapshot)
 			runner.run_handler(runner.tools.get("set_page_script"), {"args": args})
-		self.assertTrue(runner.workspace.revert_snapshot)
+		self.assertTrue(runner.workspace.page.revert_snapshot)
 
 	def test_a_tree_a_tool_wrote_reaches_the_tree_and_the_draft(self):
 		runner = self.opened()
@@ -152,7 +151,7 @@ class TestPageWorkspace(IntegrationTestCase):
 
 		self.assertEqual([op["tool_name"] for op in runner.workspace.applied_operations], ["set_page_blocks"])
 		self.assertEqual(texts(self.page)["pchead"], "Replaced")
-		self.assertTrue(runner.workspace.revert_snapshot)
+		self.assertTrue(runner.workspace.page.revert_snapshot)
 
 	def test_attached_blocks_go_under_the_prompt(self):
 		runner = self.opened()

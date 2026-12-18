@@ -204,17 +204,17 @@ class AISession:
 		return cls.load_metadata(metadata_json)
 
 	@classmethod
-	def last_working_page(cls, session_id: str | None) -> dict | None:
-		"""The page the latest reply of a dashboard chat worked on, if any."""
+	def last_working_pages(cls, session_id: str | None) -> list[dict]:
+		"""The pages the latest reply of a chat worked on, past the one on its screen."""
 		if not session_id:
-			return None
+			return []
 		metadata_json = frappe.db.get_value(
 			cls.MESSAGE_DOCTYPE,
 			{"session": session_id, "role": "assistant"},
 			"metadata_json",
 			order_by="creation desc",
 		)
-		return cls.load_metadata(metadata_json).get("workingPage")
+		return cls.load_metadata(metadata_json).get("workingPages") or []
 
 	@staticmethod
 	def row_to_message(row: dict) -> dict:

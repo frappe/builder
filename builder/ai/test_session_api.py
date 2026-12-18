@@ -153,9 +153,7 @@ class TestChatHomes(IntegrationTestCase):
 
 		self.assertEqual(frappe.db.count(AISession.DOCTYPE), chats)
 
-	def test_a_screen_is_refused_at_a_home_with_no_workspace_or_with_a_key_its_workspace_does_not_take(
-		self,
-	):
+	def test_a_screen_is_refused_at_an_unknown_home_or_with_a_key_it_does_not_take(self):
 		frappe.cache.delete_value(SCREEN_KEY.format(user=frappe.session.user))
 		page = page_home(self.make_page())
 		for home, screen in (("nowhere:1", {}), (page, {"canvas_theme": "dark", "entry": "hello-world"})):
@@ -164,7 +162,7 @@ class TestChatHomes(IntegrationTestCase):
 
 		self.assertIsNone(get_shared_screen())
 
-	def test_a_home_with_no_workspace_is_refused(self):
+	def test_an_unknown_home_is_refused(self):
 		make_installation("acme/off", enabled=0)
 		for home in ("nowhere:1", "acme/off:1"):
 			with (

@@ -170,7 +170,7 @@
 								!message.metadata?.buildPage &&
 								(message.metadata?.affectedBlocks?.length ||
 									message.metadata?.affectedScripts?.length ||
-									message.metadata?.revertSnapshot ||
+									canRevert(message) ||
 									message.metadata?.autoPublished ||
 									message.metadata?.debug)
 							"
@@ -184,13 +184,17 @@
 
 							<Tooltip
 								v-if="message.metadata?.autoPublished"
-								:text="message.metadata.autoPublished === 'staging' ? 'Auto-publish put this edit on staging' : 'Auto-publish put this edit live'">
+								:text="
+									message.metadata.autoPublished === 'staging'
+										? 'Auto-publish put this edit on staging'
+										: 'Auto-publish put this edit live'
+								">
 								<span class="inline-flex items-center gap-1">
 									<span class="lucide-cloud-upload size-3" />
 									{{ message.metadata.autoPublished === "staging" ? "On staging" : "Published" }}
 								</span>
 							</Tooltip>
-							<Tooltip v-if="canRevert(message)" text="Revert the page to before this AI edit">
+							<Tooltip v-if="canRevert(message)" text="Revert the pages to before this AI edit">
 								<button
 									class="inline-flex items-center gap-1 transition-colors hover:text-ink-gray-7 disabled:cursor-not-allowed disabled:opacity-40"
 									:disabled="isSubmitting || !isEditingPage"
@@ -530,7 +534,8 @@
 						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1 px-6">
 						<!-- the list wraps in a narrow panel: the clip goes above, the lines centred and clear of the border,
 						     on a solid ground so the prompt's placeholder doesn't show through -->
-						<div class="flex flex-col items-center gap-1 text-balance text-center text-xs font-medium text-ink-blue-4">
+						<div
+							class="flex flex-col items-center gap-1 text-balance text-center text-xs font-medium text-ink-blue-4">
 							<span class="lucide-paperclip h-3.5 w-3.5 shrink-0" />
 							<template v-if="isVisionModel">
 								{{ __("Drop images, a video, documents or 3D files to attach") }}
@@ -758,12 +763,9 @@ function turnRunning(message: ChatMessage): boolean {
 	return isSubmitting.value && message.id === lastMessageId.value && message.metadata?.status === "running";
 }
 
-/** A turn's snapshot restores onto its own page, and a chat goes on across pages. */
+/** A turn's snapshots restore onto their own pages, on the canvas or on the server. */
 function canRevert(message: ChatMessage): boolean {
-	// a dashboard chat restores the page on the server
-	if (!props.onPage) return !!message.metadata?.revertSnapshot && !!message.metadata?.pageId;
-	const page = message.metadata?.pageId;
-	return !!message.metadata?.revertSnapshot && (!page || page === chat.pageId.value);
+	return Object.keys(message.metadata?.revertSnapshots || {}).length > 0;
 }
 
 /** The page a message was sent from, when that's not the page open now. */
