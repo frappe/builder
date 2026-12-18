@@ -113,3 +113,14 @@ class TestSkillLinesForTheTurnsTools(UnitTestCase):
 		self.assertIn("someone who can create DocTypes on this site", guide)
 		self.assertIn("mailto:", guide)
 		self.assertNotIn("{{with", guide)  # nor {{without
+
+	def test_a_host_that_withheld_connect_form_gets_the_same_true_line(self):
+		# frappe.page's own site keeps Bob to page tools, whoever is signed in
+		runner = runner_on({"blockId": "root", "children": []})
+		runner.tools.keep_only(set(runner.tools.names()) - {"connect_form"})
+
+		guide = run_read_skill(runner.tool_context, {"name": "forms-and-data"})
+
+		self.assertNotIn("Call connect_form(", guide)
+		self.assertIn("you have no connect_form", guide)
+		self.assertNotIn("account can't", guide)
