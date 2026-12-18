@@ -9,6 +9,7 @@ import re
 from itertools import pairwise
 
 from builder.ai import markup
+from builder.ai.agent.render_check import RenderCheck
 from builder.ai.agent.selectors import walk_blocks
 
 ADDED_LIMIT = 40
@@ -22,6 +23,9 @@ class EditScript:
 		self.failures: list[str] = []
 		self.added: list[str] = []
 		self.count = 0
+		self.render_check = RenderCheck(tree)
+		# Patches the tree took that the page doesn't show, checked once the whole script ran.
+		self.unrendered: list[str] = []
 
 	def run(self, text: str) -> tuple[str, list[dict]]:
 		"""Returns (the report for the model, the accepted internal ops in order)."""
@@ -31,6 +35,7 @@ class EditScript:
 				self.failures.append(op.error)
 				continue
 			getattr(self, f"run_{op.kind}")(op)
+		self.unrendered = self.render_check.failures()
 		return self.report(), self.accepted
 
 	def fail(self, op: markup.Op, why: str) -> None:
@@ -57,7 +62,10 @@ class EditScript:
 			if not (block := self.resolve(op, ref)):
 				continue
 			args = {"block_id": block["blockId"], **patch_args(op.fields)}
-			if self.apply(op, "update_block", args) and needs_border_box(block):
+			if not self.apply(op, "update_block", args):
+				continue
+			self.render_check.expect(op.number, block["blockId"], args)
+			if needs_border_box(block):
 				# the mirrored args must carry what the tree now holds
 				block["baseStyles"]["boxSizing"] = "border-box"
 				args["base_styles"] = {**(args.get("base_styles") or {}), "boxSizing": "border-box"}
@@ -136,6 +144,9 @@ class EditScript:
 			f"Applied {applied} of {self.count} op(s)." if self.failures else f"Applied {self.count} op(s)."
 		]
 		lines += [f"FAILED {failure}" for failure in self.failures]
+		if self.unrendered:
+			lines.append("These applied, but the page as it renders doesn't show them, so they didn't take:")
+			lines += [f"FAILED {miss}" for miss in self.unrendered]
 		if self.added:
 			lines.append("New blocks (refs for follow-up edits):")
 			lines.append(self.added_outline())
