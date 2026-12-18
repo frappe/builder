@@ -107,12 +107,12 @@ class TestAgentToolsHook(IntegrationTestCase):
 
 		draw = ", ".join(FontDraw("chat-a").sample())
 		self.assertIn(draw, runner(no_say).attach_skill("new-page", "For this page"))
-		self.assertIn(draw, run_read_skill(runner(no_say), {"name": "new-page"}))
-		self.assertNotIn(LOCAL_FACES, run_read_skill(runner(no_say), {"name": "new-page"}))
+		self.assertIn(draw, run_read_skill(runner(no_say).tool_context, {"name": "new-page"}))
+		self.assertNotIn(LOCAL_FACES, run_read_skill(runner(no_say).tool_context, {"name": "new-page"}))
 
 		for guide in (
 			runner(page_tools).attach_skill("new-page", "For this page"),
-			run_read_skill(runner(page_tools), {"name": "new-page"}),
+			run_read_skill(runner(page_tools).tool_context, {"name": "new-page"}),
 		):
 			self.assertNotIn(draw, guide)
 			self.assertNotIn("Google Fonts catalogue", guide)

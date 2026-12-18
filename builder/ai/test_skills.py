@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.context import CarriedSkillContext
@@ -5,6 +7,7 @@ from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
+from builder.ai.agent.tools.skills import run_read_skill
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession, page_home
@@ -88,3 +91,25 @@ class TestSkillIndex(IntegrationTestCase):
 		self.assertIn("- personal-site: a person's own site", Skills.index())
 		self.assertIn("read_skill('personal-site')", Prompts.AGENT_SYSTEM)
 		self.assertTrue(Skills.read("personal-site").startswith("# Personal site"))
+
+
+class TestSkillLinesForTheTurnsTools(UnitTestCase):
+	def test_a_turn_with_connect_form_reads_how_to_call_it(self):
+		guide = Skills.read("forms-and-data")
+
+		self.assertIn("Call connect_form(", guide)
+		self.assertNotIn("mailto:", guide)
+		self.assertNotIn("{{with", guide)  # nor {{without
+
+	def test_a_user_who_cant_create_doctypes_reads_what_to_say_instead(self):
+		# a Website Manager, say: Web Form create, but no DocType create
+		runner = runner_on({"blockId": "root", "children": []})
+		with patch("frappe.has_permission", return_value=False):
+			runner.tool_context.unavailable_tools = runner.tools.unavailable(runner.tool_context)
+
+		guide = run_read_skill(runner.tool_context, {"name": "forms-and-data"})
+
+		self.assertNotIn("Call connect_form(", guide)
+		self.assertIn("someone who can create DocTypes on this site", guide)
+		self.assertIn("mailto:", guide)
+		self.assertNotIn("{{with", guide)  # nor {{without

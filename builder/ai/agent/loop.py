@@ -360,7 +360,7 @@ class AgentRunner:
 		if name in self.attached_skills:
 			return ""
 		self.attached_skills.add(name)
-		guide = Skills.read(name, self.session_id, may_reach_web(self))
+		guide = Skills.read(name, self.session_id, may_reach_web(self), self.tool_context.missing_tools)
 		return f"{reason}, here is the {name} skill in full; no read_skill needed this turn:\n\n{guide}"
 
 	def require_skill(self, name: str) -> str | None:

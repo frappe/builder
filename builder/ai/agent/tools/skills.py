@@ -14,7 +14,7 @@ def run_read_skill(ctx: "ToolContext", args: dict) -> str:
 	name = (args.get("name") or "").strip()
 	if name in ctx.attached_skills:
 		return f"The {name} skill is already in your context this turn."
-	if guide := Skills.read(name, getattr(ctx, "session_id", None), may_reach_web(ctx)):
+	if guide := Skills.read(name, ctx.session_id, may_reach_web(ctx), ctx.missing_tools):
 		ctx.attached_skills.add(name)
 		return guide
 	return f"FAILED: no skill '{name}'. Skills: {', '.join(Skills.names())}."

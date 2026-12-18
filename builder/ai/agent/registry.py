@@ -87,6 +87,11 @@ class ToolContext:
 	def propose_reply(self, text: str) -> None:
 		self.proposed_reply = text.strip()
 
+	@property
+	def missing_tools(self) -> frozenset[str]:
+		"""What this turn can't call: tools its user or model can't use, and those a hosting app withheld."""
+		return self.unavailable_tools | self.tools.withheld
+
 
 @dataclass
 class Tool:
