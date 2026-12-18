@@ -855,6 +855,8 @@ class AgentRunner:
 				messages.append(
 					{"role": "assistant", "content": summary_text or None, "tool_calls": raw_tool_calls}
 				)
+				if self.changes_something(tool_operations):
+					self.tool_context.held_reply = ""
 				results = self.run_round(tool_operations)
 				if results is None:
 					return  # terminal card emitted + persisted
@@ -919,6 +921,10 @@ class AgentRunner:
 			return False
 		self.out_of_room_nudges += 1
 		return True
+
+	def changes_something(self, ops: list[dict]) -> bool:
+		"""Whether a round does more than read."""
+		return any(not ((tool := self.tools.get(op["tool_name"])) and tool.reads_only) for op in ops)
 
 	def closing_reply(self, ops: list[dict], results: list[str]) -> str:
 		"""The reply a tool proposed this round ends the turn without another round when

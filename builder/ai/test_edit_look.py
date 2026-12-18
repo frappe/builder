@@ -181,6 +181,16 @@ class TestLookAfterAnEdit(IntegrationTestCase):
 
 		self.assertEqual(self.reply(), "Red, though it now sits close to the price.")
 
+	def test_a_held_reply_is_dropped_when_the_page_changes_after_the_look(self):
+		with Chromium():
+			self.run_turn(
+				[("edit_page", {"ops": "@plans1234h {color:#b42318}", "reply": "The heading is red now."})],
+				[("edit_page", {"ops": "@plans1234h {color:#1d4ed8}"})],
+				"",
+			)
+
+		self.assertNotIn("red", self.reply())
+
 	def test_new_words_go_out_with_no_look(self):
 		with Chromium() as chromium:
 			self.run_turn([("edit_page", {"ops": '@plans1234h "Pricing"', "reply": "Renamed it Pricing."})])
