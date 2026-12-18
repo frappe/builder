@@ -169,6 +169,16 @@ shareScreen(
 					}))
 				: [],
 		canvas_theme: builderStore.canvasDarkMode ? "dark" : "light",
+		breakpoint: canvasStore.activeCanvas?.activeBreakpoint || "desktop",
+		route_variables: pageStore.routeVariables,
+		editing_fragment:
+			canvasStore.editingMode === "fragment"
+				? {
+						type: canvasStore.fragmentData.fragmentType,
+						name: canvasStore.fragmentData.fragmentName,
+						id: canvasStore.fragmentData.fragmentId,
+					}
+				: null,
 	}),
 );
 

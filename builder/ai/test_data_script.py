@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -8,8 +8,12 @@ from builder.ai.agent.tools.data import write_page_data_script
 
 
 class Ctx:
-	def __init__(self, page_id):
-		self.workspace = SimpleNamespace(page_id=page_id, ensure_revert_snapshot=lambda: None)
+	def __init__(self, page_id, route_variables=None):
+		self.workspace = SimpleNamespace(
+			page_id=page_id,
+			ensure_revert_snapshot=lambda: None,
+			get_route_variables=Mock(return_value=route_variables or {}),
+		)
 
 
 class TestWriteDataScript(IntegrationTestCase):
@@ -112,3 +116,12 @@ class TestDataScriptTrial(IntegrationTestCase):
 		self.assertTrue(out.startswith("Saved"), out)
 		self.assertIn("A test run without URL or query params raised", out)
 		self.assertEqual(self.saved_script(), script)
+
+	def test_a_test_run_uses_the_editors_preview_values(self):
+		self.ctx = Ctx(self.page.name, {"slug": "acme"})
+
+		out = self.write("data.slug = frappe.form_dict.slug.upper()")
+
+		self.assertTrue(out.startswith("Saved"), out)
+		self.assertNotIn("test run", out)
+		self.assertNotIn("slug", frappe.form_dict)

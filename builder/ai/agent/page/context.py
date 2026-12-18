@@ -211,7 +211,27 @@ class PageContext(ContextProvider):
 				f" The user is viewing it in {self.workspace.canvas_theme} mode in the editor, so what they "
 				f"describe seeing is the {self.workspace.canvas_theme}-mode rendering."
 			)
-		return context + auto_publish_text(turn, row)
+		return context + self.editor_text() + auto_publish_text(turn, row)
+
+	def editor_text(self) -> str:
+		"""What else the editor shows that only the user's browser knows."""
+		workspace = self.workspace
+		text = ""
+		if workspace.breakpoint in ("tablet", "mobile"):
+			text += f" They are editing the {workspace.breakpoint} layout."
+		if workspace.route_variables:
+			values = ", ".join(f"{key} = {value!r}" for key, value in workspace.route_variables.items())
+			text += (
+				f" The editor previews it with {values} in frappe.form_dict, so the record they see is the "
+				"one those values load. preview_page and the test run of a data script use them too."
+			)
+		if fragment := workspace.editing_fragment:
+			kind = "block template" if fragment.get("type") == "blockTemplate" else "component"
+			text += (
+				f" They have the {kind} '{fragment.get('name')}' (id {fragment.get('id')}) open on its own "
+				"canvas, not the page: a block they point at may be in it, and page edits do not change it."
+			)
+		return text
 
 	def selection_text(self) -> str:
 		"""What the user has selected on the canvas. Unlike attached blocks, it does not limit the request."""

@@ -117,7 +117,11 @@ class TestPreviewPageErrors(IntegrationTestCase):
 		page.db_set(
 			"page_data_script", "rows = [1]\ndef count():\n    return len(rows)\ndata.total = count()"
 		)
-		ctx = Mock(workspace=SimpleNamespace(page_id=page.name, preview_count=0))
+		ctx = Mock(
+			workspace=SimpleNamespace(
+				page_id=page.name, preview_count=0, get_route_variables=lambda page_id: {}
+			)
+		)
 
 		out = run_preview_page(ctx, {})
 

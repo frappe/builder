@@ -39,7 +39,7 @@ class PageWorkspace(AgentWorkspace):
 	name = "page"
 
 	# The editor's, told by the page context. Every home takes them.
-	screen_keys = ("selected_blocks", "canvas_theme")
+	screen_keys = ("selected_blocks", "canvas_theme", "breakpoint", "route_variables", "editing_fragment")
 
 	NOT_OPEN = (
 		"FAILED: this turn has no working page yet. Open one with open_workspace('builder/page', <page>) "
@@ -62,6 +62,14 @@ class PageWorkspace(AgentWorkspace):
 		self.selected_blocks: list[dict] = screen_context.values.get("selected_blocks") or []
 		theme = screen_context.values.get("canvas_theme")
 		self.canvas_theme = theme if theme in ("light", "dark") else None
+		breakpoint = screen_context.values.get("breakpoint")
+		self.breakpoint = breakpoint if breakpoint in ("desktop", "tablet", "mobile") else None
+		# The editor's preview values for the open page's route, kept only in the user's browser.
+		route_variables = screen_context.values.get("route_variables")
+		self.route_variables: dict = route_variables if isinstance(route_variables, dict) else {}
+		# The component or block template open on its own canvas instead of the page.
+		fragment = screen_context.values.get("editing_fragment")
+		self.editing_fragment: dict | None = fragment if isinstance(fragment, dict) else None
 		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
 		# references), so an edit script can spread them by name.
 		self.style_sets: dict[str, dict] = {}
@@ -134,6 +142,11 @@ class PageWorkspace(AgentWorkspace):
 		return list(
 			dict.fromkeys([*self.attached_block_ids, *(block["id"] for block in self.selected_blocks)])
 		)
+
+	def get_route_variables(self, page_id: str) -> dict:
+		"""The editor's preview values when page_id is the page open there: renders and test runs of its
+		scripts then see the record the user sees."""
+		return self.route_variables if page_id == self.open_page_id else {}
 
 	@property
 	def off_screen(self) -> bool:
