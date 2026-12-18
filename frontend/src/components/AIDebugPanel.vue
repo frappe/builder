@@ -1,162 +1,140 @@
 <template>
-	<div class="flex flex-col gap-5 text-sm text-ink-gray-7">
-		<!-- Summary card: status + model, primary stat tiles, context meter -->
-		<div class="overflow-hidden rounded-7 border border-outline-gray-2 bg-surface-gray-1">
-			<div class="flex items-center justify-between gap-3 border-b border-outline-gray-2 px-3.5 py-2.5">
-				<span class="inline-flex items-center gap-1.5 text-xs font-semibold" :class="stopPill.text">
-					<span class="size-2 rounded-full" :class="stopPill.dot" />
-					{{ stopPill.label }}
-				</span>
-				<span class="truncate font-mono text-xs text-ink-gray-5" :title="modelLabel">{{ modelLabel }}</span>
-			</div>
-
-			<div class="grid grid-cols-2 divide-x divide-y divide-outline-gray-2 sm:grid-cols-4">
-				<div v-for="s in primaryStats" :key="s.label" class="flex flex-col gap-1 p-3.5">
-					<span class="text-[10px] font-medium uppercase tracking-wide text-ink-gray-5">{{ s.label }}</span>
-					<span class="text-md font-medium tabular-nums leading-none text-ink-gray-9">{{ s.value }}</span>
-					<span v-if="s.sub" class="text-[11px] leading-none" :class="s.subTone || 'text-ink-gray-5'">
-						{{ s.sub }}
-					</span>
-				</div>
-			</div>
-
-			<!-- Context-window meter -->
-			<div v-if="context" class="flex flex-col gap-1.5 border-t border-outline-gray-2 px-4 py-3">
-				<div class="flex items-center justify-between text-[11px] text-ink-gray-5">
-					<span class="font-medium uppercase tracking-wide">Context window</span>
-					<span class="tabular-nums">{{ context.used }} / {{ context.total }} · {{ context.pct }}%</span>
-				</div>
-				<div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-gray-3">
-					<div
-						class="h-full rounded-full transition-all"
-						:class="context.pct > 85 ? 'bg-surface-amber-5' : 'bg-ink-gray-5'"
-						:style="{ width: `${Math.max(context.pct, 1)}%` }" />
-				</div>
-			</div>
-
-			<!-- Secondary line -->
-			<div
-				class="flex flex-wrap gap-x-4 gap-y-1 border-t border-outline-gray-2 px-4 py-2 text-[11px] text-ink-gray-5">
-				<span>{{ tokens.calls || 0 }} LLM call{{ (tokens.calls || 0) === 1 ? "" : "s" }}</span>
-				<span class="text-ink-gray-4">·</span>
-				<span>{{ fmt(tokens.prompt_tokens) }} prompt</span>
-				<span class="text-ink-gray-4">·</span>
-				<span>{{ fmt(tokens.completion_tokens) }} completion</span>
-			</div>
-		</div>
-
-		<!-- Signal badges -->
-		<div v-if="signals.length" class="flex flex-wrap gap-1.5">
-			<span
-				v-for="s in signals"
-				:key="s.text"
-				class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ring-1"
-				:class="
-					s.tone === 'bad'
-						? 'bg-surface-red-2 text-ink-red-8 ring-outline-red-3'
-						: 'bg-surface-amber-2 text-ink-amber-8 ring-outline-amber-3'
-				">
-				<span class="lucide-alert-triangle size-3" />
-				{{ s.text }}
-			</span>
-		</div>
-
-		<!-- Round-by-round trace, as a timeline -->
-		<div v-if="trace.length" class="flex flex-col gap-2.5">
-			<div class="flex items-baseline justify-between">
-				<span class="text-[11px] font-semibold uppercase tracking-wide text-ink-gray-5">Trace</span>
-				<span class="text-xs text-ink-gray-4">
-					{{ trace.length }} round{{ trace.length === 1 ? "" : "s" }}
+	<!-- the dialog would focus (and ring) its close button on open; the panel takes focus instead -->
+	<div tabindex="-1" autofocus class="flex flex-col gap-6 text-sm text-ink-gray-7 outline-none">
+		<section class="flex flex-col gap-3">
+			<div class="flex items-center gap-2">
+				<span class="size-2 shrink-0 rounded-full" :class="status.dot" />
+				<span class="font-medium" :class="status.text">{{ status.label }}</span>
+				<span class="ml-auto truncate font-mono text-xs text-ink-gray-5" :title="modelLabel">
+					{{ modelLabel }}
 				</span>
 			</div>
-			<div class="flex flex-col">
-				<div v-for="(round, idx) in trace" :key="idx" class="relative flex gap-3 pb-4 last:pb-0">
-					<div class="flex flex-col items-center">
-						<span
-							class="z-10 grid size-5 shrink-0 place-items-center rounded-full bg-surface-gray-3 text-[10px] font-semibold text-ink-gray-6">
-							{{ (round.round ?? idx) + 1 }}
-						</span>
-						<span v-if="idx < trace.length - 1" class="bg-outline-gray-2 -mb-4 mt-1 w-px flex-1" />
-					</div>
-					<div class="min-w-0 flex-1 pt-0.5">
-						<div v-if="round.tools?.length" class="flex flex-col gap-2">
-							<div v-for="(tool, ti) in round.tools" :key="ti" class="min-w-0">
-								<span
-									class="inline-block rounded-5 px-2 py-0.5 font-mono text-[11px] font-semibold"
-									:class="toolTone(tool.name)">
-									{{ tool.name }}
-								</span>
-								<pre
-									v-if="hasArgs(tool.args)"
-									class="no-scrollbar mt-1 overflow-x-auto rounded-5 bg-surface-gray-2 px-2.5 py-1.5 font-mono text-[10px] leading-snug text-ink-gray-6"
-									>{{ tool.args }}</pre
-								>
-							</div>
-						</div>
-						<span v-else class="text-xs italic text-ink-gray-4">
-							{{ round.text ? "message only" : "no output" }}
-						</span>
-						<p
-							v-if="round.text"
-							class="mt-2 whitespace-pre-wrap break-words rounded-5 bg-surface-gray-2 px-3 py-2 text-xs leading-relaxed text-ink-gray-7">
-							{{ round.text }}
-						</p>
-					</div>
+			<dl class="m-0 grid grid-cols-2 gap-x-6 gap-y-4 rounded-6 bg-surface-gray-1 p-4 sm:grid-cols-4">
+				<div v-for="stat in stats" :key="stat.label" class="min-w-0">
+					<dt class="text-xs text-ink-gray-5">{{ stat.label }}</dt>
+					<dd class="m-0 mt-1 text-lg font-medium tabular-nums" :class="stat.tone || 'text-ink-gray-9'">
+						{{ stat.value }}
+					</dd>
+					<dd v-if="stat.note" class="m-0 mt-0.5 truncate text-xs tabular-nums text-ink-gray-5">
+						{{ stat.note }}
+					</dd>
 				</div>
-			</div>
-		</div>
-
-		<!-- Tool failures -->
-		<div v-if="toolFailures.length" class="rounded-6 border border-outline-red-3 bg-surface-red-2 p-3">
-			<span class="flex items-center gap-1.5 text-xs font-semibold text-ink-red-8">
-				<span class="lucide-x-circle size-3.5" />
-				Tool failures
-			</span>
-			<ul class="mt-1.5 flex flex-col gap-1">
-				<li v-for="(f, i) in toolFailures" :key="i" class="font-mono text-[11px] leading-snug text-ink-red-8">
-					{{ f }}
+			</dl>
+			<ul v-if="signals.length" class="m-0 flex list-none flex-col gap-1 p-0">
+				<li
+					v-for="signal in signals"
+					:key="signal.text"
+					class="flex items-center gap-1.5 text-xs"
+					:class="signal.tone === 'bad' ? 'text-ink-red-7' : 'text-ink-amber-7'">
+					<span class="lucide-alert-triangle size-3.5 shrink-0" />
+					{{ signal.text }}
 				</li>
 			</ul>
-		</div>
+		</section>
 
-		<!-- Collapsibles -->
-		<div class="flex flex-col gap-2">
-			<details v-if="perCall.length" class="group rounded-6 border border-outline-gray-2 bg-surface-gray-1">
-				<summary
-					class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-medium text-ink-gray-6">
-					<span class="lucide-chevron-right size-3.5 transition-transform group-open:rotate-90" />
-					Per-call tokens
-					<span class="text-ink-gray-4">· {{ perCall.length }}</span>
-				</summary>
-				<div
-					class="max-h-48 overflow-y-auto border-t border-outline-gray-2 px-3 py-2 font-mono text-[11px] leading-relaxed text-ink-gray-6">
-					<div v-for="(c, i) in perCall" :key="i" class="tabular-nums">
-						<span class="text-ink-gray-4">#{{ i + 1 }}</span>
-						{{ fmt(c.prompt) }} prompt
-						<span v-if="c.cached" class="text-ink-green-6">({{ fmt(c.cached) }} cached)</span>
-						· {{ fmt(c.completion) }} completion
+		<section v-if="trace.length" class="flex flex-col gap-1">
+			<h4 class="text-sm font-medium text-ink-gray-8">Trace</h4>
+			<!-- one line per call; a click opens its arguments or the whole reply -->
+			<ol class="m-0 flex list-none flex-col p-0">
+				<li
+					v-for="(round, r) in trace"
+					:key="r"
+					class="flex gap-3 border-t border-outline-gray-1 py-2 first:border-t-0">
+					<span class="w-4 shrink-0 text-right text-xs leading-5 tabular-nums text-ink-gray-4">
+						{{ (round.round ?? r) + 1 }}
+					</span>
+					<div class="flex min-w-0 flex-1 flex-col gap-1">
+						<button
+							v-for="(tool, t) in round.tools || []"
+							:key="t"
+							type="button"
+							class="flex min-w-0 items-baseline gap-3 text-left font-mono text-xs leading-5 disabled:cursor-default"
+							:disabled="!hasArgs(tool.args)"
+							@click="toggle(`${r}:${t}`)">
+							<span class="shrink-0 text-ink-gray-8">{{ tool.name }}</span>
+							<span
+								v-if="hasArgs(tool.args)"
+								class="min-w-0 flex-1 text-ink-gray-5"
+								:class="open.has(`${r}:${t}`) ? 'whitespace-pre-wrap break-all' : 'truncate'">
+								{{ open.has(`${r}:${t}`) ? pretty(tool.args) : tool.args }}
+							</span>
+						</button>
+						<button
+							v-if="round.text"
+							type="button"
+							class="break-words text-left text-xs leading-5 text-ink-gray-7"
+							:class="open.has(`${r}:text`) ? 'whitespace-pre-wrap' : 'line-clamp-3'"
+							@click="toggle(`${r}:text`)">
+							{{ round.text }}
+						</button>
+						<span v-if="!round.tools?.length && !round.text" class="text-xs leading-5 text-ink-gray-4">
+							No output
+						</span>
 					</div>
-				</div>
-			</details>
+				</li>
+			</ol>
+		</section>
 
-			<details class="group rounded-6 border border-outline-gray-2 bg-surface-gray-1">
-				<summary
-					class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-medium text-ink-gray-6">
-					<span class="lucide-chevron-right size-3.5 transition-transform group-open:rotate-90" />
+		<section v-if="toolFailures.length" class="flex flex-col gap-1.5">
+			<h4 class="text-sm font-medium text-ink-red-7">Tool failures</h4>
+			<ul class="m-0 flex list-none flex-col gap-1 p-0">
+				<li
+					v-for="(failure, i) in toolFailures"
+					:key="i"
+					class="break-words font-mono text-xs text-ink-red-7">
+					{{ failure }}
+				</li>
+			</ul>
+		</section>
+
+		<section class="flex flex-col">
+			<details v-if="perCall.length" class="group border-t border-outline-gray-2">
+				<summary class="flex cursor-pointer list-none items-center gap-2 py-2.5 text-sm text-ink-gray-7">
+					<span
+						class="lucide-chevron-right size-3.5 text-ink-gray-5 transition-transform group-open:rotate-90" />
+					Model calls
+					<span class="text-xs tabular-nums text-ink-gray-5">
+						{{ perCall.length }} · {{ fmt(tokens.prompt_tokens) }} in ·
+						{{ fmt(tokens.completion_tokens) }} out
+					</span>
+				</summary>
+				<table class="mb-3 w-full text-xs tabular-nums text-ink-gray-6">
+					<thead class="text-ink-gray-5">
+						<tr>
+							<th class="pb-1 text-left font-normal">Call</th>
+							<th class="pb-1 text-right font-normal">In</th>
+							<th class="pb-1 text-right font-normal">Cached</th>
+							<th class="pb-1 text-right font-normal">Out</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="(call, i) in perCall" :key="i">
+							<td class="py-0.5">{{ i + 1 }}</td>
+							<td class="py-0.5 text-right">{{ fmt(call.prompt) }}</td>
+							<td class="py-0.5 text-right">{{ call.cached ? fmt(call.cached) : "–" }}</td>
+							<td class="py-0.5 text-right">{{ fmt(call.completion) }}</td>
+						</tr>
+					</tbody>
+				</table>
+			</details>
+			<details class="group border-t border-outline-gray-2">
+				<summary class="flex cursor-pointer list-none items-center gap-2 py-2.5 text-sm text-ink-gray-7">
+					<span
+						class="lucide-chevron-right size-3.5 text-ink-gray-5 transition-transform group-open:rotate-90" />
 					Raw JSON
 					<button
-						class="ml-auto inline-flex items-center gap-1 rounded-4 px-1.5 py-0.5 text-[11px] font-medium text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-8"
+						type="button"
+						class="ml-auto inline-flex items-center gap-1 text-xs text-ink-gray-5 hover:text-ink-gray-8"
 						@click.prevent="copyRaw">
 						<span :class="copied ? 'lucide-check' : 'lucide-copy'" class="size-3" />
-						{{ copied ? "copied" : "copy" }}
+						{{ copied ? "Copied" : "Copy" }}
 					</button>
 				</summary>
 				<pre
-					class="no-scrollbar max-h-64 overflow-auto border-t border-outline-gray-2 p-3 font-mono text-[11px] leading-snug text-ink-gray-7"
-					>{{ rawJson }}</pre
-				>
+					class="mb-3 max-h-64 overflow-auto rounded-6 bg-surface-gray-1 p-3 font-mono text-xs leading-snug text-ink-gray-7"
+					>{{ rawJson }}</pre>
 			</details>
-		</div>
+		</section>
 	</div>
 </template>
 
@@ -168,10 +146,18 @@ const props = defineProps<{ debug: Record<string, any> | null }>();
 
 const fmt = (v: number) => (v || 0).toLocaleString();
 
-const STOP_META: Record<string, { label: string; tone: "good" | "bad" | "warn" }> = {
+const STOP_META: Record<string, { label: string; tone: "good" | "bad" }> = {
 	model_finished: { label: "Finished", tone: "good" },
+	end_turn: { label: "Finished", tone: "good" },
 	generated: { label: "Page generated", tone: "good" },
-	max_rounds: { label: "Incomplete — hit round cap", tone: "bad" },
+	max_rounds: { label: "Stopped at the step limit", tone: "bad" },
+	time_limit: { label: "Stopped at the time limit", tone: "bad" },
+	refused: { label: "Refused", tone: "bad" },
+};
+const TONES = {
+	good: { text: "text-ink-gray-8", dot: "bg-surface-green-7" },
+	bad: { text: "text-ink-red-7", dot: "bg-surface-red-7" },
+	unknown: { text: "text-ink-gray-8", dot: "bg-surface-gray-5" },
 };
 
 const tokens = computed(() => props.debug?.tokens || {});
@@ -181,84 +167,70 @@ const toolFailures = computed<string[]>(() => props.debug?.toolFailures || []);
 
 const modelLabel = computed(() => (props.debug?.loopModel || "?").replace(/^openrouter\//, ""));
 
-const stopPill = computed(() => {
-	const meta = STOP_META[props.debug?.stopReason] || { label: props.debug?.stopReason || "?", tone: "warn" };
-	const map = {
-		good: { text: "text-ink-green-7", dot: "bg-surface-green-7" },
-		bad: { text: "text-ink-red-7", dot: "bg-surface-red-7" },
-		warn: { text: "text-ink-amber-7", dot: "bg-surface-amber-7" },
-	}[meta.tone];
-	return { label: meta.label, text: map.text, dot: map.dot };
+const status = computed(() => {
+	const reason = props.debug?.stopReason;
+	const meta = STOP_META[reason];
+	return { label: meta?.label || reason || "Unknown", ...TONES[meta?.tone || "unknown"] };
 });
 
-// The headline tiles: tokens (+ cache read), latency, rounds.
-const primaryStats = computed(() => {
+const stats = computed(() => {
 	const d = props.debug || {};
 	const t = tokens.value;
-	const secs = ((d.elapsedMs || 0) / 1000).toFixed(1);
-	const cachePct =
+	const cached =
 		t.prompt_tokens && t.cached_tokens ? Math.round((t.cached_tokens / t.prompt_tokens) * 100) : 0;
+	const calls = t.calls || perCall.value.length;
+	const context = contextUsageOf(d);
 	return [
+		{ label: "Tokens", value: fmt(t.total_tokens), note: cached ? `${cached}% cached` : "" },
+		{ label: "Time", value: `${((d.elapsedMs || 0) / 1000).toFixed(1)}s`, note: "" },
 		{
-			label: "Tokens",
-			value: fmt(t.total_tokens),
-			sub: cachePct ? `${cachePct}% cached` : undefined,
-			subTone: "text-ink-green-6",
+			label: "Rounds",
+			value: `${d.rounds ?? trace.value.length}`,
+			note: calls ? `${calls} model call${calls === 1 ? "" : "s"}` : "",
 		},
-		{ label: "Latency", value: `${secs}s` },
-		{ label: "Rounds", value: `${d.rounds ?? trace.value.length}` },
+		context
+			? {
+					label: "Context",
+					value: `${context.pct}%`,
+					note: `${fmt(context.used)} of ${fmt(context.total)}`,
+					tone: context.pct > 85 ? "text-ink-amber-7" : "",
+				}
+			: { label: "Context", value: "–", note: "" },
 	];
-});
-
-const context = computed(() => {
-	const usage = contextUsageOf(props.debug);
-	return usage && { used: fmt(usage.used), total: fmt(usage.total), pct: usage.pct };
 });
 
 const signals = computed(() => {
 	const d = props.debug || {};
 	const out: { text: string; tone: "bad" | "warn" }[] = [];
-	if ((d.finishReasons || []).includes("length")) out.push({ text: "truncated (max_tokens)", tone: "bad" });
-	if (toolFailures.value.length)
-		out.push({ text: `${toolFailures.value.length} tool failure(s)`, tone: "bad" });
-	if (d.argsRepaired > 0) out.push({ text: `JSON repaired ×${d.argsRepaired}`, tone: "warn" });
+	if ((d.finishReasons || []).includes("length"))
+		out.push({ text: "A reply was cut off at max_tokens", tone: "bad" });
+	if (d.argsRepaired > 0) out.push({ text: `Tool arguments repaired ×${d.argsRepaired}`, tone: "warn" });
 	if (d.streamRetries > 0)
 		out.push({ text: `${d.streamRetries} stream retr${d.streamRetries === 1 ? "y" : "ies"}`, tone: "warn" });
 	return out;
 });
-
-// Colour tool chips by what they do, so a trace reads at a glance. Semantic tokens
-// (surface/ink) auto-handle dark mode — light bg-*-2 + dark ink-*-8 reads in both.
-const BLUE = "bg-surface-blue-2 text-ink-blue-8"; // read / inspect
-const GREEN = "bg-surface-green-2 text-ink-green-8"; // create
-const AMBER = "bg-surface-amber-2 text-ink-amber-8"; // mutate
-const RED = "bg-surface-red-2 text-ink-red-8"; // delete
-const GRAY = "bg-surface-gray-3 text-ink-gray-7"; // converse / misc
-const TOOL_TONES: Record<string, string> = {
-	query_records: BLUE,
-	get_page_scripts: BLUE,
-	get_document: BLUE,
-	list_doctypes: BLUE,
-	preview_page: BLUE,
-	set_page_script: GREEN,
-	generate_page: GREEN,
-	extract_component: GREEN,
-	set_design_token: GREEN,
-	edit_page: AMBER,
-	edit_other_page: AMBER,
-	update_script: AMBER,
-	edit_component: AMBER,
-	set_page_settings: AMBER,
-	detach_page_script: RED,
-	present_ui: GRAY,
-};
-const toolTone = (name: string) => TOOL_TONES[name] || GRAY;
 
 // An args blob worth showing (not empty / "{}").
 const hasArgs = (args: unknown) => {
 	const s = String(args ?? "").trim();
 	return s.length > 0 && s !== "{}" && s !== "null";
 };
+
+// Arguments arrive as one line of JSON, sometimes cut short; whole ones open indented.
+function pretty(args: unknown): string {
+	try {
+		return JSON.stringify(JSON.parse(String(args)), null, 2);
+	} catch {
+		return String(args);
+	}
+}
+
+const open = ref(new Set<string>());
+function toggle(key: string) {
+	const next = new Set(open.value);
+	next.has(key) ? next.delete(key) : next.add(key);
+	open.value = next;
+}
 
 const rawJson = computed(() => JSON.stringify(props.debug || {}, null, 2));
 const copied = ref(false);
