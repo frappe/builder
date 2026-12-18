@@ -123,6 +123,7 @@ CACHED_ORDER = [
 	"detach_page_script",
 	"get_page_scripts",
 	"present_ui",
+	"show_screen",
 	"remember",
 	"list_doctypes",
 	"get_doctype_schema",

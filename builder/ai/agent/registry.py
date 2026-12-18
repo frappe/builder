@@ -187,6 +187,7 @@ TOOL_MODULES = (
 	"query",
 	"scripts",
 	"conversation",
+	"screen",
 	"memory",
 	"data",
 	"python",
