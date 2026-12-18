@@ -2,7 +2,7 @@ import { chatsLevel } from "@/components/ai/commands/chats";
 import { effortLevel } from "@/components/ai/commands/effort";
 import { modelLevel } from "@/components/ai/commands/models";
 import { providersLevel } from "@/components/ai/commands/providers";
-import { publishLevel } from "@/components/ai/commands/publishing";
+import { toggleAutoPublish } from "@/components/ai/commands/publishing";
 import type { BobContext } from "@/components/ai/commands/shared";
 import { slashCommands, type SlashCommand } from "@/components/ai/slashCommands";
 
@@ -27,10 +27,9 @@ export function registerBobCommands(ctx: BobContext): () => void {
 		{
 			name: "autopublish",
 			aliases: ["publishing"],
-			description: "Publish Bob's edits by themselves",
+			description: "Turn auto-publish on or off",
 			icon: "lucide-cloud-upload",
-			submenu: true,
-			run: () => publishLevel(),
+			run: () => toggleAutoPublish(),
 		},
 		{
 			name: "providers",

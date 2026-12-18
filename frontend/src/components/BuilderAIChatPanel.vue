@@ -498,23 +498,24 @@
 						tooltip="Thinking effort"
 						class="shrink-0"
 						@click="menu.toggle(effortLevel(bob))" />
-					<!-- icon only: a label here would squeeze the model's name out of a narrow panel -->
+					<!-- one click flips auto-publish; icon only, as a label squeezes the model's name in a narrow panel -->
 					<Button
 						:variant="builderStore.aiAutoPublish ? 'subtle' : 'ghost'"
+						:theme="builderStore.aiAutoPublish ? 'blue' : 'gray'"
 						size="xs"
 						:icon="builderStore.aiAutoPublish ? 'lucide-cloud-check' : 'lucide-cloud-upload'"
+						:aria-pressed="builderStore.aiAutoPublish"
 						:tooltip="
 							builderStore.aiAutoPublish
-								? 'Auto-publish is on: finished edits go live'
-								: 'Publish Bob\'s edits automatically'
+								? 'Auto-publish is on: Bob\'s finished edits go live. Click to turn off'
+								: 'Auto-publish is off: you publish Bob\'s edits. Click to turn on'
 						"
 						class="shrink-0"
-						@click="menu.toggle(publishLevel())" />
+						@click="toggleAutoPublish" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
 						<Badge variant="subtle" :theme="creditsTheme(credits)" :label="creditsLabel(credits)" />
 					</Tooltip>
 					<span class="flex-1" />
-					<AIContextMeter v-if="contextUsage" :usage="contextUsage" />
 					<Button
 						v-if="isSubmitting"
 						variant="solid"
@@ -567,7 +568,6 @@ import AIPageBuild from "@/components/ai/AIPageBuild.vue";
 import AIPageCard from "@/components/ai/AIPageCard.vue";
 import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
-import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
 import {
 	ATTACHABLE_FILES,
@@ -581,7 +581,7 @@ import { commandToken } from "@/components/ai/slashCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
 import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
-import { publishLevel } from "@/components/ai/commands/publishing";
+import { toggleAutoPublish } from "@/components/ai/commands/publishing";
 import { modelLevel } from "@/components/ai/commands/models";
 import { caretAtEdge, usePromptHistory } from "@/components/ai/promptHistory";
 import { providersLevel } from "@/components/ai/commands/providers";
@@ -631,7 +631,7 @@ const panelHome = () => chatHome(plugin, props.home);
 const chat = new AIChatController(props.onPage, panelHome);
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
-const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
+const { selectedEffort, queuedNotes, sentPrompts } = chat;
 const { isEditingPage } = chat;
 const { selectedModelUnusable } = chat;
 const { progressMessage } = chat;
