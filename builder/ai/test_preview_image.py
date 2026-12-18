@@ -9,6 +9,7 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.tools.capture import CONTRAST_CHECK, SPAN_CHECK, Capture
 from builder.ai.agent.tools.preview import attach_block_images, render_page_image, run_preview_page
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
@@ -179,6 +180,93 @@ class TestFullPageCapture(UnitTestCase):
 		)
 
 
+def open_page(page):
+	"""render_full_page with `page` as the rendered page its inspect gets."""
+
+	def render(markup, **kwargs):
+		kwargs["inspect"](page)
+		return b"desktop"
+
+	return patch("builder.html_preview_image.render_full_page", side_effect=render)
+
+
+def page_checks(page, function, scope=None):
+	return {CONTRAST_CHECK: [], SPAN_CHECK: [1200, 1500] if page.mobile else [400, 600]}.get(function)
+
+
+class TestCapture(UnitTestCase):
+	def test_a_second_view_is_the_same_page_laid_out_again(self):
+		page = Mock(mobile=False)
+		page.set_device_metrics.side_effect = lambda width, height: setattr(page, "mobile", True)
+
+		with (
+			open_page(page),
+			patch("builder.html_preview_image.capture_document", return_value=b"mobile") as capture,
+			patch("builder.html_preview_image.evaluate", side_effect=page_checks),
+		):
+			out = Capture("<p>Hi</p>", ("desktop", "mobile"), scope=".fb-a").run()
+
+		self.assertEqual(list(out.images.items()), [("desktop", b"desktop"), ("mobile", b"mobile")])
+		page.set_device_metrics.assert_called_once_with(390, 844)
+		capture.assert_called_once_with(page, 390, 8000)
+		self.assertEqual(out.spans, {"desktop": (400, 600), "mobile": (1200, 1500)})
+		self.assertEqual(out.unreadable, [])
+
+	def test_a_view_that_fails_is_left_out(self):
+		page = Mock(mobile=False)
+		with (
+			open_page(page),
+			patch("builder.html_preview_image.capture_document", side_effect=RuntimeError("gone")),
+			patch("builder.html_preview_image.evaluate", side_effect=page_checks),
+		):
+			out = Capture("<p>Hi</p>", ("desktop", "mobile")).run()
+
+		self.assertEqual(list(out.images), ["desktop"])
+		self.assertEqual(out.spans, {})
+
+
+class TestPostBuildLook(IntegrationTestCase):
+	"""The first look at a fresh build takes in the top of the mobile view, within the same tiles."""
+
+	def setUp(self):
+		super().setUp()
+		self.page_id = make_page("Studio", f"pm-{frappe.generate_hash(length=6)}", [heading("pmhead", "Hi")])
+		self.runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page_id))
+		)
+
+	def preview(self) -> tuple[str, list]:
+		attached = []
+
+		def attach(ctx, page, image, variant, max_tiles=3):
+			attached.append((variant, max_tiles))
+			return 1, True
+
+		with (
+			open_page(Mock(mobile=False)),
+			patch("builder.html_preview_image.capture_document", return_value=b"mobile"),
+			patch("builder.html_preview_image.evaluate", side_effect=page_checks),
+			patch("builder.ai.agent.tools.preview.refresh_page_thumbnail"),
+			patch("builder.ai.models.ModelRegistry.supports_vision", return_value=True),
+			patch("builder.ai.agent.tools.preview.attach_to_model", side_effect=attach),
+		):
+			return run_preview_page(self.runner, {}), attached
+
+	def test_a_fresh_build_is_seen_on_desktop_and_mobile(self):
+		self.runner.workspace.unreviewed_build = True
+
+		out, attached = self.preview()
+
+		self.assertEqual(attached, [("desktop, light mode", 2), ("mobile, light mode", 1)])
+		self.assertIn("the top of the page at mobile width", out)
+
+	def test_other_looks_keep_the_one_view_asked_for(self):
+		out, attached = self.preview()
+
+		self.assertEqual(attached, [("desktop, light mode", 3)])
+		self.assertNotIn("mobile width", out)
+
+
 class TestPreviewOffTheWeb(IntegrationTestCase):
 	"""A hosting app that withholds Bob's web tools (frappe.page's own site) keeps its server off the web, and
 	its pages load nothing from outside: the screenshots Bob takes and the page thumbnails fetch nothing either."""
@@ -317,7 +405,7 @@ class TestPreviewPageErrors(IntegrationTestCase):
 		page.db_set(
 			"page_data_script", "rows = [1]\ndef count():\n    return len(rows)\ndata.total = count()"
 		)
-		ctx = Mock(workspace=SimpleNamespace(page_id=page.name, preview_count=0))
+		ctx = Mock(workspace=SimpleNamespace(page_id=page.name, preview_count=0, unreviewed_build=False))
 
 		out = run_preview_page(ctx, {})
 

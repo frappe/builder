@@ -1,5 +1,6 @@
 import base64
 import html as html_parser
+import json
 import re
 
 import frappe
@@ -111,9 +112,12 @@ def site_only(html: str) -> str:
 	return html[:start] + SITE_ONLY_POLICY + html[start:]
 
 
-def evaluate(page, function: str):
-	"""What a JS function returns when run in the rendered page."""
-	result, error = page.send("Runtime.evaluate", {"expression": f"({function})()", "returnByValue": True})
+def evaluate(page, function: str, *args):
+	"""What a JS function returns when run in the rendered page, called with `args` as JSON."""
+	call = ", ".join(json.dumps(arg) for arg in args)
+	result, error = page.send(
+		"Runtime.evaluate", {"expression": f"({function})({call})", "returnByValue": True}
+	)
 	if error or (result or {}).get("exceptionDetails"):
 		raise RuntimeError(f"Error evaluating in the page: {error or result['exceptionDetails']}")
 	return result["result"].get("value")

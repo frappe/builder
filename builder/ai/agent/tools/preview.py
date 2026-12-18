@@ -16,6 +16,7 @@ import frappe
 
 from builder.ai.agent.artifact import may_reach_web
 from builder.ai.agent.registry import Tool
+from builder.ai.agent.tools.capture import CAPTURE_HEIGHT, VIEWPORTS, Capture
 
 if TYPE_CHECKING:
 	from builder.ai.agent.registry import ToolContext
@@ -29,10 +30,7 @@ MAX_PREVIEWS_PER_TURN = 3
 MAX_REFERENCE_PREVIEWS_PER_TURN = 2
 MAX_IMAGE_VIEWS_PER_TURN = 3
 MAX_IMAGE_BYTES = 3 * 1024 * 1024  # mirrors BlockCodec.validate_image_data's cap
-VIEWPORTS = {"desktop": (1280, 900), "tablet": (768, 1024), "mobile": (390, 844)}
 COLOR_SCHEMES = ("light", "dark")
-# The tallest document captured; generated pages run 2500-6000px.
-CAPTURE_HEIGHT = 8000
 # One attached image per this many pixels of page. NOT one tall image: a vision
 # model shrinks an image to fit its longest edge (~1568px), so a single
 # 1280x6000 capture reaches the model at ~250px wide with every label
@@ -43,70 +41,6 @@ MAX_TILES = 3
 
 
 MAX_CONTRAST_LINES = 20
-# light then dark on one render: the root's data-prefers-color-scheme flips light-dark() tokens
-CONTRAST_CHECK = r"""() => {
-  const parse = (c) => {
-    let m = c.match(/^rgba?\(([^)]+)\)/);
-    if (m) { const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat); return {r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1}; }
-    m = c.match(/^color\(srgb ([^)]+)\)/);
-    if (m) { const p = m[1].split(/[\s\/]+/).filter(Boolean).map(parseFloat); return {r: p[0] * 255, g: p[1] * 255, b: p[2] * 255, a: p.length > 3 ? p[3] : 1}; }
-    return null;
-  };
-  const over = (top, under) => ({r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1});
-  const lum = (c) => [c.r, c.g, c.b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-  const hex = (c) => '#' + [c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
-  const behind = (el, dark) => {
-    const layers = [];
-    for (let n = el; n; n = n.parentElement) {
-      const cs = getComputedStyle(n);
-      if (cs.backgroundImage !== 'none') return null;
-      const c = parse(cs.backgroundColor);
-      if (c && c.a > 0) { layers.push(c); if (c.a >= 1) break; }
-    }
-    let out = layers.length && layers[layers.length - 1].a >= 1 ? layers.pop() : (dark ? {r: 18, g: 18, b: 18, a: 1} : {r: 255, g: 255, b: 255, a: 1});
-    while (layers.length) out = over(layers.pop(), out);
-    return out;
-  };
-  const items = [];
-  for (const el of document.body.querySelectorAll('*')) {
-    if (['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
-    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
-    const text = own || (['INPUT', 'TEXTAREA'].includes(el.tagName) ? (el.value || el.placeholder || '').trim() : '');
-    if (!text) continue;
-    const box = el.getBoundingClientRect(); const cs = getComputedStyle(el);
-    if (box.width < 1 || box.height < 1 || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
-    items.push({el, text: text.slice(0, 60), tag: el.tagName.toLowerCase()});
-  }
-  const measure = (dark) => items.map(({el}) => {
-    const cs = getComputedStyle(el); let fg = parse(cs.color); const bg = behind(el, dark);
-    if (!fg || !bg || fg.a === 0) return null;
-    const own = cs.color;
-    if (fg.a < 1) fg = over(fg, bg);
-    const [a, b] = [lum(fg), lum(bg)];
-    const size = parseFloat(cs.fontSize); const large = size >= 24 || (parseInt(cs.fontWeight) >= 700 && size >= 18.66);
-    return {own, fg: hex(fg), bg: hex(bg), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10, need: large ? 3 : 4.5};
-  });
-  // a transition would hand back the old theme's colour for its first frame
-  const still = document.createElement('style');
-  still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
-  document.head.appendChild(still);
-  const root = document.documentElement; const before = root.getAttribute('data-prefers-color-scheme');
-  root.setAttribute('data-prefers-color-scheme', 'light'); const light = measure(false);
-  root.setAttribute('data-prefers-color-scheme', 'dark'); const dark = measure(true);
-  if (before === null) root.removeAttribute('data-prefers-color-scheme'); else root.setAttribute('data-prefers-color-scheme', before);
-  still.remove();
-  const seen = new Set(); const out = [];
-  items.forEach((item, i) => {
-    for (const [scheme, m, other] of [['light', light[i], dark[i]], ['dark', dark[i], light[i]]]) {
-      if (!m || m.ratio >= m.need) continue;
-      const key = [scheme, item.text, m.fg, m.bg].join('|');
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({scheme, text: item.text, tag: item.tag, fg: m.fg, bg: m.bg, ratio: m.ratio, fgFixed: !!other && other.own === m.own, bgFixed: !!other && other.bg === m.bg});
-    }
-  });
-  return out;
-}"""
 
 
 def render_page_image(page, viewport: str = "desktop", color_scheme: str | None = None) -> bytes:
@@ -123,34 +57,6 @@ def render_markup_image(markup: str, viewport: str = "desktop", block_external: 
 	return render_full_page(
 		markup, width=width, height=height, max_height=CAPTURE_HEIGHT, block_external=block_external
 	)
-
-
-def capture_with_contrast(
-	markup: str, viewport: str, block_external: bool = False
-) -> tuple[bytes, list[dict] | None]:
-	"""The screenshot, plus the text it leaves unreadable in light or dark mode; None
-	when that couldn't be measured. `block_external` as in render_markup_image: the
-	server's Chromium fetches nothing from outside for the capture or the check."""
-	from builder.html_preview_image import evaluate, render_full_page
-
-	width, height = VIEWPORTS[viewport]
-	found = {}
-
-	def inspect(page):
-		try:
-			found["rows"] = evaluate(page, CONTRAST_CHECK)
-		except Exception:
-			logger.warning("preview_page: contrast check failed", exc_info=True)
-
-	image = render_full_page(
-		markup,
-		width=width,
-		height=height,
-		max_height=CAPTURE_HEIGHT,
-		block_external=block_external,
-		inspect=inspect,
-	)
-	return image, found.get("rows")
 
 
 def contrast_note(rows: list[dict] | None) -> str:
@@ -214,10 +120,10 @@ def content_height(im) -> int:
 	return bbox[3] if bbox else im.height
 
 
-def tile_screenshot(image: bytes) -> tuple[list[bytes], bool]:
+def tile_screenshot(image: bytes, max_tiles: int = MAX_TILES) -> tuple[list[bytes], bool]:
 	"""Trim the blank tail, then slice the page into readable screenfuls.
 	Returns (tiles, complete) — complete is False when the page ran past
-	MAX_TILES, so the model can be told it hasn't seen the whole thing."""
+	max_tiles, so the model can be told it hasn't seen the whole thing."""
 	from io import BytesIO
 
 	from PIL import Image
@@ -229,7 +135,7 @@ def tile_screenshot(image: bytes) -> tuple[list[bytes], bool]:
 		buffer = BytesIO()
 		im.crop((0, top, im.width, min(top + TILE_HEIGHT, im.height))).save(buffer, "WEBP", quality=80)
 		tiles.append(buffer.getvalue())
-		if len(tiles) == MAX_TILES:
+		if len(tiles) == max_tiles:
 			break
 	return tiles, len(tiles) * TILE_HEIGHT >= im.height
 
@@ -247,11 +153,13 @@ def refresh_page_thumbnail(page) -> None:
 	)
 
 
-def attach_to_model(ctx: "ToolContext", page, image: bytes, variant: str) -> tuple[int, bool]:
+def attach_to_model(
+	ctx: "ToolContext", page, image: bytes, variant: str, max_tiles: int = MAX_TILES
+) -> tuple[int, bool]:
 	"""Attach the page as a run of readable screenfuls, top to bottom. Returns
 	(tiles attached, whether they cover the whole page)."""
 	try:
-		tiles, complete = tile_screenshot(image)
+		tiles, complete = tile_screenshot(image, max_tiles)
 	except Exception:
 		logger.warning("preview_page: tiling failed, attaching the raw capture", exc_info=True)
 		tiles, complete = [image], True
@@ -269,6 +177,30 @@ def attach_to_model(ctx: "ToolContext", page, image: bytes, variant: str) -> tup
 		)
 		attached += 1
 	return attached, complete and attached == len(tiles)
+
+
+def attach_views(ctx: "ToolContext", page, capture: Capture, color_scheme: str) -> str:
+	"""Attach each captured view within MAX_TILES, a view after the first taking the top of the
+	page in one tile. Returns what the model is told it sees, or "" when nothing could be attached."""
+	first, *rest = capture.images
+	variant = f"{first}, {color_scheme} mode"
+	attached, complete = attach_to_model(ctx, page, capture.images[first], variant, MAX_TILES - len(rest))
+	if not attached:
+		return ""
+	extent = (
+		f"The page is attached below as {attached} images ({variant}), top to bottom — review ALL of them."
+		if attached > 1
+		else f"Screenshot attached below ({variant})."
+	)
+	if not complete:
+		extent += " They stop before the end of the page; anything past that you have NOT seen."
+	for view in rest:
+		if attach_to_model(ctx, page, capture.images[view], f"{view}, {color_scheme} mode", 1)[0]:
+			extent += (
+				f" Last, the top of the page at {view} width: check that it stacks and nothing runs off "
+				"the screen."
+			)
+	return extent
 
 
 def run_preview_page(ctx: "ToolContext", args: dict) -> str:
@@ -293,7 +225,12 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	page = frappe.get_doc("Builder Page", page_id)
 	viewport = args.get("viewport") if args.get("viewport") in VIEWPORTS else "desktop"
 	color_scheme = args.get("color_scheme") if args.get("color_scheme") in COLOR_SCHEMES else "light"
-	variant = f"{viewport}, {color_scheme} mode"
+	# the first look at a fresh build takes in the top of the mobile view too, within the same tiles
+	views = (
+		(viewport, "mobile")
+		if own_page and ctx.workspace.unreviewed_build and viewport == "desktop"
+		else (viewport,)
+	)
 	try:
 		markup = page.get_preview_html(color_scheme=color_scheme)
 	except Exception as error:
@@ -307,7 +244,7 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 		ctx.workspace.reference_previews += 1
 	web = may_reach_web(ctx)
 	try:
-		image, unreadable = capture_with_contrast(markup, viewport, block_external=not web)
+		capture = Capture(markup, views, block_external=not web).run()
 	except Exception:
 		logger.warning("preview_page: render failed for %s", page_id, exc_info=True)
 		return (
@@ -315,7 +252,7 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 			"Continue without the visual check — do not retry."
 		)
 	refresh_page_thumbnail(page)
-	note = contrast_note(unreadable) if own_page else ""
+	note = contrast_note(capture.unreadable) if own_page else ""
 	# A text-only model can't receive the image — attaching it kills the whole turn
 	# (OpenRouter: "No endpoints found that support image input"). The screenshot
 	# still refreshed the page thumbnail above; just skip the visual review.
@@ -326,16 +263,9 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 			"Screenshot saved as the page's thumbnail, but your selected model can't view "
 			"images — skip the visual check and continue."
 		) + note
-	attached, complete = attach_to_model(ctx, page, image, variant)
-	if not attached:
+	extent = attach_views(ctx, page, capture, color_scheme)
+	if not extent:
 		return "Screenshot captured but too large to attach for review — finish up."
-	extent = (
-		f"The page is attached below as {attached} images ({variant}), top to bottom — review ALL of them."
-		if attached > 1
-		else f"Screenshot attached below ({variant})."
-	)
-	if not complete:
-		extent += " They stop before the end of the page; anything past that you have NOT seen."
 	# A screenshot of ANOTHER page is a reference to study, not a build to review —
 	# the self-review rubric below would send the model off editing blocks it can't reach.
 	if not own_page:
