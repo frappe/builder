@@ -40,6 +40,12 @@ if TYPE_CHECKING:
 	from builder.ai.llm import Effort
 
 ToolSide = Literal["server", "terminal"]
+# How a handler's result starts when its tool changed nothing. The result goes on to tell why.
+NOTHING_DONE = ("FAILED", "DECLINED", "Applied 0 of")
+
+
+def is_nothing_done(result: str) -> bool:
+	return result.startswith(NOTHING_DONE)
 
 
 @dataclass
@@ -101,6 +107,7 @@ class Tool:
 	description: str
 	parameters: dict
 	# Signature: handler(ctx, args: dict) -> str | None. An artifact tool has a generator instead.
+	# A result that changed nothing starts with one of NOTHING_DONE.
 	handler: Callable | None = None
 	# When set, this tool produces a streamed artifact of the given kind (e.g.
 	# "page_markup"). The loop runs `generator(ctx, args) -> (result, ops)` instead of

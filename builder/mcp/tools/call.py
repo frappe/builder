@@ -1,6 +1,7 @@
 """One call, from the agent's arguments to the reply, in the order it runs. Each call runs Bob's own handler
 as the signed-in user, so the page lock, the Revert snapshot and the live sync of open editors hold as in a
-chat. What a refused or failed call had written is undone."""
+chat. What a refused or crashed call had written is undone. A handler that wrote and then reports that it
+changed nothing keeps its writes, as in a chat, and its reply says what it did."""
 
 import functools
 
@@ -9,10 +10,10 @@ import frappe
 from builder.ai.agent.context import GuideContext
 from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.pending import PendingAction, apply_pending_action
-from builder.ai.agent.registry import Tool
+from builder.ai.agent.registry import Tool, is_nothing_done
 from builder.ai.agent.tools.query import resolve_page_reference
 from builder.ai.agent.workspace import TurnBlocked
-from builder.mcp.tools.catalog import OfferedTool
+from builder.mcp.tools.catalog import BLOCK_WRITES, OfferedTool
 from builder.mcp.tools.context import (
 	AgentToolContext,
 	build_context,
@@ -27,8 +28,6 @@ WRITE_REFUSED = (
 )
 # Their reply tells what the site's apps say about the page.
 GUIDED_READS = ("read_page",)
-# How a handler's reply starts when it changed nothing.
-NOTHING_DONE = ("FAILED", "Applied 0 of", "DECLINED")
 REFUSALS = (TurnBlocked, frappe.ValidationError, frappe.PermissionError)
 
 
@@ -79,8 +78,9 @@ def run_on_page(tool: Tool, page_id: str, arguments: dict) -> dict:
 	"""A change written for a page version that someone changed since is refused, inside the page lock."""
 	frappe.has_permission("Builder Page", "read" if tool.reads_only else "write", doc=page_id, throw=True)
 	ctx = build_context(page_id)
-	seen_version = arguments.get("version")
-	arguments = {key: value for key, value in arguments.items() if key not in ("page", "version")}
+	arguments = dict(arguments)
+	del arguments["page"]
+	seen_version = arguments.pop("version") if tool.name in BLOCK_WRITES else None
 	if tool.needs_approval:
 		return get_proposal(tool, ctx, arguments)
 	open_page(ctx, tool.reads_only)
@@ -121,7 +121,7 @@ def get_proposal(tool: Tool, ctx: AgentToolContext, arguments: dict) -> dict:
 
 
 def get_outcome(ctx: AgentToolContext | None, text: str) -> dict:
-	if text.startswith(NOTHING_DONE):
+	if is_nothing_done(text):
 		return {"error": text}
 	images = ctx.pending_images if ctx else []
 	return {"text": text, "images": [image_content(image["data_url"]) for image in images]}

@@ -222,6 +222,28 @@ class TestTools(IntegrationTestCase):
 		frappe.db.after_rollback.run()
 		self.assertFalse(locks.held(locks.page_key(self.page_id)))
 
+	@patch("builder.ai.agent.tools.preview.capture_with_contrast", side_effect=RuntimeError("no browser"))
+	@patch("builder.mcp.tools.catalog.get_installed_workspaces", return_value=[])
+	def test_every_tool_runs_on_what_a_call_gives_it(self, *mocks):
+		# a handler that reads a part of a chat turn that a call stubs raises here, not for an agent
+		for name, offered in catalog.get_offered_tools(asks_user=True).items():
+			with self.subTest(tool=name):
+				outcome = tools.run(name, self.sample_arguments(offered.input_schema), asks_user=True)
+				frappe.db.after_commit.run()
+				self.assertTrue({"text", "error", "confirm"} & set(outcome))
+
+	def sample_arguments(self, schema: dict) -> dict:
+		return {name: self.sample_argument(name, schema["properties"][name]) for name in schema["required"]}
+
+	def sample_argument(self, name: str, spec: dict):
+		if name == "page":
+			return self.page_id
+		if name == "version":
+			return self.version()
+		if spec.get("enum"):
+			return spec["enum"][0]
+		return {"integer": 1, "array": [], "object": {}}.get(spec.get("type"), "x")
+
 
 class TestDefinitions(IntegrationTestCase):
 	def setUp(self):

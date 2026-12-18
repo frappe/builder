@@ -90,8 +90,8 @@ def open_page(ctx: AgentToolContext, reads_only: bool) -> None:
 	else:
 		workspace.open_working_page(ctx, LOCK_SECONDS)
 		# Not before the commit: the next writer would load the page without this call's change.
-		frappe.db.after_commit.add(lambda: workspace.close(ctx))
-		frappe.db.after_rollback.add(lambda: workspace.close(ctx))
+		frappe.db.after_commit.add(workspace.release_lock)
+		frappe.db.after_rollback.add(workspace.release_lock)
 	key = style_sets_key(workspace.page_id, get_page_version(workspace.page_id))
 	workspace.style_sets = frappe.cache.get_value(key) or {}
 

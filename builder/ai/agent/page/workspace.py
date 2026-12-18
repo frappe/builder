@@ -197,11 +197,14 @@ class PageWorkspace(AgentWorkspace):
 		completed without a card."""
 		from builder.ai.api import queue_page_build
 
+		self.release_lock()
+		if self.is_complete and self.next_builds and not self.page_changes:
+			queue_page_build(turn.session_id, self.next_builds, turn.user)
+
+	def release_lock(self) -> None:
 		if self.lock:
 			locks.release(*self.lock)
 			self.lock = None
-		if self.is_complete and self.next_builds and not self.page_changes:
-			queue_page_build(turn.session_id, self.next_builds, turn.user)
 
 	def ensure_revert_snapshot(self) -> None:
 		"""Snapshot the page's pre-turn state the first time the turn changes it, before

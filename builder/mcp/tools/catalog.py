@@ -27,7 +27,7 @@ BOB_TOOLS = (
 	"seed_sample_data",
 	"connect_form",
 )
-# Arguments of a chat turn: its reply, and the pages it names beside the open one.
+# Arguments of Bob's tools that belong to his chat turn: its reply, and the pages it names beside the open one.
 TURN_ARGUMENTS = ("reply", "page_id", "pages")
 PAGE_ARGUMENT = {"type": "string", "description": "The page's id, route or title."}
 # They rewrite blocks of the page the agent saw, so they name the version they were written for.
@@ -68,8 +68,10 @@ class OfferedTool:
 	@property
 	def input_schema(self) -> dict:
 		parameters = self.tool.parameters
-		properties = {k: v for k, v in parameters["properties"].items() if k not in TURN_ARGUMENTS}
-		required = parameters.get("required") or []
+		# an app's tool means its own arguments by these names
+		dropped = TURN_ARGUMENTS if self.tool.name in BOB_TOOLS else ()
+		properties = {k: v for k, v in parameters["properties"].items() if k not in dropped}
+		required = [name for name in parameters.get("required") or [] if name not in dropped]
 		if self.tool.on_page:
 			properties = {"page": PAGE_ARGUMENT, **properties}
 			required = ["page", *required]

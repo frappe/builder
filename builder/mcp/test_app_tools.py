@@ -13,8 +13,10 @@ from builder.mcp import tools
 CLEARED = []
 
 
-def notes_tool(name: str, side: str = "server", **fields) -> Tool:
-	return Tool(name, side, f"The notes app's {name}.", {"type": "object", "properties": {}}, **fields)
+def notes_tool(name: str, side: str = "server", arguments: tuple = (), **fields) -> Tool:
+	properties = {argument: {"type": "string"} for argument in arguments}
+	parameters = {"type": "object", "properties": properties, "required": list(arguments)}
+	return Tool(name, side, f"The notes app's {name}.", parameters, **fields)
 
 
 class NotesWorkspace(PageWorkspace):
@@ -22,7 +24,14 @@ class NotesWorkspace(PageWorkspace):
 	def get_tools(cls) -> list[Tool]:
 		return [
 			notes_tool(
-				"notes_pin", handler=lambda ctx, args: f"Pinned on {ctx.workspace.page_id}", on_page=True
+				"notes_pin",
+				arguments=("version",),
+				handler=lambda ctx, args: f"Pinned v{args['version']} on {ctx.workspace.page_id}",
+				on_page=True,
+			),
+			# Bob's tools name the other pages of a turn page_id; this one means its own
+			notes_tool(
+				"notes_open", arguments=("page_id",), handler=lambda ctx, args: f"Opened {args['page_id']}"
 			),
 			notes_tool("notes_list", handler=lambda ctx, args: "2 notes", reads_only=True),
 			# waits for the user in the chat
@@ -65,11 +74,15 @@ class TestAppTools(IntegrationTestCase):
 
 	def test_an_apps_tool_that_works_on_a_page_names_its_page(self):
 		listed = {listed["name"]: listed for listed in tools.definitions()}
-		self.assertEqual(listed["notes_pin"]["inputSchema"]["required"], ["page"])
+		self.assertEqual(listed["notes_pin"]["inputSchema"]["required"], ["page", "version"])
 		page_id = make_page("Pinned", "mcp-notes-pin", [heading("mcpnotes02", "Hello")])
-		self.assertIn(
-			f"Pinned on {page_id}\n\nPage version: ", tools.run("notes_pin", {"page": page_id})["text"]
-		)
+		pinned = tools.run("notes_pin", {"page": page_id, "version": "2"})["text"]
+		self.assertIn(f"Pinned v2 on {page_id}\n\nPage version: ", pinned)
+
+	def test_an_apps_tool_keeps_its_own_arguments(self):
+		listed = {listed["name"]: listed for listed in tools.definitions()}
+		self.assertEqual(listed["notes_open"]["inputSchema"]["required"], ["page_id"])
+		self.assertEqual(tools.run("notes_open", {"page_id": "n1"})["text"], "Opened n1")
 
 	def test_the_apps_guides_come_with_read_guide_and_with_a_page_read(self):
 		self.assertIn("Notes guide for the site.", tools.run("read_guide", {"name": "apps"})["text"])
