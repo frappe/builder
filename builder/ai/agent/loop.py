@@ -1159,8 +1159,8 @@ class AgentRunner:
 		if tool.needs_approval:
 			asked = tool.needs_approval(self.tool_context, op["args"])
 			if isinstance(asked, PendingAction):
-				# the handler waits for the user, and runs only on Apply
-				request_confirmation(self, tool.name, asked.summary, asked.args)
+				# the handler waits for the user, and runs only once they confirm
+				request_confirmation(self, tool.name, asked.summary, asked.args, asked.confirm)
 				return None
 			if asked is not None:
 				return asked
