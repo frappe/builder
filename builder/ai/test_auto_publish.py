@@ -51,7 +51,9 @@ class TestAutoPublish(IntegrationTestCase):
 			self.sent.extend(str(m.get("content")) for m in messages)
 			return model()
 
-		runner = AgentRunner("go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id)
+		runner = AgentRunner(
+			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+		)
 		record = lambda event, message, **kwargs: self.events.append((event, message))  # noqa: E731
 		with (
 			patch.object(llm, "complete_with_tools", complete),

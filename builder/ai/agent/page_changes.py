@@ -442,9 +442,13 @@ def outcome_text(results: list[dict]) -> str:
 				f"The user left out {name}, so it was not {'created' if r['action'] == 'create' else 'changed'}."
 			)
 		elif r.get("published"):
-			lines.append(f"Changed {name} and put it {'on staging' if r['published'] == 'staging' else 'live'}.")
+			lines.append(
+				f"Changed {name} and put it {'on staging' if r['published'] == 'staging' else 'live'}."
+			)
 		elif r.get("publish_failed"):
-			lines.append(f"Changed {name}, but publishing it failed ({r['publish_failed']}), so it's a draft.")
+			lines.append(
+				f"Changed {name}, but publishing it failed ({r['publish_failed']}), so it's a draft."
+			)
 		else:
 			lines.append(f"{'Created' if r['status'] == 'created' else 'Changed'} {name}.")
 	return " ".join(lines) or "Nothing to apply."
