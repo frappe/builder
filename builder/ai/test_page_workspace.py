@@ -7,6 +7,7 @@ from builder.ai import llm, locks, markup
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page, texts
 
@@ -20,7 +21,7 @@ class TestPageWorkspace(IntegrationTestCase):
 		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"pc-home-{tag}", [heading("pchead", "Welcome")])
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 		self.model_calls = 0
 
 	def turn(self, *rounds) -> AgentRunner:
@@ -31,7 +32,11 @@ class TestPageWorkspace(IntegrationTestCase):
 			return model()
 
 		runner = AgentRunner(
-			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"go",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),
@@ -64,7 +69,11 @@ class TestPageWorkspace(IntegrationTestCase):
 			return edit()
 
 		runner = AgentRunner(
-			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"go",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete_with_tools", complete),
@@ -83,7 +92,11 @@ class TestPageWorkspace(IntegrationTestCase):
 
 	def opened(self) -> AgentRunner:
 		runner = AgentRunner(
-			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"go",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		runner.workspace.open(runner)
 		self.addCleanup(runner.workspace.close, runner)
@@ -117,7 +130,11 @@ class TestPageWorkspace(IntegrationTestCase):
 
 		with patch.object(llm, "complete_with_tools", fail), patch("frappe.publish_realtime"):
 			AgentRunner(
-				"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+				"go",
+				"m",
+				"k",
+				workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+				session_id=self.session_id,
 			).run()
 
 		self.assert_page_is_free()

@@ -123,7 +123,7 @@ sharePluginScreen(() => ({ entry: entry.value?.name }), "blog");
 
 Bob's chat sends the screen with each message. The tab also sends it to Builder one second after it changes, and when the tab gets the focus, so that agents outside Builder can read it.
 
-The screen is a dict of keys that the workspace of the plugin's app takes, in its `screen_keys`. Builder refuses a screen with any other key, or over 4,000 characters of JSON, when it arrives. A plugin without a workspace of its own takes no keys.
+Builder sends the screen as one screen context: the view's home, and the keys of the dict, which the workspace of the plugin's app takes in its `screen_keys`. Builder refuses a screen context with any other key, or over 4,000 characters of JSON, when it arrives. A plugin without a workspace of its own takes no keys.
 
 #### What Bob gets at the plugin's home
 
@@ -134,8 +134,8 @@ class NotesWorkspace(AgentWorkspace):
 	screen_keys = ("entry",)
 
 	@classmethod
-	def get_screen_text(cls, screen_context):
-		entry = screen_context.get("entry")
+	def get_screen_text(cls, values):
+		entry = values.get("entry")
 		return f"The user has the note {entry} open." if entry else ""
 ```
 
@@ -150,7 +150,7 @@ The workspace is a subclass of `builder.ai.agent.workspace.AgentWorkspace`. It w
 | Level | When | Members |
 | --- | --- | --- |
 | The app | In every turn, at every home, while the app is installed. An agent outside Builder gets these too | `guide`: what the app is for and how to use its tools. `get_tools()`: the app's tools. `get_page_context(page_id)`: what the turn's page is, if it is one of the app's pages |
-| The app's screen | While a chat is at one of the homes of the app's plugin | `screen_keys`: the keys of the screen it takes, with the editor's. `get_screen_text(screen_context)`: what the screen shows, in words. Both are on the class |
+| The app's screen | While a chat is at one of the homes of the app's plugin | `screen_keys`: the keys of the screen it takes, with the editor's. `get_screen_text(values)`: what the screen shows, in words, from the keys of the screen context without its home. Both are on the class |
 | A turn | From when the turn opens the workspace to the end of the turn | `name`: what Bob calls it in `open_workspace`, after the app's name: `<app>/<name>`. `open(turn)`: opens it when the turn starts on the app's screen. `take(turn, target)`: opens it on what Bob names, and returns what Bob reads about it. `select(args)`: points it at what a tool call names. `reply(turn, text, status)` and `close(turn)`: end the turn |
 
 Bob has one system prompt, which ends with every installed app's `guide`, and the same tools at every home: Builder's, then every installed app's, in the order of the installed apps. His context starts with the home's `context_providers`, then each app's `get_page_context`. A workspace changes none of the first two, so a chat keeps its prompt cache when it moves from one home to another.

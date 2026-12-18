@@ -14,6 +14,7 @@ from builder.ai.agent.tree import WorkingTree
 from builder.ai.attachments import AttachedImage
 from builder.ai.page_writer import load_page_root, persist_page
 from builder.ai.public_files import COPY_PREFIX, FOLDER, publish_attachments
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_attached_images import PNG_BYTES
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
@@ -76,8 +77,8 @@ class TestPublicFiles(IntegrationTestCase):
 			"put my photo under the heading",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(page)),
-			session_id=AISession.create({"home": page_home(page)}).name,
+			workspace=PageWorkspace(ScreenContext(page_home(page))),
+			session_id=AISession.create().name,
 		)
 		events = []
 		model = ScriptedModel([("edit_page", {"ops": f"add @root\n  img [src={self.url}]"})], "Added.")

@@ -109,6 +109,14 @@ PAGE_CHANGED = (
 	"unless asked."
 )
 
+# A chat goes on from any page, so a follow-up that names no page may mean the one the last turn
+# worked on. Bob asks before he changes the wrong one.
+PAGE_MOVED = (
+	"Your last turn in this chat worked on {pages}, not on this one: the user has moved here "
+	"since. If the request names no page and could be about another, ask which page before you "
+	"change one."
+)
+
 
 class PageContext(ContextProvider):
 	"""What the model reads about the turn's page: which page it is, whether it changed
@@ -127,6 +135,7 @@ class PageContext(ContextProvider):
 			return DASHBOARD_CONTEXT + self.last_page_text(turn)
 		parts = (
 			self.open_page_text(turn),
+			self.moved_text(turn),
 			self.selection_text(),
 			self.changed_text(turn),
 			self.tree_text(turn),
@@ -136,7 +145,7 @@ class PageContext(ContextProvider):
 
 	def last_page_text(self, turn: "AgentRunner") -> str:
 		"""A dashboard turn starts with no page, and a follow-up most often means the last ones."""
-		pages = AISession.last_working_pages(turn.session_id)
+		pages = AISession.latest_reply_metadata(turn.session_id).get("workingPages") or []
 		if not pages:
 			return ""
 		names = ", ".join(f"'{page['title']}' ({page['route']})" for page in pages)
@@ -144,6 +153,14 @@ class PageContext(ContextProvider):
 			f" Last turn you worked on {names}. To go on, open one with "
 			f"open_workspace('builder/page', '{pages[0]['page_id']}')."
 		)
+
+	def moved_text(self, turn: "AgentRunner") -> str:
+		"""On the page open in the editor, when the chat's last turn worked on another page."""
+		worked = list(AISession.latest_reply_metadata(turn.session_id).get("pageMarks") or {})
+		if not worked or self.page_id in worked or self.workspace.off_screen:
+			return ""
+		titles = ", ".join(f"'{page_row(page_id)['title']}'" for page_id in worked)
+		return PAGE_MOVED.format(pages=f"the page{'s' if len(worked) > 1 else ''} {titles}")
 
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a

@@ -10,6 +10,7 @@ from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.agent.workspace import AgentWorkspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 
 
@@ -43,28 +44,32 @@ def installed(*workspaces):
 
 class TestAgentContext(UnitTestCase):
 	def test_every_installed_workspace_tells_about_the_page_after_the_hooks(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("dashboard"))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("dashboard"))
+		)
 		with patch("frappe.get_hooks", side_effect=hooks), installed(AppWorkspace, AgentWorkspace):
 			self.assertEqual(
 				GuideContext("page-x").text(runner), "Instructions for page-x\n\nContext for page-x"
 			)
 
 	def test_the_turn_adds_the_apps_page_context_after_the_homes_context(self):
-		workspace = PageWorkspace(page_home("page-x"))
+		workspace = PageWorkspace(ScreenContext(page_home("page-x")))
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
 		provider = runner.context_providers[len(workspace.context_providers)]
 		with patch("frappe.get_hooks", side_effect=hooks):
 			self.assertEqual(provider.text(runner), "Instructions for page-x")
 
 	def test_a_turn_with_no_page_asks_only_the_hooks(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		with patch("frappe.get_hooks", side_effect=hooks), installed(AppWorkspace):
 			self.assertEqual(GuideContext().text(runner), "Instructions for None")
 
 	def test_every_apps_guide_is_in_the_system_prompt_at_every_home(self):
 		with installed(AppWorkspace, AgentWorkspace):
 			prompts = {
-				AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(home)).system_prompt
+				AgentRunner(
+					"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(home))
+				).system_prompt
 				for home in (page_home("page-x"), "dashboard")
 			}
 
@@ -87,7 +92,7 @@ class Fixed(ContextProvider):
 
 class TestContextProviders(UnitTestCase):
 	def test_the_context_joins_each_providers_text_in_order(self):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		runner.loop_model = "m"
 		runner.context_providers = (Fixed("first"), Fixed(""), Fixed("second"))
 
@@ -112,7 +117,7 @@ class TestHomePageNudge(IntegrationTestCase):
 			"Build my bakery's site",
 			model="m",
 			api_key="k",
-			workspace=PageWorkspace(page_home("page-x")),
+			workspace=PageWorkspace(ScreenContext(page_home("page-x"))),
 			tools=tools,
 		)
 		runner.workspace.tree = WorkingTree(root)

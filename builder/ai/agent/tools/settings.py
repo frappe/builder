@@ -123,12 +123,15 @@ def emit_refetch(ctx: "ToolContext", *resources: str) -> None:
 	canvas loads these once at editor start and would otherwise show stale state
 	until a manual refresh."""
 	# None when a card's Apply runs the tool, with no turn
-	if events := getattr(ctx, "events", None):
-		# after_commit: the client re-READS these rows, so the emit must not outrun
-		# the round's commit (AgentRunner.checkpoint).
-		events.emit("refetch", resources=list(resources), after_commit=True)
-		if getattr(ctx.workspace, "off_screen", False):
-			ctx.workspace.emit_to_canvas(ctx, "refetch", resources=list(resources), after_commit=True)
+	if not (events := getattr(ctx, "events", None)):
+		return
+	# after_commit: the client re-READS these rows, so the emit must not outrun
+	# the round's commit (AgentRunner.checkpoint).
+	if "variables" in resources:
+		# the site's tokens: every chat panel of the user reloads them
+		events.emit("refetch", resources=["variables"], after_commit=True)
+	if page_resources := [resource for resource in resources if resource != "variables"]:
+		ctx.workspace.emit_to_canvas(ctx, "refetch", resources=page_resources, after_commit=True)
 
 
 def clean_variable_id(raw: str) -> str:

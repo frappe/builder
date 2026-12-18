@@ -23,8 +23,8 @@ from builder.ai.documents import TurnDocuments
 from builder.ai.llm import Effort, resolve_api_key, settings_api_key
 from builder.ai.models import GatewayListing, ModelRegistry, fetch_credits
 from builder.ai.presets import get_credits_url, get_site_ai_key
-from builder.ai.screen import save_screen
-from builder.ai.session import AISession, page_home, page_of
+from builder.ai.screen import ScreenContext
+from builder.ai.session import AISession, page_home
 from builder.utils import has_page_write
 
 logger = frappe.logger("builder.ai.api")
@@ -35,28 +35,28 @@ logger.setLevel(logging.INFO)
 @has_page_write()
 def run(
 	prompt: str,
-	home: str,
+	screen_context: dict,
 	model: str | None = None,
 	session_id: str | None = None,
 	images: list | None = None,
 	display_text: str | None = None,
 	effort: str | None = None,
-	screen_context: dict | None = None,
 	documents: list | None = None,
 	attached_blocks: list | None = None,
 ):
-	"""Single entry point: run the agent for one user turn of the chat at `home`, such as
-	"page:<id>" in the editor, "dashboard" or a plugin's home. `screen_context` is what the user's
-	screen shows (builder.ai.screen), in the keys its screen takes. `attached_blocks` are the blocks of the
-	open page the user attached to this message, which it is about.
+	"""Single entry point: run the agent for one user turn of a chat. `screen_context` is the user's
+	screen as they sent it (builder.ai.screen.ScreenContext): its home, and what it shows in the keys
+	its screen takes. `attached_blocks` are the blocks of the open page the user attached to this
+	message, which it is about.
 
 	The server edits the page authoritatively from draft_blocks and mirrors the
 	accepted ops to the canvas.
 	"""
-	logger.info(f"run: home={home}, model={model}, session_id={session_id}")
+	screen = ScreenContext.from_dict(screen_context)
+	logger.info(f"run: home={screen.home}, model={model}, session_id={session_id}")
 	# refuses a home Bob does not have, and keys its screen does not take
-	save_screen(home, screen_context or {})
-	page_id = page_of(home)
+	screen.save()
+	page_id = screen.page_id
 
 	attached = TurnImages.from_request(images)
 	thinking = Effort(effort)
@@ -90,17 +90,14 @@ def run(
 	docs.save()
 
 	if not session_id:
-		session_id = AISession.create({"home": home}, model).name
+		session_id = AISession.create(model).name
 
 	if session_id:
 		session = AISession.get(session_id)
-		session.move_to(home)
-		# each message keeps the page it was sent from, since a chat goes on across pages
-		msg_meta: dict = {}
+		# each message keeps where it was sent from, since a chat goes on from anywhere
+		msg_meta: dict = {"screen_context": screen.as_dict()}
 		if page_id:
 			msg_meta["page"] = page_row(page_id)
-		if screen_context:
-			msg_meta["screen_context"] = screen_context
 		# the chat tells a message by it from one sent while these blocks were in the screen context
 		msg_meta["attached_blocks"] = attached_blocks or []
 		if thinking.level:
@@ -126,8 +123,7 @@ def run(
 		prompt=prompt,
 		model=resolved_model,
 		user=frappe.session.user,
-		home=home,
-		screen_context=screen_context,
+		screen_context=screen.as_dict(),
 		# only the editor attaches blocks, and only a page's workspace takes them
 		**({"workspace_args": {"attached_blocks": attached_blocks}} if attached_blocks else {}),
 		session_id=session_id,
@@ -258,11 +254,11 @@ def queue_page_build(session_id: str, builds: list[dict], user: str | None = Non
 
 
 def continue_session(session_id: str, prompt: str, workspace_args: dict | None = None, **job) -> bool:
-	"""Queue a turn the server starts itself, on the session's model and effort. The
-	chat stays at its home. `workspace_args` go to the home's workspace, such as the page
+	"""Queue a turn the server starts itself, on the session's model and effort, on the screen
+	context of the user's latest message. `workspace_args` go to the turn's workspace, such as the page
 	a build turn builds."""
 	try:
-		home, model = frappe.db.get_value(AISession.DOCTYPE, session_id, ["home", "selected_model"])
+		model = frappe.db.get_value(AISession.DOCTYPE, session_id, "selected_model")
 		resolved_model = ModelRegistry.get_default(model or "openrouter")
 		# A job that can't find its key fails out of sight, so check before queueing it.
 		resolve_api_key(resolved_model)
@@ -277,8 +273,8 @@ def continue_session(session_id: str, prompt: str, workspace_args: dict | None =
 			prompt=prompt,
 			model=resolved_model,
 			user=job.pop("user", None) or frappe.session.user,
-			home=home,
-			screen_context=turn.get("screen_context"),
+			# a chat with no message yet resumes on the dashboard
+			screen_context=turn.get("screen_context") or {"home": "dashboard"},
 			workspace_args=workspace_args,
 			session_id=session_id,
 			effort=thinking.level,
@@ -330,9 +326,8 @@ def cancel(session_id: str):
 	# (the run crashed, timed out, or never started), tell the panel directly —
 	# otherwise "Cancelling…" spins forever.
 	if not locks.held(locks.session_key(session_id)):
-		channel = frappe.db.get_value(AISession.DOCTYPE, session_id, "home")
 		frappe.publish_realtime(
-			f"{EVENT_PREFIX}_error_{channel}",
+			f"{EVENT_PREFIX}_error",
 			{"session_id": session_id, "message": "That run is no longer active."},
 			user=frappe.session.user,
 		)
@@ -599,24 +594,19 @@ def finish_codex_login(redirect_url: str):
 
 @frappe.whitelist()
 @has_page_write()
-def get_ai_session(home: str, model: str | None = None, session_id: str | None = None):
-	"""With `session_id` this loads that chat, from any home: chats are global. Without
-	it, the most recently used chat that lives at the home. Reading never creates a
-	session: a home with no chat gets a blank one, and `run` creates the session with the
-	chat's first message."""
-	page_id = page_of(home)
-	if page_id and not frappe.db.exists("Builder Page", page_id):
-		return blank_session(home, model)
-
+def get_ai_session(model: str | None = None, session_id: str | None = None):
+	"""With `session_id` this loads that chat. Without it, the user's most recently used chat:
+	chats are global, and the panel opens the last one wherever the user is. Reading never
+	creates a session: with no chat this gives a blank one, and `run` creates the session with
+	the chat's first message."""
 	if not (session_id and AISession.can_open(session_id)):
-		session_id = AISession.last_used({"home": home, "session_user": frappe.session.user})
+		session_id = AISession.last_used({"session_user": frappe.session.user})
 	if not session_id:
-		return blank_session(home, model)
+		return blank_session(model)
 	session = AISession.get(session_id)
 	is_running = AISession.is_session_running(session.name)
 	return {
 		"session_id": session.name,
-		"home": session.home,
 		"selected_model": session.selected_model,
 		"last_task_type": session.last_task_type,
 		"messages": session.get_messages(),
@@ -626,10 +616,9 @@ def get_ai_session(home: str, model: str | None = None, session_id: str | None =
 	}
 
 
-def blank_session(home: str, model: str | None) -> dict:
+def blank_session(model: str | None) -> dict:
 	return {
 		"session_id": "",
-		"home": home,
 		"selected_model": model or "",
 		"last_task_type": None,
 		"messages": [],
@@ -641,7 +630,7 @@ def blank_session(home: str, model: str | None) -> dict:
 @frappe.whitelist()
 @has_page_write()
 def list_ai_sessions(limit: int = 20):
-	"""The current user's chats, from every home. Powers the session switcher."""
+	"""The current user's chats. Powers the session switcher."""
 	rows = frappe.get_all(
 		AISession.DOCTYPE,
 		filters={"session_user": frappe.session.user, "status": "Active"},

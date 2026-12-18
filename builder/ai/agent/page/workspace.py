@@ -11,12 +11,12 @@ from builder.ai.agent.page.summary import describe_changes
 from builder.ai.agent.page.working_page import WorkingPage
 from builder.ai.agent.page_changes import PageChanges, page_row
 from builder.ai.agent.tree import WorkingTree
-from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked, get_screen_workspace
-from builder.ai.session import page_of
+from builder.ai.agent.workspace import AgentWorkspace, Card, TurnBlocked
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
 	from builder.ai.agent.registry import ToolContext
+	from builder.ai.screen import ScreenContext
 
 
 HELD_CARD = (
@@ -46,28 +46,21 @@ class PageWorkspace(AgentWorkspace):
 		"first, or propose a new page with create_page."
 	)
 
-	@classmethod
-	def get_screen_keys(cls, home: str) -> tuple[str, ...]:
-		"""The editor's keys, then those of the app whose plugin shows the screen at the home."""
-		app = get_screen_workspace(home)
-		return (*cls.screen_keys, *(app.screen_keys if app else ()))
-
 	def __init__(
 		self,
-		home: str,
-		screen_context: dict | None = None,
+		screen_context: "ScreenContext",
 		page_id: str | None = None,
 		next_builds: list[dict] | None = None,
 		attached_blocks: list[dict] | None = None,
 	):
-		super().__init__(home, screen_context)
-		# The app whose plugin shows the screen at this home, which tells it in words.
-		self.screen_app = get_screen_workspace(home)
+		super().__init__(screen_context)
+		# The app whose plugin shows the screen, which tells it in words.
+		self.screen_app = screen_context.app
 		# The blocks the user attached to the message, which it is about.
 		self.attached_block_ids: list[str] = [block["id"] for block in attached_blocks or []]
 		# The editor's part of the screen, which the page context tells in its own words.
-		self.selected_blocks: list[dict] = self.screen_context.get("selected_blocks") or []
-		theme = self.screen_context.get("canvas_theme")
+		self.selected_blocks: list[dict] = screen_context.values.get("selected_blocks") or []
+		theme = screen_context.values.get("canvas_theme")
 		self.canvas_theme = theme if theme in ("light", "dark") else None
 		# Style sets the model was shown this turn ($s1 on the open page, $a1… on
 		# references), so an edit script can spread them by name.
@@ -90,7 +83,7 @@ class PageWorkspace(AgentWorkspace):
 		self.publish_failures: list[str] = []
 		# The page open in the user's editor, or None for a chat at another home. The turn
 		# starts on it, unless it builds a page the user approved.
-		self.open_page_id = page_of(home)
+		self.open_page_id = screen_context.page_id
 		first_page = page_id or self.open_page_id
 		# The page an off-screen turn builds: every event names it, so the chat can show the
 		# whole turn as one line about that page.
@@ -153,7 +146,7 @@ class PageWorkspace(AgentWorkspace):
 
 		if not self.screen_app:
 			return (PageContext(self),)
-		return (AppScreenContext(self.screen_app, self.screen_context), PageContext(self))
+		return (AppScreenContext(self.screen_app, self.screen_context.values), PageContext(self))
 
 	@property
 	def event_tags(self) -> dict:
