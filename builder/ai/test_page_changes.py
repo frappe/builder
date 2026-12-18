@@ -12,10 +12,12 @@ from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
 from builder.ai.agent.tools.blocks import hold_other_page_edit
+from builder.ai.agent.tools.data import DataScriptTrial
 from builder.ai.agent.tools.settings import emit_refetch
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession, page_home
+from builder.builder.doctype.builder_page.builder_page import BuilderPage
 
 
 def make_page(title: str, route: str, children: list, folder: str = "") -> str:
@@ -168,6 +170,80 @@ class TestPageChanges(IntegrationTestCase):
 			(page.page_title, page.route, page.project_folder), ("Careers", "mp-careers", folder)
 		)
 		self.assertEqual((results[0]["status"], results[0]["brief"]), ("created", "Open roles"))
+
+	def test_another_pages_settings_wait_for_the_ok_then_apply(self):
+		changes = PageChanges()
+
+		content, lines = changes.set_fields(self.other, {"page_title": "Our story", "meta_description": "Who"})
+
+		self.assertIn("NOT APPLIED YET", content)
+		self.assertEqual(lines, ["Set the title to “Our story”", "Set the meta description"])
+		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "About")
+
+		_, results = apply_page_changes(changes.payload())
+
+		self.assertEqual(results[0]["status"], "changed")
+		self.assertEqual(
+			frappe.db.get_value("Builder Page", self.other, ["page_title", "meta_description"]),
+			("Our story", "Who"),
+		)
+
+	def test_one_row_carries_a_pages_block_edits_and_settings(self):
+		changes = PageChanges()
+		changes.edit(self.other, '@abouthead1 "Our story"', {})
+		changes.set_fields(self.other, {"page_title": "Draft"})
+		changes.set_fields(self.other, {"page_title": "Our story"})
+
+		row = changes.payload()["pages"][0]
+		self.assertEqual(row["changes"], ["Change “About us” to “Our story”", "Set the title to “Our story”"])
+
+		apply_page_changes(changes.payload())
+
+		self.assertEqual(texts(self.other)["abouthead1"], "Our story")
+		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "Our story")
+
+	def test_a_route_taken_before_the_ok_leaves_the_pages_settings_alone(self):
+		changes = PageChanges()
+		changes.set_fields(self.other, {"route": "mp-story", "page_title": "Story"})
+		make_page("Story", "mp-story", [])
+
+		_, results = apply_page_changes(changes.payload())
+
+		self.assertEqual(results[0]["status"], "failed")
+		self.assertIn("/mp-story was taken meanwhile", results[0]["detail"])
+		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "About")
+
+	def test_a_page_with_no_blocks_takes_a_data_script(self):
+		empty = frappe.get_doc({"doctype": "Builder Page", "page_title": "Empty", "route": "mp-empty"}).insert()
+		changes = PageChanges()
+		changes.set_fields(empty.name, {"page_data_script": "data.title = 'Hello'"})
+
+		_, results = apply_page_changes(changes.payload())
+
+		self.assertEqual(results[0]["status"], "changed")
+		self.assertEqual(
+			frappe.db.get_value("Builder Page", empty.name, "page_data_script"), "data.title = 'Hello'"
+		)
+
+	def test_a_data_script_is_tried_as_the_editor_asks_for_page_data(self):
+		asked = []
+		frappe.form_dict.method = "run_doc_method"
+		self.addCleanup(frappe.form_dict.pop, "method", None)
+
+		with patch.object(BuilderPage, "get_app_page_data", lambda page: asked.append(frappe.form_dict.method) or {}):
+			DataScriptTrial(self.other, "data.title = 'x'")
+
+		self.assertEqual(asked, ["get_page_data"])
+		self.assertEqual(frappe.form_dict.method, "run_doc_method")
+
+	def test_a_data_scripts_title_is_the_share_title(self):
+		page = frappe.get_doc("Builder Page", self.other)
+		context = frappe._dict()
+
+		page.set_meta_tags(context, {"title": "Trek in the Sahyadris"})
+
+		self.assertEqual(context.metatags["title"], "Trek in the Sahyadris")
+		self.assertEqual(context.metatags["description"], "Trek in the Sahyadris")
 
 	def test_a_route_taken_before_the_ok_fails_only_that_page(self):
 		changes = PageChanges()
@@ -375,6 +451,37 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.assertEqual(card["metadata"]["results"][0]["status"], "changed")
 		self.assertEqual(outcome["metadata"]["card"], card["id"])
 		self.assertEqual(frappe.db.get_value("Builder AI Message", card["id"], "status"), "action_applied")
+
+	def test_another_pages_settings_and_data_script_wait_on_the_card(self):
+		self.run_turn(
+			[("read_skill", {"name": "forms-and-data"})],
+			[
+				("set_page_settings", {"page": self.other, "page_title": "Our story"}),
+				("write_page_data_script", {"page": self.other, "script": "data.title = 'Our story'"}),
+			],
+			"Prepared both for About; apply them below.",
+		)
+
+		page = frappe.db.get_value("Builder Page", self.other, ["page_title", "page_data_script"], as_dict=True)
+		self.assertEqual((page.page_title, page.page_data_script), ("About", None))
+		card = self.messages()[-1]
+		self.assertEqual(
+			card["metadata"]["payload"]["pages"][0]["fields"],
+			{"page_title": "Our story", "page_data_script": "data.title = 'Our story'"},
+		)
+		self.assertIn("Set the title to “Our story”; Set the data script", card["content"])
+
+		with patch("frappe.enqueue"):
+			confirm_pending_settings(card["id"], "apply")
+
+		page = frappe.db.get_value("Builder Page", self.other, ["page_title", "page_data_script"], as_dict=True)
+		self.assertEqual((page.page_title, page.page_data_script), ("Our story", "data.title = 'Our story'"))
+
+	def test_the_open_pages_settings_still_apply_at_once(self):
+		self.run_turn([("set_page_settings", {"page_title": "Start"})], "Done.")
+
+		self.assertEqual(frappe.db.get_value("Builder Page", self.open_page, "page_title"), "Start")
+		self.assertNotEqual(self.messages()[-1]["metadata"].get("kind"), "page_changes")
 
 	def test_skipping_the_card_changes_nothing_and_starts_no_turn(self):
 		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
