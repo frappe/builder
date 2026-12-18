@@ -38,7 +38,7 @@ export class ChatScroll {
 
 	/** The panel shows again: at the latest if the reader was following, else where
 	 * they left off. lastTop still holds it, as detaching fires no scroll event. */
-	private restore = () => {
+	restore = () => {
 		this.pending = false;
 		if (this.following) return this.schedule();
 		const el = this.container.value;

@@ -1,8 +1,8 @@
 <template>
 	<div class="flex h-full min-h-full flex-col bg-surface-base">
-		<!-- fixed height, so a title arriving later doesn't push the chat down -->
-		<div class="flex h-14 shrink-0 items-center justify-between border-b border-outline-gray-1 px-3">
-			<div class="flex min-w-0 flex-col gap-1">
+		<!-- fixed at the toolbars' height: their dividers meet, and a late title doesn't push the chat down -->
+		<div class="flex h-12 shrink-0 items-center justify-between border-b border-outline-gray-1 px-3">
+			<div class="flex min-w-0 flex-col gap-0.5">
 				<div class="text-sm font-semibold text-ink-gray-9">Bob AI</div>
 				<div v-if="isSubmitting || currentSessionTitle" class="truncate text-p-xs leading-4 text-ink-gray-5">
 					{{ isSubmitting ? currentActivity : currentSessionTitle }}
@@ -17,14 +17,28 @@
 						tooltip="New chat"
 						:disabled="isSubmitting"
 						@click="newSession" />
-					<Dropdown v-if="sessionOptions.length" :options="sessionOptions" :offset="6">
-						<Button
-							variant="ghost"
-							size="sm"
-							icon="lucide-history"
-							tooltip="Your chats"
-							:disabled="isSubmitting" />
-					</Dropdown>
+					<Combobox
+						v-if="sessions.length"
+						trigger="button"
+						align="end"
+						placeholder="Search chats"
+						emptyText="No chats"
+						:modelValue="sessionId || null"
+						:options="sessionOptions"
+						:disabled="isSubmitting"
+						@update:modelValue="(id) => id && switchSession(String(id))">
+						<template #search-prefix>
+							<span class="lucide-search size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
+						</template>
+						<template #trigger>
+							<Button
+								variant="ghost"
+								size="sm"
+								icon="lucide-history"
+								tooltip="Your chats"
+								:disabled="isSubmitting" />
+						</template>
+					</Combobox>
 				</template>
 				<!-- the host's own buttons, such as Close -->
 				<slot name="actions" />
@@ -572,55 +586,53 @@ import { caretAtEdge, usePromptHistory } from "@/components/ai/promptHistory";
 import { providersLevel } from "@/components/ai/commands/providers";
 import { type BobContext, creditsLabel, creditsTheme, money } from "@/components/ai/commands/shared";
 import AIUISpec from "@/components/ai/AIUISpec.vue";
+import { dashboardItems } from "@/components/DashboardItems";
 import BobOrb from "@/components/ai/BobOrb.vue";
 import { AIChatController } from "@/components/AIChatController";
 import { useAIStatePoll } from "@/composables/useAIStatePoll";
 import AIDebugPanel from "@/components/AIDebugPanel.vue";
-import Dialog from "@/components/Controls/Dialog.vue";
 import SparklesIcon from "@/components/Icons/Sparkles.vue";
 import { cardAnswers } from "@/components/ai/cardAnswers";
 import { linkParts, renderMarkdown } from "@/components/ai/markdown";
 import { pageBuilds } from "@/components/ai/pageChanges";
 import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
-import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
-import { chatHome } from "@/utils/sharedScreen";
-import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
+// not Builder's wrapper: its route guard needs a view of the router, and the panel sits outside them
+import {
+	Badge,
+	Button,
+	Combobox,
+	Dialog,
+	KeyboardShortcut,
+	Textarea,
+	Tooltip,
+	useKeyboardShortcut,
+} from "frappe-ui";
 import { onClickOutside } from "@vueuse/core";
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 
 type Suggestion = { label: string; prompt: string };
 
 const props = defineProps<{
-	/** On the page open in the editor. Only the editor's Chat tab sets it: two panels would both edit the canvas. */
-	onPage?: boolean;
-	/** What an empty chat offers. The label shows, and a click puts the prompt in the composer. */
-	suggestions?: Suggestion[];
-	placeholder?: string;
-	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
-	home?: string;
+	/** On screen: the panel stays mounted while it is closed, so a running turn goes on. */
+	isOpen: boolean;
 }>();
 
-// the plugin whose view shows the panel, from the registry that rendered the view
-const plugin = inject(PLUGIN_KEY, null);
-if (!props.onPage && !plugin)
-	console.warn(
-		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
-	);
-const panelHome = () => chatHome(plugin, props.home);
-
-const chat = new AIChatController(props.onPage, panelHome);
+// the one chat panel: its turns run at the screen the user is on
+const chat = new AIChatController();
+const { onPage } = chat;
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, queuedNotes, sentPrompts } = chat;
 const { isEditingPage } = chat;
 const { selectedModelUnusable } = chat;
+const { revertTurn, selectOption } = chat;
 const { progressMessage } = chat;
 const currentActivity = computed(() => progressMessage.value || "Thinking…");
-const { revertTurn, selectOption } = chat;
 const { sessions, sessionId, switchSession, newSession, deleteSession, isLoadingSession } = chat;
 
 const currentSessionTitle = computed(() => {
@@ -630,41 +642,17 @@ const currentSessionTitle = computed(() => {
 	return current?.title || "New chat";
 });
 
-/** VS Code-style session switcher: this page's chats (current one checked),
- * plus delete for the current chat. Titles are first prompts, so cap them —
- * the dropdown sizes to its longest label and would sprawl across the canvas. */
-const truncateTitle = (title: string, max = 44) =>
-	title.length > max ? title.slice(0, max - 1).trimEnd() + "…" : title;
-
-const sessionOptions = computed(() => {
-	if (!sessions.value.length) return [];
-	// Delete sits in its own group so it reads as an action on the current chat
-	// rather than a fifth chat to switch to — frappe-ui draws the divider.
-	return [
-		{
-			group: "Chats",
-			hideLabel: true,
-			options: sessions.value.map((s) => ({
-				label: truncateTitle(s.title || "New chat"),
-				icon: s.name === sessionId.value ? "lucide-check" : "lucide-message-circle",
-				onClick: () => switchSession(s.name),
-			})),
-		},
-		{
-			group: "Manage",
-			hideLabel: true,
-			// theme belongs on the item — a group-level one isn't inherited.
-			options: [
-				{
-					label: "Delete current chat",
-					icon: "lucide-trash-2",
-					theme: "red",
-					onClick: deleteSession,
-				},
-			],
-		},
-	];
-});
+const sessionOptions = computed(() => [
+	...sessions.value.map((s) => ({ label: s.title || "New chat", value: s.name })),
+	{
+		type: "custom" as const,
+		key: "delete",
+		label: "Delete this chat",
+		icon: "lucide-trash-2",
+		condition: ({ query }: { query: string }) => !!sessionId.value && !query,
+		onClick: deleteSession,
+	},
+]);
 const { selectBlockById, openScriptByName } = chat;
 const { attachedBlocks, attachableBlocks } = chat;
 const { isDragging, isVisionModel } = chat;
@@ -909,12 +897,15 @@ function sample3(pool: Suggestion[]): Suggestion[] {
 // Picked once per mount (a computed would reshuffle on every reactive read).
 const buildPicks = sample3(BUILD_POOL);
 const editPicks = sample3(EDIT_POOL);
+const route = useRoute();
 const promptSuggestions = computed(() => {
-	if (props.suggestions || !props.onPage) return props.suggestions ?? [];
-	return pageHasContent.value ? editPicks : buildPicks;
+	if (onPage.value) return pageHasContent.value ? editPicks : buildPicks;
+	if (!route.params.item) return buildPicks;
+	const item = dashboardItems.visible.value.find(({ name }) => name === route.params.item);
+	return item?.suggestions?.slice(0, 3) ?? [];
 });
 const emptyTitle = computed(() => {
-	if (!props.onPage) return "What should we do?";
+	if (!onPage.value) return "What should we do?";
 	return pageHasContent.value ? "What should we change?" : "Tell me what you're building";
 });
 const promptInput = ref<InstanceType<typeof Textarea> | null>(null);
@@ -940,7 +931,7 @@ const cardPlugins = (message: ChatMessage): string[] =>
 watch(
 	() => builderStore.aiPromptDraft,
 	(draft) => {
-		if (draft === null || !props.onPage) return;
+		if (draft === null) return;
 		builderStore.aiPromptDraft = null;
 		prompt.value = draft;
 		nextTick(() => promptInput.value?.focus());
@@ -990,8 +981,7 @@ function formatDuration(ms: number): string {
 	return mins % 60 ? `${hrs}h ${mins % 60}m` : `${hrs}h`;
 }
 
-// the Chat tab stays mounted behind the editor's other tabs; any other host unmounts the panel
-const isOpen = () => !props.onPage || builderStore.leftPanelActiveTab === "Chat";
+const isOpen = () => props.isOpen;
 
 // --- "/" commands ----------------------------------------------------------
 const menu = useCommandMenu(prompt);
@@ -1024,8 +1014,7 @@ const composerPlaceholder = computed(() => {
 	if (menuLevel.value && !menuLevel.value.input) return "Type to filter";
 	if (isSubmitting.value && queuedNotes.value.length) return "Press ↑ to edit what Bob hasn't read";
 	if (isSubmitting.value) return "Tell Bob something while it works";
-	if (props.placeholder) return props.placeholder;
-	if (!props.onPage) return "Ask Bob, or type / for commands";
+	if (!onPage.value) return "Ask Bob, or type / for commands";
 	return "Ask to create or edit this page, or type / for commands";
 });
 
@@ -1093,13 +1082,13 @@ onMounted(() => {
 });
 useAIStatePoll(isOpen, builderStore);
 
-// the chat usually loads behind the closed tab, where the scroll can't land
+// the chat usually loads behind the closed panel, where the scroll can't land
 watch(
-	() => builderStore.leftPanelActiveTab,
-	(tab) => {
-		if (tab === "Chat") chat.scroll.flushPending();
-	},
+	() => props.isOpen,
+	(shown) => shown && chat.scroll.flushPending(),
 );
+// a move between the dashboard and the editor's left panel resets the scroll to the top
+watch(onPage, chat.scroll.restore, { flush: "post" });
 
 onUnmounted(() => chat.unmount());
 
