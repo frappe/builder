@@ -327,6 +327,18 @@ watch(
 	},
 );
 
+// A link to the page already on the canvas, such as Bob's show_screen with ?slug=, only changes the
+// query: preview the page with its values, as a fresh load of that link does.
+watch(
+	() => route.query,
+	(query) => {
+		const pageId = route.params.pageId;
+		if (route.name !== "builder" || pageId !== pageStore.selectedPage || !Object.keys(query).length) return;
+		pageStore.loadRouteVariables(pageId as string, query);
+		pageStore.setPageData(pageStore.activePage as BuilderPage);
+	},
+);
+
 watch(
 	route,
 	(to, from) => {
