@@ -127,7 +127,7 @@ class TestPluginWorkspace(IntegrationTestCase):
 
 		self.assertEqual({runner.system_prompt for runner in runners}, {runners[0].system_prompt})
 		self.assertEqual(schemas[1:], schemas[:1] * 2)
-		self.assertTrue({"edit_page", "query_records", "work_on_page"} <= set(runners[0].tools.names()))
+		self.assertTrue({"edit_page", "query_records", "open_workspace"} <= set(runners[0].tools.names()))
 
 	def test_a_turn_runs_at_a_plugin_home(self):
 		session_id = AISession.create({"home": PLUGIN}).name

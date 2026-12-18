@@ -1,13 +1,11 @@
-"""Pages beyond the one a turn starts on.
+"""Pages beyond the one a turn starts on, and the workspaces a turn opens.
 
 Bob only proposes a new page: it is created when the user confirms the card at the end of
-the turn (agent/page_changes.py), and built the turn after. A dashboard chat, which starts
-with no page, can take an existing one to work on.
+the turn (agent/page_changes.py), and built the turn after. Bob opens an existing page, or an
+app's workspace, with open_workspace.
 """
 
 from typing import TYPE_CHECKING
-
-import frappe
 
 from builder.ai.agent.registry import Tool
 
@@ -58,38 +56,46 @@ create_page = Tool(
 )
 
 
-def run_work_on_page(ctx: "ToolContext", args: dict) -> str:
-	from builder.ai.agent.tools.query import resolve_page_reference
-
-	page_id, why = resolve_page_reference(str(args.get("page") or ""))
-	if not page_id:
-		return f"FAILED: {why}."
-	if not frappe.has_permission("Builder Page", "write", doc=page_id):
-		return "FAILED: this user cannot edit that page. Tell them, and do what you can without it."
-	return ctx.workspace.take(ctx, page_id)
+def run_open_workspace(ctx: "ToolContext", args: dict) -> str:
+	return ctx.open_workspace(str(args.get("workspace") or "").strip(), args.get("target"))
 
 
-work_on_page = Tool(
-	name="work_on_page",
+def describe_open_workspace(ctx, args: dict) -> tuple[str, str] | None:
+	if args.get("workspace") == "builder/page" and (target := args.get("target")):
+		return f"Opening the page {target}", f"Opened the page {target}"
+	if workspace := args.get("workspace"):
+		return f"Opening {workspace}", f"Opened {workspace}"
+	return None
+
+
+open_workspace = Tool(
+	name="open_workspace",
 	side="server",
-	handler=run_work_on_page,
-	label=("Opening a page to work on", "Opened a page to work on"),
+	handler=run_open_workspace,
+	describe=describe_open_workspace,
+	label=("Opening a workspace", "Opened a workspace"),
 	description=(
-		"Make an existing page this turn's working page, as if it were open in the editor. Every "
-		"page tool then works on it: edit_page, generate_page for an empty page, page scripts, page "
-		"settings, the page data script and preview_page. Its outline comes back. Edits apply at "
-		"once, and the user can revert the turn. A turn works on one page."
+		"Open a workspace for the rest of this turn. A tool that works in a workspace runs only "
+		"while it is open. 'builder/page' opens an existing page of this site to work on, as if it were "
+		"open in the editor, and its outline comes back: edit_page, generate_page for an empty page "
+		"and the page scripts then work on it. Edits apply at once, and the user can revert the turn. "
+		"Open several pages to change several: each page tool then takes `page` to name one. The "
+		"installed apps' sections of your instructions name their workspaces and what to open in them."
 	),
 	parameters={
 		"type": "object",
 		"properties": {
-			"page": {
+			"workspace": {
 				"type": "string",
-				"description": "The page's id, route, title, or a URL of it on this site.",
+				"description": "'builder/page', or '<app>/<workspace>' as an installed app's section names it.",
+			},
+			"target": {
+				"type": "string",
+				"description": "What to open in it. For 'builder/page': the page's id, route, title, or a URL of it on this site.",
 			},
 		},
-		"required": ["page"],
+		"required": ["workspace"],
 	},
 )
 
-TOOLS = [create_page, work_on_page]
+TOOLS = [create_page, open_workspace]

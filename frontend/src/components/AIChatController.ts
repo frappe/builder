@@ -1049,21 +1049,22 @@ export class AIChatController {
 		toast.error(getErrorMessage(error, "Could not send the message"));
 	}
 
-	/** Revert an AI turn in ONE go: restore the page to the snapshot taken just before it
-	 * — blocks, page data AND client scripts (created ones get unlinked, edited ones
+	/** Revert an AI turn in ONE go: restore every page it changed to the snapshot taken just
+	 * before it — blocks, page data AND client scripts (created ones get unlinked, edited ones
 	 * reverted) — and rewind the conversation, removing this message and everything after.
-	 * The pre-turn snapshot is the single source of truth; there is no separate undo. */
+	 * The pre-turn snapshots are the single source of truth; there is no separate undo. */
 	revertTurn = async (message: ChatMessage) => {
-		const snapshot: string | undefined = message.metadata?.revertSnapshot;
-		// a running turn is still writing the draft the snapshot would replace, and
+		const snapshots: Record<string, string> = message.metadata?.revertSnapshots || {};
+		// a running turn is still writing the drafts the snapshots would replace, and
 		// restoring reloads the page onto the active canvas, a component's while one is open
-		if (!snapshot || !this.sessionId.value || this.isSubmitting.value || !this.isEditingPage.value) return;
+		if (!Object.keys(snapshots).length || !this.sessionId.value || this.isSubmitting.value) return;
+		if (!this.isEditingPage.value) return;
 		// an edit auto-publish put out goes back out the same way
 		const live = Boolean(message.metadata?.autoPublished);
 		const confirmed = await confirm(
 			live
-				? "The page and the chat go back to before this message, and so does your live page."
-				: "The page and the chat go back to before this message.",
+				? "The pages and the chat go back to before this message, and so do your live pages."
+				: "The pages and the chat go back to before this message.",
 			"Revert this edit?",
 		);
 		if (!confirmed) return;
@@ -1071,18 +1072,13 @@ export class AIChatController {
 		await createResource({ url: "builder.ai.api.revert_to_message" })
 			.submit({ session_id: this.sessionId.value, message_id: message.id })
 			.catch(() => null);
-		// 2. Restore the page draft + scripts from the pre-turn snapshot. restore_snapshot
-		// re-applies blocks, page data and the client-script set/content, then re-fetches
-		// the page (which refreshes activePageScripts), so scripts revert in the same step.
-		// A dashboard chat has no canvas to reload, so its working page restores on the server.
-		if (this.onPage) await this.pageStore.restoreSnapshot(snapshot, "none", live);
-		else {
-			await webPages.runDocMethod.submit({
-				name: message.metadata?.pageId,
-				method: "restore_snapshot",
-				snapshot,
-				live,
-			});
+		// 2. Restore each page's draft + scripts from its pre-turn snapshot. restore_snapshot
+		// re-applies blocks, page data and the client-script set/content. The page on the
+		// canvas reloads through the store, which refreshes activePageScripts too. A page
+		// with no canvas here restores on the server.
+		for (const [pageId, snapshot] of Object.entries(snapshots)) {
+			if (pageId === this.pageId.value) await this.pageStore.restoreSnapshot(snapshot, "none", live);
+			else await webPages.runDocMethod.submit({ name: pageId, method: "restore_snapshot", snapshot, live });
 		}
 		// 3. Reload the (now truncated) chat — restoreSnapshot doesn't touch the session.
 		await this.loadSession();

@@ -5,15 +5,13 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from builder.ai import auto_publish, llm
-from builder.ai.agent.edits import EditScript
+from builder.ai import auto_publish, llm, locks
 from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import PageChanges, apply_page_changes
-from builder.ai.agent.tools.blocks import hold_other_page_edit
 from builder.ai.agent.tools.data import DataScriptTrial
-from builder.ai.agent.tools.settings import emit_refetch
+from builder.ai.agent.tools.settings import emit_refetch, set_page_settings
 from builder.ai.api import confirm_pending_settings
 from builder.ai.page_writer import load_page_root
 from builder.ai.session import AISession, page_home
@@ -82,77 +80,6 @@ class TestPageChanges(IntegrationTestCase):
 			"About", "mp-about", [heading("abouthead1", "About us"), heading("aboutfoot1", "© 2024")]
 		)
 
-	def test_an_edit_to_another_page_is_checked_but_not_saved(self):
-		changes = PageChanges()
-
-		content, lines = changes.edit(self.other, '@abouthead1 "Our story"', {})
-
-		self.assertIn("NOT APPLIED YET", content)
-		self.assertEqual(lines, ["Change “About us” to “Our story”"])
-		self.assertEqual(texts(self.other)["abouthead1"], "About us")
-		self.assertEqual(changes.tree_of(self.other).resolve("abouthead1")["innerHTML"], "Our story")
-
-	def test_a_bad_ref_comes_back_and_holds_nothing(self):
-		changes = PageChanges()
-
-		content, lines = changes.edit(self.other, '@nosuchblock "x"', {})
-
-		self.assertIn("FAILED", content)
-		self.assertEqual(lines, [])
-		self.assertFalse(changes)
-
-	def test_checking_an_edit_writes_nothing_even_when_a_tool_would(self):
-		def write_then_report(script, text):
-			frappe.db.set_value("Builder Page", self.open_page, "page_title", "Written while checking")
-			return "Applied 0 op(s).", []
-
-		with patch.object(EditScript, "run", write_then_report):
-			PageChanges().edit(self.other, "@abouthead1 {color:red}", {})
-
-		self.assertEqual(frappe.db.get_value("Builder Page", self.open_page, "page_title"), "Home")
-
-	def test_apply_lands_the_edit_on_the_page_as_it_is_now(self):
-		changes = PageChanges()
-		changes.edit(self.other, '@abouthead1 "Our story"', {})
-		root = load_page_root(self.other)
-		root["children"][1]["innerHTML"] = "© 2026"  # the user edited meanwhile
-		frappe.db.set_value("Builder Page", self.other, "draft_blocks", json.dumps([root]))
-
-		outcome, results = apply_page_changes(changes.payload())
-
-		self.assertEqual(texts(self.other), {"abouthead1": "Our story", "aboutfoot1": "© 2026"})
-		self.assertEqual(results[0]["status"], "changed")
-		self.assertIn("Changed “About” (/mp-about)", outcome)
-		self.assertTrue(
-			frappe.db.exists("Builder Snapshot", {"reference_name": self.other, "snapshot_type": "AI"})
-		)
-
-	def test_apply_leaves_a_page_alone_when_its_block_is_gone(self):
-		changes = PageChanges()
-		changes.edit(self.other, '@abouthead1 "Our story"', {})
-		root = load_page_root(self.other)
-		root["children"] = root["children"][1:]
-		frappe.db.set_value("Builder Page", self.other, "draft_blocks", json.dumps([root]))
-
-		outcome, results = apply_page_changes(changes.payload())
-
-		self.assertEqual(results[0]["status"], "failed")
-		self.assertIn("changed after I read it (a block it changes is gone)", results[0]["detail"])
-		self.assertIn("nothing was changed there", outcome)
-		self.assertEqual(texts(self.other), {"aboutfoot1": "© 2024"})
-
-	def test_blocks_added_while_checking_keep_their_ids_for_later_edits(self):
-		changes = PageChanges()
-		changes.edit(self.other, 'add @root\n  p "Fresh"', {})
-		added = changes.tree_of(self.other).root["children"][-1]["blockId"]
-		changes.edit(self.other, f"@{added} {{color:#123456}}", {})
-
-		apply_page_changes(changes.payload())
-
-		block = load_page_root(self.other)["children"][-1]
-		self.assertEqual((block["blockId"], block["innerHTML"]), (added, "Fresh"))
-		self.assertEqual(block["baseStyles"]["color"], "#123456")
-
 	def test_a_new_page_is_proposed_then_created_in_the_open_pages_folder(self):
 		folder = frappe.get_doc({"doctype": "Builder Project Folder", "folder_name": "MP Site"}).insert().name
 		changes = PageChanges(folder)
@@ -189,20 +116,6 @@ class TestPageChanges(IntegrationTestCase):
 			frappe.db.get_value("Builder Page", self.other, ["page_title", "meta_description"]),
 			("Our story", "Who"),
 		)
-
-	def test_one_row_carries_a_pages_block_edits_and_settings(self):
-		changes = PageChanges()
-		changes.edit(self.other, '@abouthead1 "Our story"', {})
-		changes.set_fields(self.other, {"page_title": "Draft"})
-		changes.set_fields(self.other, {"page_title": "Our story"})
-
-		row = changes.payload()["pages"][0]
-		self.assertEqual(row["changes"], ["Change “About us” to “Our story”", "Set the title to “Our story”"])
-
-		apply_page_changes(changes.payload())
-
-		self.assertEqual(texts(self.other)["abouthead1"], "Our story")
-		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "Our story")
 
 	def test_a_route_taken_before_the_ok_leaves_the_pages_settings_alone(self):
 		changes = PageChanges()
@@ -254,13 +167,21 @@ class TestPageChanges(IntegrationTestCase):
 	def test_a_route_taken_before_the_ok_fails_only_that_page(self):
 		changes = PageChanges()
 		changes.propose_page("Careers", "mp-jobs", "Open roles")
-		changes.edit(self.other, '@abouthead1 "Our story"', {})
+		changes.set_fields(self.other, {"page_title": "Our story"})
 		make_page("Jobs", "mp-jobs", [])
 
 		_, results = apply_page_changes(changes.payload())
 
 		self.assertEqual([r["status"] for r in results], ["failed", "changed"])
 		self.assertIn("taken meanwhile", results[0]["detail"])
+
+	def test_a_card_that_holds_block_edits_fails_them(self):
+		item = {"page_id": self.other, "ops": [{"tool_name": "remove_block", "args": {}}], "fields": {}}
+
+		_, results = apply_page_changes({"pages": [item], "new_pages": []})
+
+		self.assertEqual(results[0]["status"], "failed")
+		self.assertEqual(texts(self.other)["abouthead1"], "About us")
 
 
 class TestPageChangesInATurn(IntegrationTestCase):
@@ -300,42 +221,20 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 	def test_a_turn_ends_with_one_card_for_its_other_page_edits(self):
 		self.run_turn(
-			[("edit_other_page", {"page": f"mpt-about-{self.tag}", "ops": '@abouthead2 "Our story"'})],
-			"I've prepared the new heading for About; apply it below.",
+			[("set_page_settings", {"page": f"mpt-about-{self.tag}", "page_title": "Our story"})],
+			"I've prepared the new title for About; apply it below.",
 		)
 
-		self.assertEqual(texts(self.other)["abouthead2"], "About us")
+		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "About")
 		reply, card = self.messages()[-2:]
-		self.assertEqual(reply["content"], "I've prepared the new heading for About; apply it below.")
+		self.assertEqual(reply["content"], "I've prepared the new title for About; apply it below.")
 		self.assertEqual(
 			(card["metadata"]["status"], card["metadata"]["kind"]), ("pending_action", "page_changes")
 		)
 		self.assertEqual(card["metadata"]["payload"]["pages"][0]["page_id"], self.other)
-		self.assertIn(f"“About” (/mpt-about-{self.tag}): Change “About us” to “Our story”", card["content"])
-		steps = [
-			m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_other_page"
-		]
-		self.assertEqual(steps[0]["summary"], "Preparing changes to About")
-		self.assertEqual(steps[-1]["summary"], "Prepared for About: Change “About us” to “Our story”")
+		self.assertIn(f"“About” (/mpt-about-{self.tag}): Set the title to “Our story”", card["content"])
 		self.assertFalse([e for e, _ in self.events if e.startswith("ai_chat_tool_batch")])
-		self.assertNotIn("revertSnapshot", reply["metadata"])
-
-	def test_an_edit_to_another_page_that_changes_nothing_says_so(self):
-		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@nosuch "Our story"'})], "Ready.")
-
-		steps = [
-			m for e, m in self.events if e.startswith("ai_chat_step") and m.get("tool") == "edit_other_page"
-		]
-		self.assertEqual(steps[-1]["summary"], "No changes landed on About")
-		self.assertNotEqual(self.messages()[-1]["metadata"].get("kind"), "page_changes")
-
-	def test_an_edit_held_for_the_working_page_is_sent_back_to_edit_page(self):
-		self.run_turn([("edit_other_page", {"page": self.open_page, "ops": '@homehead2 "Hello"'})], "Done.")
-
-		self.assertEqual(texts(self.open_page)["homehead2"], "Welcome")
-		results = [m["content"] for m in self.model.messages if m["role"] == "tool"]
-		self.assertIn("Change it with edit_page", results[0])
-		self.assertNotIn("kind", self.messages()[-1]["metadata"])
+		self.assertNotIn("revertSnapshots", reply["metadata"])
 
 	def test_a_saved_draft_tells_open_views_of_the_page(self):
 		from builder.ai.page_writer import save_draft_blocks
@@ -357,20 +256,20 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.chat_in_dashboard()
 
 		self.run_dashboard_turn(
-			[("work_on_page", {"page": self.other})],
+			[("open_workspace", {"workspace": "builder/page", "target": self.other})],
 			[("edit_page", {"ops": '@abouthead2 "Our story"'})],
 			"Done.",
 		)
 
 		self.assertEqual(texts(self.other)["abouthead2"], "Our story")
 		reply = self.messages()[-1]["metadata"]
-		self.assertEqual((reply["workingPage"]["page_id"], reply["pageId"]), (self.other, self.other))
-		self.assertIn("revertSnapshot", reply)
+		self.assertEqual([page["page_id"] for page in reply["workingPages"]], [self.other])
+		self.assertEqual(list(reply["revertSnapshots"]), [self.other])
 		# the chat hears its events in the dashboard, and the page's editors hear the edits
 		channels = {event.rsplit("_", 1)[1] for event, _ in self.events if event.startswith("ai_chat_")}
 		self.assertEqual(channels, {"dashboard", page_home(self.other)})
 
-	def test_a_dashboard_turn_works_on_one_page(self):
+	def test_a_dashboard_turn_opens_several_pages_and_names_one_per_edit(self):
 		runner = AgentRunner(
 			"x",
 			"m",
@@ -378,29 +277,59 @@ class TestPageChangesInATurn(IntegrationTestCase):
 			workspace=PageWorkspace("dashboard"),
 			session_id=AISession.create({"home": "dashboard"}).name,
 		)
-		runner.workspace.open(runner)
-		self.addCleanup(lambda: runner.workspace.close(runner))
-		self.assertFalse(runner.workspace.is_open)
+		workspace = runner.workspace
+		workspace.open(runner)
+		self.addCleanup(lambda: workspace.close(runner))
+		self.assertFalse(workspace.is_open)
 
-		context = runner.workspace.take(runner.tool_context, self.other)
-		second = runner.workspace.take(runner.tool_context, self.open_page)
-
+		context = runner.open_workspace("builder/page", self.other)
 		self.assertIn(f"id {self.other}", context)
 		self.assertIn("outside the editor", context)
-		self.assertTrue(runner.workspace.is_open)
-		self.assertIn("FAILED", second)
-		runner.workspace.close(runner)
-		self.assertFalse(runner.workspace.is_open)
-		self.assertEqual(runner.workspace.page_id, self.other)
+		self.assertIsNone(workspace.select({}))
+		runner.open_workspace("builder/page", self.open_page)
 
-	def test_the_next_dashboard_turn_hears_of_the_last_working_page(self):
+		self.assertEqual(list(workspace.pages), [self.other, self.open_page])
+		self.assertIn("several pages are open", workspace.select({}))
+		self.assertIsNone(workspace.select({"page": self.other}))
+		self.assertEqual(workspace.page_id, self.other)
+		self.assertIn("FAILED", workspace.select({"page": "no-such-page"}))
+		workspace.close(runner)
+		self.assertFalse(workspace.is_open)
+
+	def test_a_turn_edits_two_pages_and_its_revert_covers_both(self):
+		self.run_turn(
+			[("open_workspace", {"workspace": "builder/page", "target": self.other})],
+			[("edit_page", {"ops": '@homehead2 "Hello"'})],
+			[
+				("edit_page", {"page": self.open_page, "ops": '@homehead2 "Hello"'}),
+				("edit_page", {"page": self.other, "ops": '@abouthead2 "Our story"'}),
+			],
+			"Done.",
+		)
+
+		results = [m["content"] for m in self.model.messages if m["role"] == "tool"]
+		self.assertIn("several pages are open", results[1])
+		self.assertEqual(texts(self.open_page)["homehead2"], "Hello")
+		self.assertEqual(texts(self.other)["abouthead2"], "Our story")
+		reply = self.messages()[-1]["metadata"]
+		self.assertEqual(set(reply["revertSnapshots"]), {self.open_page, self.other})
+		self.assertEqual(set(reply["pageMarks"]), {self.open_page, self.other})
+		self.assertNotIn("workingPages", reply)
+		# the turn freed both page locks
+		for page in (self.open_page, self.other):
+			self.assertTrue(token := locks.acquire(locks.page_key(page), 5))
+			locks.release(locks.page_key(page), token)
+
+	def test_the_next_dashboard_turn_hears_of_the_last_working_pages(self):
 		self.chat_in_dashboard()
-		self.run_dashboard_turn([("work_on_page", {"page": self.other})], "Read it.")
+		self.run_dashboard_turn(
+			[("open_workspace", {"workspace": "builder/page", "target": self.other})], "Read it."
+		)
 
 		runner = AgentRunner("x", "m", "k", workspace=PageWorkspace("dashboard"), session_id=self.session_id)
 		context = PageContext(runner.workspace).text(runner)
 
-		self.assertIn(f"work_on_page('{self.other}')", context)
+		self.assertIn(f"open_workspace('builder/page', '{self.other}')", context)
 
 	def test_a_page_approved_in_the_dashboard_builds_there(self):
 		self.chat_in_dashboard()
@@ -416,7 +345,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		)
 
 	def test_the_editors_changed_blocks_land_on_the_reply_not_the_card(self):
-		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
+		self.run_turn([("set_page_settings", {"page": self.other, "page_title": "Our story"})], "Ready.")
 
 		AISession.get(self.session_id).update_last_assistant_metadata({"affectedBlocks": [{"block_id": "x"}]})
 
@@ -426,7 +355,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 	def test_a_stopped_turn_says_its_held_edits_were_not_applied(self):
 		self.run_turn(
-			[("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], CancelledError()
+			[("set_page_settings", {"page": self.other, "page_title": "Our story"})], CancelledError()
 		)
 
 		last = self.messages()[-1]
@@ -437,7 +366,7 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		runner = AgentRunner(
 			"x", "m", "k", workspace=PageWorkspace(page_home(self.open_page)), session_id=self.session_id
 		)
-		hold_other_page_edit(runner.tool_context, {"page": self.other, "ops": '@abouthead2 "Our story"'})
+		set_page_settings(runner.tool_context, {"page": self.other, "page_title": "Our story"})
 
 		declined = runner.run_op({"tool_name": "present_ui", "args": {"text": "Which?"}})
 
@@ -446,13 +375,13 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.assertNotIn("present_ui", runner.tool_context.unavailable_tools)
 
 	def test_confirming_the_card_applies_it_and_lists_each_page(self):
-		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
+		self.run_turn([("set_page_settings", {"page": self.other, "page_title": "Our story"})], "Ready.")
 		card = self.messages()[-1]
 
 		with patch("frappe.enqueue") as enqueue:
 			result = confirm_pending_settings(card["id"], "apply")
 
-		self.assertEqual(texts(self.other)["abouthead2"], "Our story")
+		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "Our story")
 		self.assertFalse(result["resumed"])
 		enqueue.assert_not_called()
 		card, outcome = self.messages()[-2:]
@@ -496,14 +425,14 @@ class TestPageChangesInATurn(IntegrationTestCase):
 		self.assertNotEqual(self.messages()[-1]["metadata"].get("kind"), "page_changes")
 
 	def test_skipping_the_card_changes_nothing_and_starts_no_turn(self):
-		self.run_turn([("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})], "Ready.")
+		self.run_turn([("set_page_settings", {"page": self.other, "page_title": "Our story"})], "Ready.")
 
 		with patch("frappe.enqueue") as enqueue:
 			result = confirm_pending_settings(self.messages()[-1]["id"], "skip")
 
 		self.assertEqual((result["status"], result["resumed"]), ("skipped", False))
 		enqueue.assert_not_called()
-		self.assertEqual(texts(self.other)["abouthead2"], "About us")
+		self.assertEqual(frappe.db.get_value("Builder Page", self.other, "page_title"), "About")
 
 	def test_a_created_page_is_built_next_off_the_open_canvas(self):
 		self.run_turn(
@@ -618,8 +547,8 @@ class TestPageChangesInATurn(IntegrationTestCase):
 
 		with patch("builder.ai.api.queue_page_build") as queue:
 			self.run_turn(
-				[("edit_other_page", {"page": self.other, "ops": '@abouthead2 "Our story"'})],
-				"Built it, and the About heading waits for your OK.",
+				[("set_page_settings", {"page": self.other, "page_title": "Our story"})],
+				"Built it, and the About title waits for your OK.",
 				next_builds=builds,
 			)
 

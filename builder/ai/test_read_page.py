@@ -20,7 +20,7 @@ from builder.utils import Block
 def reader(page_id: str, **state) -> SimpleNamespace:
 	"""A turn at a page workspace, as read_page sees it."""
 	workspace = SimpleNamespace(
-		page_id=page_id, root=None, **{"page_read_count": 0, "style_sets": {}, **state}
+		page_id=page_id, root=None, pages={}, **{"page_read_count": 0, "style_sets": {}, **state}
 	)
 	return SimpleNamespace(workspace=workspace)
 
@@ -64,7 +64,7 @@ class TestReadPage(IntegrationTestCase):
 		out = run_read_page(self.ctx(), {"page_id": self.page.name})
 
 		self.assertIn("Reference Page", out)
-		self.assertIn(f"edit_other_page(page='{self.page.name}')", out)
+		self.assertIn(f"open_workspace('builder/page', '{self.page.name}')", out)
 		self.assertIn("fonts: Libre Baskerville x1 (div), Cinzel x1 (h1)", out)
 		self.assertIn("colors: #E6DECA x1, #161412 x1", out)
 		self.assertIn('h1 "Ravens" {color:#161412;font-family:Cinzel}', out)

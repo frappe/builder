@@ -87,11 +87,10 @@ def render_selection(root: dict | None, blocks: list[dict]) -> str:
 
 DASHBOARD_CONTEXT = (
 	"No page is open: the user chats outside the editor, so there is no canvas and no "
-	"selected block. read_page reads any page, create_page proposes a new one, and "
-	"edit_other_page proposes changes to one. To change an existing page directly, call "
-	"work_on_page with it: it becomes this turn's working page, and every page tool works on it "
-	"as in the editor, generate_page for an empty page included. Its edits apply at once, and "
-	"the user can revert the turn. One page per turn. Do not ask the user to open the page."
+	"selected block. read_page reads any page, and create_page proposes a new one. To change "
+	"an existing page, open it with open_workspace('builder/page', <page>): every page tool then works on "
+	"it as in the editor, generate_page for an empty page included. Its edits apply at once, and "
+	"the user can revert the turn. Do not ask the user to open the page."
 )
 
 # A site whose first page Bob builds has no home page yet, so its address shows none of its pages, which a new user
@@ -136,13 +135,14 @@ class PageContext(ContextProvider):
 		return "\n\n".join(part for part in parts if part)
 
 	def last_page_text(self, turn: "AgentRunner") -> str:
-		"""A dashboard turn starts with no page, and a follow-up most often means the last one."""
-		page = AISession.last_working_page(turn.session_id)
-		if not page:
+		"""A dashboard turn starts with no page, and a follow-up most often means the last ones."""
+		pages = AISession.last_working_pages(turn.session_id)
+		if not pages:
 			return ""
+		names = ", ".join(f"'{page['title']}' ({page['route']})" for page in pages)
 		return (
-			f" Last turn you worked on '{page['title']}' ({page['route']}). To go on with it, "
-			f"call work_on_page('{page['page_id']}')."
+			f" Last turn you worked on {names}. To go on, open one with "
+			f"open_workspace('builder/page', '{pages[0]['page_id']}')."
 		)
 
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:

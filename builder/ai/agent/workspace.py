@@ -1,16 +1,18 @@
-"""What each app gives Bob, through the builder_agent_workspace hook. An AgentWorkspace works at
-two levels:
+"""Workspaces: what each app gives Bob, through the builder_agent_workspace hook, and the work a
+turn holds there. An AgentWorkspace works at three levels:
 
-- The app (class level): its tools, its guide, and what it tells about one of its pages. Every
-  turn gets those of every installed app, at every home, after Builder's own. An agent outside
-  Builder gets them too.
+- The app (class level): its name, its tools, its guide, and what it tells about one of its pages.
+  Every turn gets those of every installed app, at every home, after Builder's own. An agent
+  outside Builder gets them too.
 - The app's screen (class level too): the keys of its plugin's screen, and what they show in words.
   At the homes of the app's plugin, the turn's context tells it.
-- A turn (an instance): the work it holds and how it starts and ends. Every turn opens Builder's
-  PageWorkspace, whatever its home, so the page lock and Revert never depend on an app.
+- A turn (an instance): the state the turn holds there across rounds. Builder's PageWorkspace is
+  in every turn. A turn opens the workspace of the screen's app when it starts, and Bob opens any
+  other with open_workspace. A tool that sets require_workspace runs only while its workspace is
+  open, and the runner closes every workspace when the turn ends, however it ends.
 
-The runner puts the turn together: Bob's system prompt with every app's guide, every app's tools,
-then the home's context before what each app tells about the turn's page."""
+Every tool schema and guide is in every turn, so opening a workspace never changes the prompt the
+provider caches: what Bob reads about it comes back as the open_workspace result."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -25,7 +27,7 @@ from builder.plugins.app_plugins import get_plugin_app
 if TYPE_CHECKING:
 	from builder.ai.agent.context import ContextProvider
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.registry import Tool
+	from builder.ai.agent.registry import Tool, ToolContext
 
 
 class TurnBlocked(Exception):
@@ -59,19 +61,39 @@ def get_screen_workspace(home: str) -> type["AgentWorkspace"] | None:
 	return load_workspace_class(paths[-1]) if paths else None
 
 
-def get_installed_workspaces() -> list[type["AgentWorkspace"]]:
-	"""The workspace of each installed app, in the order of the installed apps. Their tools open
-	the prompt the provider caches, so the order must stay fixed."""
+def get_app_workspaces() -> list[tuple[str, type["AgentWorkspace"]]]:
+	"""Each installed app that gives a workspace, with its workspace, in the order of the installed
+	apps. Their tools open the prompt the provider caches, so the order must stay fixed."""
 	return [
-		load_workspace_class(paths[-1])
+		(app, load_workspace_class(paths[-1]))
 		for app in frappe.get_installed_apps()
 		if (paths := frappe.get_hooks("builder_agent_workspace", app_name=app))
 	]
 
 
+def get_installed_workspaces() -> list[type["AgentWorkspace"]]:
+	return [workspace for _, workspace in get_app_workspaces()]
+
+
+def get_workspace_classes() -> dict[str, type["AgentWorkspace"]]:
+	"""Every workspace Bob can open, by the name he opens it with: <app>/<name>. Builder puts the
+	app in front, so two apps never clash. A workspace with no name can't be opened by name."""
+	from builder.ai.agent.page.workspace import PageWorkspace
+
+	workspaces = [("builder", PageWorkspace), *get_app_workspaces()]
+	return {f"{app}/{workspace.name}": workspace for app, workspace in workspaces if workspace.name}
+
+
 def get_app_guides() -> str:
-	"""Every installed app's guide, for Bob's system prompt."""
-	return "\n\n".join(workspace.guide for workspace in get_installed_workspaces() if workspace.guide)
+	"""Every installed app's guide, for Bob's system prompt: under the app's name, with the name
+	Bob opens its workspace by."""
+	guides = []
+	for app, workspace in get_app_workspaces():
+		if not workspace.guide:
+			continue
+		opens = f"\nOpen its workspace with open_workspace('{app}/{workspace.name}', <target>)."
+		guides.append(f"## {app}{opens if workspace.name else ''}\n{workspace.guide}")
+	return "\n\n".join(guides)
 
 
 def load_workspace_class(path: str) -> type["AgentWorkspace"]:
@@ -83,6 +105,10 @@ def load_workspace_class(path: str) -> type["AgentWorkspace"]:
 
 class AgentWorkspace:
 	# The app: every turn, at every home.
+
+	# What Bob calls the workspace in open_workspace, after the app's name: <app>/<name>. Builder
+	# writes the full name above the app's guide in Bob's system prompt.
+	name: str = ""
 
 	# What the app is for and how to use its tools. It joins Bob's system prompt, which the
 	# provider caches, so it holds no site data: get_page_context and the screen tell that.
@@ -114,7 +140,8 @@ class AgentWorkspace:
 	page_id: str | None = None
 
 	# What a tool that requires this workspace returns while the turn does not have it open.
-	NOT_OPEN = "FAILED: this tool works in a workspace this turn has not opened."
+	# "" says to open it with open_workspace.
+	NOT_OPEN = ""
 
 	# Whether the tools that require this workspace can run. open sets it, close clears it.
 	is_open = False
@@ -131,8 +158,20 @@ class AgentWorkspace:
 		return ()
 
 	def open(self, turn: "AgentRunner") -> None:
-		"""Take what the workspace's tools need. Raise TurnBlocked when the turn can't start."""
+		"""Open at the start of a turn on the app's screen: take what the workspace's tools need.
+		Raise TurnBlocked when it can't open."""
 		self.is_open = True
+
+	def take(self, turn: "ToolContext", target: str | None) -> str:
+		"""Open on what Bob names in open_workspace, and return what Bob reads about it. A
+		"FAILED: …" result leaves it closed."""
+		self.is_open = True
+		return ""
+
+	def select(self, args: dict) -> str | None:
+		"""Before a tool that requires this workspace runs: point the workspace at what the call
+		names, or return why it can't run."""
+		return None
 
 	def reply(self, turn: "AgentRunner", text: str, status: str) -> tuple[str, dict, Card | None]:
 		"""The turn's reply as the workspace tells it: the text, what to add to its metadata,

@@ -65,10 +65,13 @@ def set_page_settings(ctx: "ToolContext", args: dict) -> str:
 
 
 def settings_page(ctx: "ToolContext", args: dict) -> tuple[str | None, str]:
-	"""The page a settings or data script tool changes: the working page, or another page it names."""
+	"""The page a settings or data script tool changes: the working page, or another page it names.
+	A named page the turn has open becomes the working page, so it changes now, not on the card."""
 	if not (ref := str(args.get("page") or "").strip()):
 		return ctx.workspace.page_id, "" if ctx.workspace.page_id else "No page in context."
 	page_id, why = resolve_page_reference(ref)
+	if page := ctx.workspace.pages.get(page_id):
+		ctx.workspace.page = page
 	return page_id, "" if page_id else f"FAILED: {why}. Nothing was changed."
 
 

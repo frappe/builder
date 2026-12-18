@@ -15,7 +15,7 @@ import frappe
 from builder.ai.agent.artifact import generate_page_markup
 from builder.ai.agent.edits import composition_notes
 from builder.ai.agent.page.context import render_page_context
-from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.page.workspace import PAGE_ARG, PageWorkspace
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.session import AISession
@@ -143,6 +143,7 @@ generate_page = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"brief": {
 				"type": "string",
 				"description": (

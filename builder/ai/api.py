@@ -14,6 +14,7 @@ from frappe.utils.telemetry import capture
 
 from builder.ai import auto_publish
 from builder.ai.agent.loop import run_agent_job
+from builder.ai.agent.page.working_page import WorkingPage
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.page_changes import page_row
 from builder.ai.attachments import TurnImages
@@ -216,7 +217,7 @@ def confirm_page_changes(msg, meta: dict, skip: list | None = None) -> dict:
 		message_type="status",
 		metadata={
 			"card": msg.name,
-			"pageMarks": {page_id: PageWorkspace(page_home(page_id)).saved_mark for page_id in changed},
+			"pageMarks": {page_id: WorkingPage(page_id).saved_mark for page_id in changed},
 		},
 	)
 	created = [p for p in pages if p["status"] == "created"]
