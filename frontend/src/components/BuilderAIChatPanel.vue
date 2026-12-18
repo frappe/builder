@@ -586,15 +586,17 @@ const props = defineProps<{
 	placeholder?: string;
 	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
 	home?: string;
+	/** A page shown without the editor, such as the phone preview. Its chats are the editor's, and the site edits its draft. */
+	page?: string;
 }>();
 
 // the plugin whose view shows the panel, from the registry that rendered the view
 const plugin = inject(PLUGIN_KEY, null);
-if (!props.onPage && !plugin)
+if (!props.onPage && !props.page && !plugin)
 	console.warn(
 		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
 	);
-const panelHome = () => chatHome(plugin, props.home);
+const panelHome = () => (props.page ? `page:${props.page}` : chatHome(plugin, props.home));
 
 const chat = new AIChatController(props.onPage, panelHome);
 
