@@ -498,13 +498,16 @@
 						tooltip="Thinking effort"
 						class="shrink-0"
 						@click="menu.toggle(effortLevel(bob))" />
+					<!-- icon only: a label here would squeeze the model's name out of a narrow panel -->
 					<Button
-						variant="ghost"
+						:variant="builderStore.aiAutoPublish ? 'subtle' : 'ghost'"
 						size="xs"
-						:icon="builderStore.aiAutoPublish ? undefined : 'lucide-cloud-upload'"
-						:icon-left="builderStore.aiAutoPublish ? 'lucide-cloud-upload' : undefined"
-						:label="builderStore.aiAutoPublish ? 'Auto-publish' : undefined"
-						:tooltip="builderStore.aiAutoPublish ? 'Bob publishes finished edits' : 'Publish Bob\'s edits automatically'"
+						:icon="builderStore.aiAutoPublish ? 'lucide-cloud-check' : 'lucide-cloud-upload'"
+						:tooltip="
+							builderStore.aiAutoPublish
+								? 'Auto-publish is on: finished edits go live'
+								: 'Publish Bob\'s edits automatically'
+						"
 						class="shrink-0"
 						@click="menu.toggle(publishLevel())" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
