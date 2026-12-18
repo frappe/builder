@@ -310,9 +310,8 @@ set_page_settings_tool = Tool(
 			"page_title": {
 				"type": "string",
 				"description": (
-					"Plain text, shown as is: {{ }} is never filled in. A page that shows one record per "
-					"URL (a collection's post page, a route with params) titles each from its data "
-					"script instead: data.title = the record's title."
+					"A page that shows one record per URL (a collection's post page, a route with "
+					"params) titles each from its data script: data.title = the record's title."
 				),
 			},
 			"route": {
