@@ -26,6 +26,13 @@ class Scenario:
 	# the built page's text (intent.py has the syntax); they report hits and misses, not a pass
 	intent: tuple = ()
 
+	@property
+	def request(self) -> str:
+		"""What the person asked, in their words, as the judge reads it."""
+		if not self.follow_up:
+			return self.prompt
+		return f"{self.prompt}\n\nAsked a question back, they answered: {self.follow_up}"
+
 
 # edit_page, plus the block tools it replaced, so a branch from before it scores as a baseline
 EDITS = ("edit_page", "update_block", "update_blocks", "add_block", "remove_block", "move_block")
