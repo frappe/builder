@@ -97,6 +97,8 @@ class TestTheAgentWritesThePage(IntegrationTestCase):
 		self.assertNotIn("tool_choice", writer)
 		# the cache entry the round wrote ends where its last marker is: marked again, it is read back
 		self.assertIn(marked(round_)[-1], marked(writer))
+		# and no entry is written past it, as no later request starts with the writer's own messages
+		self.assertEqual(max(marked(writer)), marked(round_)[-1])
 		self.assertLessEqual(markers(writer), 4)
 
 	def test_the_writer_is_asked_for_the_page_in_place_of_the_tool_s_result(self):

@@ -165,11 +165,12 @@ class RoundRequest:
 	cached_upto: int
 
 	def continued(self, tail: list[dict]) -> list[dict]:
-		"""A copy of the conversation with `tail` after it, marked where the round's request was, so all of
-		it up to the reply is read from the cache rather than written again."""
+		"""A copy of the conversation with `tail` after it, marked where the round's request was, so all it
+		sent is read from the cache rather than written again. Nothing after is marked: no later request
+		starts with the reply and `tail`, so a cache entry there would be paid for and never read."""
 		messages = [copied(m) for m in self.messages] + tail
-		ends = {0, self.history_end, self.cached_upto, len(messages) - 1}
-		place_cache_markers(messages, ends, long_lived={0, self.history_end})
+		sent = {0, self.history_end, self.cached_upto}
+		place_cache_markers(messages, sent, long_lived={0, self.history_end})
 		return messages
 
 
