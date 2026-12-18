@@ -169,7 +169,10 @@ class PageContext(ContextProvider):
 		pulled on demand (run_python, read_page, query_records) — nothing is pre-baked
 		into the context."""
 		row = frappe.db.get_value(
-			"Builder Page", self.page_id, ["page_title", "route", "published", "staging"], as_dict=True
+			"Builder Page",
+			self.page_id,
+			["page_title", "route", "published", "staging", "published_at"],
+			as_dict=True,
 		)
 		if not row:
 			return ""
@@ -181,6 +184,7 @@ class PageContext(ContextProvider):
 				f"{state}. {'A new page the user approved. ' if self.workspace.build_page else ''}"
 				f"{self.chat_place()} where this chat is, so they follow your progress here, not on a "
 				"canvas. Everything this turn applies to the working page except what names another page."
+				f"{auto_publish_text(turn, row)}"
 			)
 		context = (
 			f"Open page: '{row.page_title or self.page_id}' — id {self.page_id}, route {route}, {state}."
@@ -190,7 +194,7 @@ class PageContext(ContextProvider):
 				f" The user is viewing it in {self.workspace.canvas_theme} mode in the editor, so what they "
 				f"describe seeing is the {self.workspace.canvas_theme}-mode rendering."
 			)
-		return context
+		return context + auto_publish_text(turn, row)
 
 	def selection_text(self) -> str:
 		"""What the user has selected on the canvas. Unlike attached blocks, it does not limit the request."""
@@ -252,4 +256,20 @@ def site_has_home_page() -> bool:
 	return bool(
 		frappe.db.get_single_value("Builder Settings", "home_page")
 		or frappe.db.get_single_value("Website Settings", "home_page")
+	)
+
+
+def auto_publish_text(turn: "AgentRunner", page) -> str:
+	"""What the user's auto-publish does with this turn's edits, so the reply doesn't ask them to publish."""
+	from builder.ai import auto_publish
+
+	if not auto_publish.is_on(turn.user):
+		return ""
+	if not (where := auto_publish.destination(page)):
+		return " Auto-publish is on, but this page was taken offline, so its edits stay in the draft."
+	place = "on staging" if where == "staging" else "live"
+	return (
+		f" The user's auto-publish is on: once this turn completes, its edits to this page go {place} "
+		f"by themselves, so say they're {place}, never ask the user to publish, and don't call "
+		"publish_page for it."
 	)

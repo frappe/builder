@@ -171,6 +171,7 @@
 								(message.metadata?.affectedBlocks?.length ||
 									message.metadata?.affectedScripts?.length ||
 									message.metadata?.revertSnapshot ||
+									message.metadata?.autoPublished ||
 									message.metadata?.debug)
 							"
 							class="mb-2 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-gray-4">
@@ -181,6 +182,14 @@
 								@select-block="selectBlockById"
 								@open-script="openScriptByName" />
 
+							<Tooltip
+								v-if="message.metadata?.autoPublished"
+								:text="message.metadata.autoPublished === 'staging' ? 'Auto-publish put this edit on staging' : 'Auto-publish put this edit live'">
+								<span class="inline-flex items-center gap-1">
+									<span class="lucide-cloud-upload size-3" />
+									{{ message.metadata.autoPublished === "staging" ? "On staging" : "Published" }}
+								</span>
+							</Tooltip>
 							<Tooltip v-if="canRevert(message)" text="Revert the page to before this AI edit">
 								<button
 									class="inline-flex items-center gap-1 transition-colors hover:text-ink-gray-7 disabled:cursor-not-allowed disabled:opacity-40"
@@ -471,27 +480,29 @@
 						multiple
 						class="hidden"
 						@change="pickFiles" />
+					<!-- the model and how hard it thinks, as one choice: "Opus 5.5 High" -->
 					<Button
 						variant="ghost"
 						size="xs"
 						icon-right="lucide-chevron-down"
-						:label="modelLabel"
+						:label="selectedEffort ? `${modelLabel} ${effortLabel(selectedEffort)}` : modelLabel"
+						tooltip="Model and thinking effort"
 						class="min-w-0 !shrink"
 						@click="menu.toggle(modelLevel(bob))" />
+					<!-- one click flips auto-publish; icon only, as a label squeezes the model's name in a narrow panel -->
 					<Button
-						variant="ghost"
+						:variant="builderStore.aiAutoPublish ? 'subtle' : 'ghost'"
+						:theme="builderStore.aiAutoPublish ? 'blue' : 'gray'"
 						size="xs"
-						:icon="selectedEffort ? undefined : 'lucide-brain'"
-						:icon-left="selectedEffort ? 'lucide-brain' : undefined"
-						:label="selectedEffort ? effortLabel(selectedEffort) : undefined"
-						tooltip="Thinking effort"
+						:icon="builderStore.aiAutoPublish ? 'lucide-cloud-check' : 'lucide-cloud-upload'"
+						:aria-pressed="builderStore.aiAutoPublish"
+						:tooltip="builderStore.aiAutoPublish ? 'Auto-publish on' : 'Auto-publish off'"
 						class="shrink-0"
-						@click="menu.toggle(effortLevel(bob))" />
+						@click="toggleAutoPublish" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
 						<Badge variant="subtle" :theme="creditsTheme(credits)" :label="creditsLabel(credits)" />
 					</Tooltip>
 					<span class="flex-1" />
-					<AIContextMeter v-if="contextUsage" :usage="contextUsage" />
 					<Button
 						v-if="isSubmitting"
 						variant="solid"
@@ -544,13 +555,13 @@ import AIPageBuild from "@/components/ai/AIPageBuild.vue";
 import AIPageCard from "@/components/ai/AIPageCard.vue";
 import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
-import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
 import { acceptFor, isModelName, isRead, sentAttachmentChips } from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
-import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
+import { effortLabel } from "@/components/ai/commands/effort";
+import { toggleAutoPublish } from "@/components/ai/commands/publishing";
 import { modelLevel } from "@/components/ai/commands/models";
 import { caretAtEdge, usePromptHistory } from "@/components/ai/promptHistory";
 import { providersLevel } from "@/components/ai/commands/providers";
@@ -599,7 +610,7 @@ const panelHome = () => chatHome(plugin, props.home);
 const chat = new AIChatController(props.onPage, panelHome);
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
-const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
+const { selectedEffort, queuedNotes, sentPrompts } = chat;
 const { isEditingPage } = chat;
 const { selectedModelUnusable } = chat;
 const { progressMessage } = chat;

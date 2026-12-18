@@ -72,6 +72,8 @@ const useBuilderStore = defineStore("builderStore", {
 		// Builder Settings is the only thing the client can see for itself.
 		// null until the server answers; false means "asked, not configured"
 		aiConfigured: <boolean | null>null,
+		// the user's own choice, saved on the server: Bob's finished edits publish themselves
+		aiAutoPublish: false,
 		// text for Bob's composer, set by another panel; the chat takes it and clears it
 		aiPromptDraft: <string | null>null,
 	}),
@@ -93,7 +95,18 @@ const useBuilderStore = defineStore("builderStore", {
 				.submit()
 				.catch(() => null)) as AISetupState | null;
 			this.aiConfigured = !!state?.configured;
+			if (state) this.aiAutoPublish = !!state.auto_publish;
 			return state;
+		},
+		async setAIAutoPublish(on: boolean) {
+			const previous = this.aiAutoPublish;
+			this.aiAutoPublish = on;
+			await createResource({ url: "builder.ai.api.set_auto_publish" })
+				.submit({ on })
+				.catch((error: unknown) => {
+					this.aiAutoPublish = previous;
+					throw error;
+				});
 		},
 		toggleReadOnlyMode(readonly: boolean | null = null) {
 			this.readOnlyMode = readonly ?? !this.readOnlyMode;

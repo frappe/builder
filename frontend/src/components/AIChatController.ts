@@ -4,7 +4,7 @@ import { webPages } from "@/data/webPage";
 import { type AIChatHandlers, attachAIChatListeners, detachAIChatListeners } from "@/components/ai/realtime";
 import { type AffectedItems, type PageCanvas, ToolDispatcher } from "@/components/ai/toolDispatch";
 import { type Credits, creditsFor } from "@/components/ai/commands/shared";
-import { contextUsageOf } from "@/components/ai/contextUsage";
+import { shortModelLabels } from "@/components/ai/modelLabel";
 import { ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
@@ -53,9 +53,6 @@ export class AIChatController {
 
 	readonly sessionId = ref("");
 	readonly messages = ref<ChatMessage[]>([]);
-	readonly contextUsage = computed(() =>
-		contextUsageOf(this.messages.value.findLast((m) => m.metadata?.debug)?.metadata?.debug),
-	);
 	readonly isLoadingSession = ref(false);
 	// only the newest load may commit; older responses are stale
 	private loadSessionEpoch = 0;
@@ -188,10 +185,9 @@ export class AIChatController {
 	detachBlock = (id: string) => {
 		this.attachedBlocks.value = this.attachedBlocks.value.filter((b) => b.id !== id);
 	};
+	readonly modelLabels = computed(() => shortModelLabels(this.availableModels.value));
 	readonly modelLabel = computed(
-		() =>
-			this.currentProviderModels.value.find((m) => m.name === this.selectedModel.value)?.label ||
-			"Select model",
+		() => this.modelLabels.value.get(this.selectedModel.value) ?? "Select model",
 	);
 	/** The provider of the picked model, when it is a gateway that can report credits. */
 	readonly selectedGateway = computed(
@@ -1062,8 +1058,12 @@ export class AIChatController {
 		// a running turn is still writing the draft the snapshot would replace, and
 		// restoring reloads the page onto the active canvas, a component's while one is open
 		if (!snapshot || !this.sessionId.value || this.isSubmitting.value || !this.isEditingPage.value) return;
+		// an edit auto-publish put out goes back out the same way
+		const live = Boolean(message.metadata?.autoPublished);
 		const confirmed = await confirm(
-			"The page and the chat go back to before this message.",
+			live
+				? "The page and the chat go back to before this message, and so does your live page."
+				: "The page and the chat go back to before this message.",
 			"Revert this edit?",
 		);
 		if (!confirmed) return;
@@ -1075,12 +1075,13 @@ export class AIChatController {
 		// re-applies blocks, page data and the client-script set/content, then re-fetches
 		// the page (which refreshes activePageScripts), so scripts revert in the same step.
 		// A dashboard chat has no canvas to reload, so its working page restores on the server.
-		if (this.onPage) await this.pageStore.restoreSnapshot(snapshot);
+		if (this.onPage) await this.pageStore.restoreSnapshot(snapshot, "none", live);
 		else {
 			await webPages.runDocMethod.submit({
 				name: message.metadata?.pageId,
 				method: "restore_snapshot",
 				snapshot,
+				live,
 			});
 		}
 		// 3. Reload the (now truncated) chat — restoreSnapshot doesn't touch the session.

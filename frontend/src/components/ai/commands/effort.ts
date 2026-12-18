@@ -5,7 +5,7 @@ import type { BobContext } from "@/components/ai/commands/shared";
 export const EFFORTS = [
 	{ value: "", label: "Auto", description: "Medium for edits, high for page builds" },
 	{ value: "low", label: "Low", description: "Fastest, may miss things" },
-	{ value: "medium", label: "Medium" },
+	{ value: "medium", label: "Medium", description: "Balanced speed and care" },
 	{ value: "high", label: "High", description: "Slower, more careful" },
 	{ value: "xhigh", label: "Extra high", description: "Minutes per step" },
 ];

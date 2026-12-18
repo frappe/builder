@@ -59,6 +59,9 @@
 				<p v-if="row.result?.status === 'failed'" class="mb-1 pl-[22px] text-p-xs text-ink-red-6">
 					{{ capitalise(row.result.detail || "Something went wrong") }}
 				</p>
+				<p v-else-if="row.result?.publishFailed" class="mb-1 pl-[22px] text-p-xs text-ink-amber-7">
+					Changed, but not published: {{ row.result.publishFailed }}
+				</p>
 				<ul
 					v-if="expanded.has(row.key)"
 					class="mb-1.5 flex list-none flex-col gap-1 border-l border-outline-gray-2 pl-2.5 text-p-xs text-ink-gray-6"
