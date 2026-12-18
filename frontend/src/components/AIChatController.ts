@@ -231,6 +231,7 @@ export class AIChatController {
 			!this.isSubmitting.value &&
 			!this.attachments.reading.value &&
 			this.isEditingPage.value &&
+			!this.builderStore.agentEditing &&
 			!!this.selectedModel.value &&
 			!this.selectedModelUnusable.value,
 	);
@@ -320,6 +321,7 @@ export class AIChatController {
 			onStep: this.onStep,
 			onRefetch: this.onRefetch,
 			onNote: this.onNote,
+			onAgent: this.onAgent,
 		};
 	}
 
@@ -330,6 +332,7 @@ export class AIChatController {
 		this.heldEvents = [];
 		this.cancelOnceKnown = false;
 		this.endCanvasBuild();
+		this.holdForAgent(0);
 		this.progressMessage.value = "";
 		this.previewBlocks.value = null;
 		this.summaryContent.value = "";
@@ -570,6 +573,22 @@ export class AIChatController {
 			status: "running",
 			steps: [...this.liveSteps.value],
 		});
+	}
+
+	/** An agent working through the MCP connector wrote this page, or published it
+	 * (0 seconds). The canvas stays read-only while it works, so neither the user
+	 * nor Bob changes the page between its writes; each write renews the hold. */
+	onAgent = (data: { page_id?: string; seconds?: number }) => {
+		if (this.isOtherPage(data)) return;
+		this.holdForAgent(data.seconds || 0);
+	};
+
+	private agentHoldTimer: ReturnType<typeof setTimeout> | null = null;
+
+	private holdForAgent(seconds: number) {
+		if (this.agentHoldTimer) clearTimeout(this.agentHoldTimer);
+		this.agentHoldTimer = seconds > 0 ? setTimeout(() => this.holdForAgent(0), seconds * 1000) : null;
+		this.builderStore.agentEditing = seconds > 0;
 	}
 
 	/** Canvas events name the page they change; this canvas only takes its own. */

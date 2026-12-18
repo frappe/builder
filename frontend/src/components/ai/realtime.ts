@@ -18,6 +18,9 @@ export interface AIChatHandlers {
 	onRefetch?: Handler;
 	/** The running turn read a note the user sent while it worked. */
 	onNote?: Handler;
+	/** An agent working through the MCP connector wrote the page: hold the
+	 * editor's own edits for `seconds` (0 ends the hold). */
+	onAgent?: Handler;
 }
 
 interface Realtime {
@@ -37,6 +40,7 @@ function listenerMap(h: AIChatHandlers): Record<string, Handler> {
 	if (h.onStep) map.ai_chat_step = h.onStep;
 	if (h.onRefetch) map.ai_chat_refetch = h.onRefetch;
 	if (h.onNote) map.ai_chat_note = h.onNote;
+	if (h.onAgent) map.ai_chat_agent = h.onAgent;
 	return map;
 }
 
