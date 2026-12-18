@@ -36,9 +36,10 @@ WRITE_IT_YOURSELF = (
 	"below, with everything above in mind (the user's words, what you read and found, your plan). Call no "
 	"tool: this reply is the page."
 )
-# The results of the round's calls. Any call besides generate_page runs once the page is written.
+# The results of the round's calls. The round's calls run in order, so one made before generate_page has
+# run already and one after it has not: either way its result comes once the page is written.
 WRITE_IT = "Write the page now, in your reply. The rules follow."
-NOT_YET = "Not run yet: it runs once the page is written."
+NOT_YET = "Its result comes once the page is written."
 BUILD_IT = "Build this page now, as the brief in your generate_page call describes."
 
 
