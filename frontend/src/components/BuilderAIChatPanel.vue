@@ -113,7 +113,7 @@
 							:text="message.metadata?.status === 'running' ? '' : message.content"
 							:running="turnRunning(message)"
 							:elapsed-ms="message.metadata.debug?.elapsedMs"
-							:debug="!!message.metadata.debug"
+							:debug="canDebug && !!message.metadata.debug"
 							@open="chat.openPage"
 							@inspect="openDebug(message.metadata.debug)" />
 						<template v-else-if="message.role === 'assistant'">
@@ -208,7 +208,7 @@
 									<span v-if="message.metadata.debug.elapsedMs">
 										took {{ formatDuration(message.metadata.debug.elapsedMs) }}
 									</span>
-									<Tooltip text="Inspect this turn (rounds, tools, tokens, why it stopped)">
+									<Tooltip v-if="canDebug" text="Inspect this turn (rounds, tools, tokens, why it stopped)">
 										<button
 											class="inline-flex items-center transition-colors"
 											:class="
@@ -972,6 +972,8 @@ function autoGrow() {
 watch(prompt, () => nextTick(autoGrow), { immediate: true });
 
 // --- Turn debugger ---------------------------------------------------------
+// For whoever runs the site, not its users: a turn still saves its trace either way.
+const canDebug = Boolean(window.is_developer_mode);
 const debugOpen = ref(false);
 const debugData = ref<Record<string, any> | null>(null);
 function openDebug(debug: Record<string, any>) {
