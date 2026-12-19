@@ -2,7 +2,9 @@ import json
 
 from frappe.tests import UnitTestCase
 
-from builder.ai.agent.loop import AgentRunner
+from unittest.mock import patch
+
+from builder.ai.agent.loop import TRUNCATED_TOOL_CALL_RESULT, AgentRunner
 from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.screen import ScreenContext
 
@@ -42,3 +44,56 @@ class TestOutOfRoom(UnitTestCase):
 
 		runner.finish_reasons = ["length"]
 		self.assertFalse(runner.ran_out_of_room("Here is what I changed."))
+
+	def test_rejects_tool_calls_when_step_hit_output_limit(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
+		ops = [{"tool_name": "edit_page", "args": {"ops": '@card1 "Starter"'}}]
+
+		results = runner.reject_truncated_round(ops)
+
+		self.assertEqual(results, [TRUNCATED_TOOL_CALL_RESULT])
+
+	def test_run_turn_skips_truncated_tool_round_and_reports_cutoff_to_model(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
+		seen_messages: list[list[dict]] = []
+		rounds = iter(
+			[
+				(
+					[{"tool_name": "edit_page", "args": {"ops": '@card1 "Starter"'}}],
+					"",
+					[
+						{
+							"id": "call_1",
+							"type": "function",
+							"function": {"name": "edit_page", "arguments": '{"ops": "@card1 \"Starter\"'},
+						}
+					],
+					"length",
+				),
+				([], "Done after retrying.", [], "stop"),
+			]
+		)
+
+		def fake_call(messages):
+			seen_messages.append([dict(m) for m in messages])
+			ops, text, raw_calls, reason = next(rounds)
+			runner.finish_reasons.append(reason)
+			return ops, text, raw_calls
+
+		with (
+			patch.object(runner, "build_messages", return_value=[{"role": "user", "content": "hi"}]),
+			patch.object(runner, "call_tool_llm", side_effect=fake_call),
+			patch.object(runner, "run_round") as run_round_mock,
+			patch.object(runner, "checkpoint"),
+			patch.object(runner, "commit_round_text"),
+			patch.object(runner, "flush_pending_images"),
+			patch.object(runner, "read_notes"),
+			patch.object(runner, "read_screen_move"),
+			patch.object(runner, "finish_turn"),
+			patch.object(runner, "is_cancelled", return_value=False),
+		):
+			runner.run_turn(0.0)
+
+		run_round_mock.assert_not_called()
+		tool_msgs = [m["content"] for m in seen_messages[-1] if m.get("role") == "tool"]
+		self.assertEqual(tool_msgs, [TRUNCATED_TOOL_CALL_RESULT])
