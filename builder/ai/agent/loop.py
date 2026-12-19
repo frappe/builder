@@ -65,6 +65,10 @@ OUT_OF_ROOM_NUDGE = (
 	"Your last step ran out of output room while thinking, before it called a tool. "
 	"Act now: keep the planning short and make the change in smaller edits, a section at a time."
 )
+TRUNCATED_TOOL_CALL_RESULT = (
+	"FAILED: your reply was cut off at the output limit (finish_reason=length), "
+	"so this tool call was not applied. Send a smaller edit, a section at a time."
+)
 
 # A fact, so the model does not take it as a new request.
 SCREEN_MOVED = (
@@ -931,9 +935,12 @@ class AgentRunner:
 				messages.append(
 					{"role": "assistant", "content": summary_text or None, "tool_calls": raw_tool_calls}
 				)
-				results = self.run_round(tool_operations)
-				if results is None:
-					return  # terminal card emitted + persisted
+				if self.finish_reasons[-1:] == ["length"]:
+					results = self.reject_truncated_round(tool_operations)
+				else:
+					results = self.run_round(tool_operations)
+					if results is None:
+						return  # terminal card emitted + persisted
 				messages.extend(
 					{"role": "tool", "tool_call_id": tc["id"], "content": content}
 					for tc, content in zip(raw_tool_calls, results, strict=True)
@@ -985,6 +992,10 @@ class AgentRunner:
 			return False
 		self.out_of_room_nudges += 1
 		return True
+
+	def reject_truncated_round(self, ops: list[dict]) -> list[str]:
+		"""Refuse to execute tool calls from a step cut off at max_tokens (finish_reason="length")."""
+		return [TRUNCATED_TOOL_CALL_RESULT for _ in ops]
 
 	def closing_reply(self, ops: list[dict], results: list[str]) -> str:
 		"""The reply a tool proposed this round ends the turn without another round when
