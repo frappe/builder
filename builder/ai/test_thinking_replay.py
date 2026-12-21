@@ -246,8 +246,14 @@ class TestWhatGoesBackOnTheWire(IntegrationTestCase):
 		):
 			runner.run()
 
-		[reply] = [m for m in api.bodies[-1]["messages"] if m["role"] == "assistant"]
-		self.assertEqual(reply["content"], [call])
+		blocks = [
+			block
+			for message in api.bodies[-1]["messages"]
+			if message["role"] == "assistant"
+			for block in message["content"]
+		]
+		self.assertEqual([block for block in blocks if block["type"] == "tool_use"], [call])
+		self.assertFalse({"thinking", "redacted_thinking"} & {block["type"] for block in blocks})
 		self.assertEqual(len(api.bodies), 4)
 		self.assertTrue(runner.thinking_rejected)
 		self.assertEqual(runner.stop_reason, "model_finished")
