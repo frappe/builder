@@ -118,6 +118,7 @@ import BuilderCommandPalette from "@/components/BuilderCommandPalette.vue";
 import BuilderLeftPanel from "@/components/BuilderLeftPanel.vue";
 import BuilderRightPanel from "@/components/BuilderRightPanel.vue";
 import BuilderToolbar from "@/components/BuilderToolbar.vue";
+import type { PageCanvas } from "@/components/ai/toolDispatch";
 import { installEditorDemo } from "@/components/EditorDemo";
 import Dialog from "@/components/Controls/Dialog.vue";
 import PageListModal from "@/components/Modals/PageListModal.vue";
@@ -140,7 +141,17 @@ import { useBuilderEvents } from "@/utils/useBuilderEvents";
 import { useBuilderToken } from "@/utils/useBuilderToken";
 import { useDebounceFn } from "@vueuse/core";
 import { createResource, KeyboardShortcutsDialog, useKeyboardShortcut } from "frappe-ui";
-import { computed, onActivated, onDeactivated, onMounted, provide, ref, watch, watchEffect } from "vue";
+import {
+	computed,
+	inject,
+	onActivated,
+	onDeactivated,
+	onMounted,
+	provide,
+	ref,
+	watch,
+	watchEffect,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CodeEditor from "../components/Controls/CodeEditor.vue";
 import { prefetchBuilderSettings, prefetchTemplateGallery } from "@/utils/prefetch";
@@ -169,6 +180,16 @@ shareScreen(
 					}))
 				: [],
 		canvas_theme: builderStore.canvasDarkMode ? "dark" : "light",
+		breakpoint: canvasStore.activeCanvas?.activeBreakpoint || "desktop",
+		route_variables: pageStore.routeVariables,
+		editing_fragment:
+			canvasStore.editingMode === "fragment"
+				? {
+						type: canvasStore.fragmentData.fragmentType,
+						name: canvasStore.fragmentData.fragmentName,
+						id: canvasStore.fragmentData.fragmentId,
+					}
+				: null,
 	}),
 );
 
@@ -202,10 +223,10 @@ declare global {
 
 window.blockController = blockController;
 
-const pageCanvas = ref<InstanceType<typeof BuilderCanvas> | null>(null);
+// App provides it, so Bob's panel outside the editor edits this canvas too
+const pageCanvas = inject<PageCanvas>("pageCanvas")!;
 const fragmentCanvas = ref<InstanceType<typeof BuilderCanvas> | null>(null);
 
-provide("pageCanvas", pageCanvas);
 provide("fragmentCanvas", fragmentCanvas);
 if (editorDemo) {
 	installEditorDemo();
@@ -324,6 +345,18 @@ watch(
 		builderStore.realtime.doc_subscribe("Builder Page", pageId as string);
 		builderStore.realtime.doc_open("Builder Page", pageId as string);
 		pageStore.setPage(pageId as string, true, route.query);
+	},
+);
+
+// A link to the page already on the canvas, such as Bob's show_screen with ?slug=, only changes the
+// query: preview the page with its values, as a fresh load of that link does.
+watch(
+	() => route.query,
+	(query) => {
+		const pageId = route.params.pageId;
+		if (route.name !== "builder" || pageId !== pageStore.selectedPage || !Object.keys(query).length) return;
+		pageStore.loadRouteVariables(pageId as string, query);
+		pageStore.setPageData(pageStore.activePage as BuilderPage);
 	},
 );
 

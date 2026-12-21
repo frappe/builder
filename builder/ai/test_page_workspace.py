@@ -90,12 +90,12 @@ class TestPageWorkspace(IntegrationTestCase):
 		self.assertEqual(metadata["pageMarks"], {self.page: runner.workspace.page.saved_mark})
 		self.assertEqual(metadata["revertSnapshots"], {self.page: runner.workspace.page.revert_snapshot})
 
-	def opened(self) -> AgentRunner:
+	def opened(self, screen: dict | None = None) -> AgentRunner:
 		runner = AgentRunner(
 			"go",
 			"m",
 			"k",
-			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			workspace=PageWorkspace(ScreenContext(page_home(self.page), screen)),
 			session_id=self.session_id,
 		)
 		runner.workspace.open(runner)
@@ -178,6 +178,23 @@ class TestPageWorkspace(IntegrationTestCase):
 		runner.workspace.attached_block_ids = ["pchead"]
 		self.assertIn("ATTACHED BLOCKS", page.user_prompt_addon(runner))
 		self.assertIn("pchead (<h1>)", page.user_prompt_addon(runner))
+
+	def test_what_only_the_users_editor_shows_is_told(self):
+		runner = self.opened(
+			{
+				"breakpoint": "mobile",
+				"route_variables": {"partner_id": "acme"},
+				"editing_fragment": {"type": "component", "name": "Navbar", "id": "navbar-1"},
+			}
+		)
+
+		text = PageContext(runner.workspace).text(runner)
+
+		self.assertIn("They are editing the mobile layout.", text)
+		self.assertIn("partner_id = 'acme' in frappe.form_dict", text)
+		self.assertIn("component 'Navbar' (id navbar-1) open on its own canvas", text)
+		self.assertEqual(runner.workspace.get_route_variables(self.page), {"partner_id": "acme"})
+		self.assertEqual(runner.workspace.get_route_variables("another-page"), {})
 
 	def test_a_block_selected_on_the_canvas_is_told_and_does_not_limit_the_request(self):
 		runner = self.opened()
