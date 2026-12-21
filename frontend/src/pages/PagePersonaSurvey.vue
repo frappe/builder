@@ -126,9 +126,7 @@ import { computed, nextTick, reactive, ref } from "vue";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 
 // Every event carries the (anonymized, stable) user id, so this single event can
-// be joined to the rest of the user's funnel for persona-wise segmentation. The
-// answers are also attached to the site's Pulse profile (identify_persona) so
-// site-level metrics split by persona without a join.
+// be joined to the rest of the user's funnel for persona-wise segmentation.
 const telemetry = useTelemetry();
 const { templateCategoryFilter } = useDashboardState();
 // ?persona_survey=test shows the survey off Frappe Cloud and logs the payload.

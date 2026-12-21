@@ -66,12 +66,6 @@ export function sendPendingPersonaSurvey() {
 }
 
 async function send(answers: PersonaAnswers) {
-	call("builder.api.identify_persona", {
-		role: answers.role,
-		use_case: answers.use_case,
-		source: answers.source,
-	}).catch((e: unknown) => console.error("[persona-survey] failed to identify", e));
-
 	const telemetry = useTelemetry();
 	const isReady = await until(() => telemetry.isEnabled).toBe(true, { timeout: CLIENT_WAIT_MS });
 	// capture does nothing while telemetry is off, so keep the answers for the next app start
