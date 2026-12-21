@@ -126,7 +126,7 @@ def request_connect_form(ctx: "ToolContext", args: dict) -> str | PendingAction:
 		"page_id": ctx.workspace.page_id,
 		"form_selector": selector,
 	}
-	return PendingAction(summary, payload)
+	return PendingAction(summary, payload, confirm="Connect form")
 
 
 def normalize_field(f: dict) -> dict:

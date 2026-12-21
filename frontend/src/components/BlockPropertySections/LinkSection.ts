@@ -30,6 +30,32 @@ const getHref = () => String(blockController.getAttribute("href") || "");
 
 const isSectionLink = () => getHref().startsWith("#");
 
+// a repeater's rows take their href from data, with no href attribute of their own
+const hasHref = () =>
+	Boolean(getHref()) ||
+	Boolean(
+		blockController
+			.getFirstSelectedBlock()
+			?.getDynamicValues()
+			.some((value) => value.property === "href" && value.type === "attribute"),
+	);
+
+// published pages apply customAttributes over attributes, so a target under HTML Attributes wins
+const getTarget = () => {
+	const custom = blockController.getCustomAttributes() || {};
+	return String(("target" in custom ? custom.target : blockController.getAttribute("target")) || "_self");
+};
+
+const setTarget = (val: string) => {
+	// keep one copy, or the custom one goes on overriding this choice
+	blockController.removeCustomAttribute("target");
+	if (val === "_self") {
+		blockController.removeAttribute("target");
+	} else {
+		blockController.setAttribute("target", val);
+	}
+};
+
 const scrollBehaviorOptions = [
 	{ label: __("Smooth"), value: "smooth" },
 	{ label: __("Instant"), value: "instant" },
@@ -127,14 +153,8 @@ const linkSectionProperties = [
 				type: "select",
 				propertyKey: "target",
 				allowDynamicValue: false,
-				getModelValue: () => blockController.getAttribute("target") || "_self",
-				setModelValue: (val: string) => {
-					if (val === "_self") {
-						blockController.removeAttribute("target");
-					} else {
-						blockController.setAttribute("target", val);
-					}
-				},
+				getModelValue: getTarget,
+				setModelValue: setTarget,
 				options: [
 					{
 						value: "_self",
@@ -148,7 +168,7 @@ const linkSectionProperties = [
 			};
 		},
 		searchKeyWords: "Link, Target, Opens in, OpensIn, Opens In, New Tab",
-		condition: () => blockController.getAttribute("href"),
+		condition: hasHref,
 	},
 	{
 		component: Switch,

@@ -15,6 +15,7 @@ import frappe
 from builder.ai.agent.artifact import generate_page_markup
 from builder.ai.agent.edits import composition_notes
 from builder.ai.agent.page.context import render_page_context
+from builder.ai.agent.page.workspace import PAGE_ARG, PageWorkspace
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.session import AISession
@@ -125,6 +126,7 @@ def script_hook_gap_note(page_id: str, root: dict) -> str:
 generate_page = Tool(
 	name="generate_page",
 	on_page=True,
+	require_workspace=PageWorkspace,
 	label=("Building the page", "Built the page"),
 	side="server",
 	artifact="page_markup",
@@ -142,6 +144,7 @@ generate_page = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"brief": {
 				"type": "string",
 				"description": (

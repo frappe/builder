@@ -10,6 +10,7 @@ import frappe
 from builder.ai import markup
 from builder.ai.agent.clock import TurnClock
 from builder.ai.agent.events import TurnEvents
+from builder.ai.agent.page.working_page import WorkingPage
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import ToolContext, build_default_registry
 from builder.ai.agent.tree import WorkingTree
@@ -17,6 +18,7 @@ from builder.ai.attachments import TurnImages
 from builder.ai.documents import TurnDocuments
 from builder.ai.llm import Effort
 from builder.ai.page_writer import load_page_root
+from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 from builder.ai.snapshots import AGENT_SNAPSHOT_TYPE
 
@@ -35,15 +37,15 @@ class AgentToolContext(ToolContext):
 	sees_images = True
 
 
-class AgentPageWorkspace(PageWorkspace):
-	"""Bob keeps one snapshot per chat turn, for its Revert button. An agent has no turn, so its writes in a row
-	share the snapshot that its first write made, which Version History shows."""
+class AgentWorkingPage(WorkingPage):
+	"""Bob keeps one snapshot per page and chat turn, for its Revert button. An agent has no turn, so its writes
+	in a row share the snapshot that its first write made, which Version History shows."""
 
 	revert_label = "Autosave (MCP)"
 	revert_snapshot_type = AGENT_SNAPSHOT_TYPE
 
-	def open_working_page(self, turn: ToolContext, lock_ttl: int) -> None:
-		super().open_working_page(turn, lock_ttl)
+	def open(self, turn: ToolContext, lock_ttl: int) -> None:
+		super().open(turn, lock_ttl)
 		key = AGENT_SNAPSHOT_KEY.format(user=frappe.session.user, page=self.page_id)
 		# ensure_revert_snapshot makes a new snapshot only when this one is gone
 		self.revert_snapshot = frappe.cache.get_value(key)
@@ -53,12 +55,16 @@ class AgentPageWorkspace(PageWorkspace):
 		)
 
 
+class AgentPageWorkspace(PageWorkspace):
+	working_page_class = AgentWorkingPage
+
+
 def build_context(page_id: str | None) -> AgentToolContext:
-	workspace = AgentPageWorkspace(page_home(page_id) if page_id else "dashboard")
+	workspace = AgentPageWorkspace(ScreenContext(page_home(page_id) if page_id else "dashboard"))
 	effort = Effort()
 	return AgentToolContext(
 		workspace=workspace,
-		events=TurnEvents(frappe.session.user, None, workspace.home),
+		events=TurnEvents(frappe.session.user, None, workspace.event_tags),
 		tools=build_default_registry(),
 		user=frappe.session.user,
 		session_id=None,
@@ -78,6 +84,8 @@ def build_context(page_id: str | None) -> AgentToolContext:
 		interruptible_sleep=time.sleep,
 		# the request commits when it ends, and no tool offered here streams a model
 		checkpoint=lambda: None,
+		# each call names its page
+		open_workspace=lambda name, target: "FAILED: name the page with the tool's `page` argument.",
 	)
 
 
@@ -88,10 +96,10 @@ def open_page(ctx: AgentToolContext, reads_only: bool) -> None:
 	if reads_only:
 		workspace.tree = WorkingTree(load_page_root(workspace.page_id))
 	else:
-		workspace.open_working_page(ctx, LOCK_SECONDS)
+		workspace.page.open(ctx, LOCK_SECONDS)
 		# Not before the commit: the next writer would load the page without this call's change.
-		frappe.db.after_commit.add(workspace.release_lock)
-		frappe.db.after_rollback.add(workspace.release_lock)
+		frappe.db.after_commit.add(workspace.page.close)
+		frappe.db.after_rollback.add(workspace.page.close)
 	key = style_sets_key(workspace.page_id, get_page_version(workspace.page_id))
 	workspace.style_sets = frappe.cache.get_value(key) or {}
 

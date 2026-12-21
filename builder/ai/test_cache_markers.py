@@ -7,6 +7,7 @@ from builder.ai.agent.loop import (
 	marker_position,
 )
 from builder.ai.agent.workspace import AgentWorkspace
+from builder.ai.screen import ScreenContext
 
 
 def msg(role="user", content="x", **extra):
@@ -19,7 +20,7 @@ def tool_call_msg():
 
 class TestCacheMarkers(UnitTestCase):
 	def refresh(self, messages, history_end, prompt):
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace("test"))
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		runner.history_end_index = history_end
 		runner.prompt_index = prompt
 		runner.refresh_cache_markers(messages)

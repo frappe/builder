@@ -181,6 +181,7 @@ import {
 } from "@/data/plugins";
 import { openHandlers } from "@/plugins/context";
 import { stopDevPlugin } from "@/plugins/devPlugin";
+import { useBobPanel } from "@/components/ai/bobPanel";
 import useBuilderStore from "@/stores/builderStore";
 import { confirm } from "@/utils/helpers";
 import { Badge, Button, LoadingIndicator, toast, Tooltip } from "frappe-ui";
@@ -223,12 +224,13 @@ const stop = async () => {
 const readme = computed(() => (details.value?.readme ? renderMarkdown(details.value.readme) : ""));
 
 const builderStore = useBuilderStore();
+const { open: openBob } = useBobPanel();
 
-/** Off for now: Settings stays open over the Chat tab, and the dashboard has no Chat tab. */
+/** Off for now: Settings stays open over Bob's panel. */
 const isChangeWithBobShown = false;
 
 const changeWithBob = () => {
-	builderStore.leftPanelActiveTab = "Chat";
+	openBob();
 	builderStore.aiPromptDraft = `Change the ${details.value?.label} plugin: `;
 };
 

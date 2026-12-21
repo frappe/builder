@@ -4,9 +4,9 @@ from unittest.mock import patch
 
 from frappe.tests import IntegrationTestCase
 
-from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
+from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.test_page_changes import heading, make_page
 from builder.mcp import tools
 
@@ -19,7 +19,9 @@ def notes_tool(name: str, side: str = "server", arguments: tuple = (), **fields)
 	return Tool(name, side, f"The notes app's {name}.", parameters, **fields)
 
 
-class NotesWorkspace(PageWorkspace):
+class NotesWorkspace(AgentWorkspace):
+	guide = "Notes guide for the site."
+
 	@classmethod
 	def get_tools(cls) -> list[Tool]:
 		return [
@@ -45,16 +47,17 @@ class NotesWorkspace(PageWorkspace):
 		]
 
 	@classmethod
-	def get_guide(cls, page_id: str | None) -> str:
-		return f"Notes guide for {page_id or 'the site'}."
+	def get_page_context(cls, page_id: str) -> str:
+		return f"Notes guide for {page_id}."
 
 
 class TestAppTools(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		CLEARED.clear()
-		for target in ("builder.mcp.tools.catalog", "builder.ai.agent.workspace"):
-			self.enterContext(patch(f"{target}.get_installed_workspaces", return_value=[NotesWorkspace]))
+		self.enterContext(
+			patch("builder.ai.agent.workspace.get_app_workspaces", return_value=[("notes", NotesWorkspace)])
+		)
 
 	def test_an_apps_tools_that_run_on_the_site_come_after_builders(self):
 		names = [listed["name"] for listed in tools.definitions()]

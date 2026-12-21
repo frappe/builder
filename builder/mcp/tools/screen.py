@@ -4,12 +4,10 @@ through Builder. Bob gets the same screen with each message."""
 import frappe
 from frappe.utils import pretty_date
 
-from builder.ai.agent.page.context import PageContext, render_selection
+from builder.ai.agent.page.context import render_selection
 from builder.ai.agent.registry import Tool
-from builder.ai.agent.workspace import get_workspace_class
 from builder.ai.page_writer import load_page_root
-from builder.ai.screen import get_shared_screen
-from builder.ai.session import page_of
+from builder.ai.screen import ScreenContext, get_shared_screen
 
 NO_SCREEN = "No Builder tab of the user's sent its screen in the last two hours."
 
@@ -18,12 +16,12 @@ def run_read_screen(ctx, args: dict) -> str:
 	shared = get_shared_screen()
 	if not shared:
 		return NO_SCREEN
-	home, screen = shared["home"], shared["screen_context"]
-	page_id = page_of(home)
+	screen = ScreenContext.from_dict(shared["screen_context"])
+	page_id = screen.page_id
 	parts = [
-		f"The user's Builder tab, {pretty_date(shared['at'])}: {get_place(home, page_id)}",
-		get_selection(page_id, screen) if page_id else "",
-		get_app_screen(home, screen),
+		f"The user's Builder tab, {pretty_date(shared['at'])}: {get_place(screen.home, page_id)}",
+		get_selection(page_id, screen.values) if page_id else "",
+		get_app_screen(screen),
 	]
 	return "\n\n".join(part for part in parts if part)
 
@@ -52,18 +50,14 @@ def get_selection(page_id: str, screen: dict) -> str:
 	return ""
 
 
-def get_app_screen(home: str, screen: dict) -> str:
-	"""What the home's workspace tells Bob about the screen, such as the record open in an app's view."""
+def get_app_screen(screen: ScreenContext) -> str:
+	"""What the app whose plugin shows the screen tells Bob about it, such as the record open in its view."""
 	try:
-		workspace = get_workspace_class(home)(home, screen_context=screen)
+		app = screen.app
 	except frappe.ValidationError:
 		frappe.clear_messages()
 		return ""
-	# read_page tells the page
-	providers = [
-		provider for provider in workspace.context_providers if not isinstance(provider, PageContext)
-	]
-	return "\n\n".join(text for provider in providers if (text := provider.text(None)))
+	return app.get_screen_text(screen.values) if app else ""
 
 
 read_screen = Tool(

@@ -10,7 +10,7 @@ from urllib.parse import quote_plus
 import bs4 as bs
 import frappe
 import frappe.utils
-from frappe.utils import now, set_request
+from frappe.utils import now, sbool, set_request
 from frappe.utils.caching import redis_cache
 from frappe.utils.jinja import render_template
 from frappe.utils.telemetry import capture
@@ -371,11 +371,6 @@ class BuilderPage(WebsiteGenerator):
 	def on_trash(self):
 		self.clear_route_cache()
 
-		from builder.ai.session import AISession, page_home
-
-		# another user's chat on this page goes too, whoever deletes the page
-		AISession.delete_home(page_home(self.name))
-
 		if self.is_template and self.template_group:
 			if frappe.conf.developer_mode:
 				delete_template_page_fixture(self, app=frappe.conf.get("template_target_app") or "builder")
@@ -502,10 +497,11 @@ class BuilderPage(WebsiteGenerator):
 		return PageVersionRestore(self.name, data).add_token_overrides(blocks) if blocks else blocks
 
 	@frappe.whitelist()
-	def restore_snapshot(self, snapshot: str, shared: str = "none"):
+	def restore_snapshot(self, snapshot: str, shared: str = "none", live: bool = False):
 		"""Restore a version and put it where the page is: live, staging or draft only, so
 		the blocks go out with the scripts and page settings, which have no draft. An AI
-		revert stays in the draft: it undoes one turn's or one agent's edits there.
+		revert stays in the draft: it undoes one turn's or one agent's edits there, unless
+		`live` says the turn's edits went out by auto-publish, so their revert goes out too.
 
 		`shared` says what happens to the shared documents the version pins: "none" leaves
 		them as they are, "all_pages" restores them for every page that uses them, and
@@ -522,6 +518,7 @@ class BuilderPage(WebsiteGenerator):
 				"Builder Page", self.name, keep=KEEP_AUTO_SNAPSHOTS, snapshot_type=AUTO_SNAPSHOT_TYPE
 			)
 		data = frappe.parse_json(snap.data)
+		live = sbool(live)
 		restore = PageVersionRestore(self.name, data)
 		# shared documents first, so a deleted script that comes back can be linked again
 		if shared == "all_pages":
@@ -535,7 +532,7 @@ class BuilderPage(WebsiteGenerator):
 		blocks = self.draft_blocks
 		warnings = collect_restore_warnings(blocks) + self.unlink_deleted_scripts()
 		self.save()
-		if not is_revert:
+		if not is_revert or live:
 			self.republish()
 		return {"draft_blocks": blocks, "warnings": warnings}
 
@@ -684,9 +681,11 @@ class BuilderPage(WebsiteGenerator):
 		if not page_data:
 			page_data = {}
 
+		# a data script's title (one record per URL) is the tab's, so it is the share title too
+		title = page_data.get("title") or self.page_title
 		metatags = {
-			"title": self.page_title or "My Page",
-			"description": self.meta_description or self.page_title,
+			"title": title or "My Page",
+			"description": self.meta_description or title,
 			"image": self.meta_image or self.preview,
 		}
 		metatags.update(page_data.get("metatags", {}))
@@ -793,11 +792,11 @@ class BuilderPage(WebsiteGenerator):
 		)
 		self.db_set("preview", public_path, commit=True, update_modified=False)
 
-	def get_preview_html(self, color_scheme: str | None = None) -> str:
+	def get_preview_html(self, color_scheme: str | None = None, route_variables: dict | None = None) -> str:
 		"""Render this page in preview mode (uses draft_blocks when present), so a
 		preview can be generated for unpublished/draft pages too — not just for
 		pages reachable via their published route. `color_scheme` ("light"/"dark")
-		forces that mode, as the editor's preview does."""
+		forces that mode, and `route_variables` fill a dynamic route, as the editor's preview does."""
 		# set_request() swaps frappe.local.request for a faked GET request. When
 		# this runs synchronously inside a real web request (e.g. run_doc_method),
 		# that clobbers the live request and drops its `after_response`, which
@@ -810,7 +809,7 @@ class BuilderPage(WebsiteGenerator):
 			set_request(method="GET", path=f"/{self.route or ''}")
 			frappe.local.request.for_preview = True
 			frappe.local.no_cache = 1
-			frappe.local.form_dict = frappe._dict(previous_form_dict)
+			frappe.local.form_dict = frappe._dict({**previous_form_dict, **(route_variables or {})})
 			if color_scheme:
 				frappe.local.form_dict.prefers_color_scheme = color_scheme
 			renderer = BuilderPageRenderer(path="")

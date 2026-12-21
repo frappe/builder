@@ -134,6 +134,8 @@ class ScenarioRun:
 		self.out_dir = out_dir
 		# what the first turn ended on, when the scenario answers it with a follow_up
 		self.first_reply: dict | None = None
+		# the page a follow_up_elsewhere comes from
+		self.second_page = None
 
 	def execute(self) -> dict:
 		started = frappe.utils.now_datetime()
@@ -154,6 +156,9 @@ class ScenarioRun:
 			}
 		finally:
 			self.clean_up(page.name, started)
+			if self.second_page:
+				frappe.delete_doc("Builder Page", self.second_page.name, force=True, ignore_permissions=True)
+				frappe.db.commit()  # nosemgrep
 
 	def make_page(self):
 		blocks = None
@@ -173,12 +178,14 @@ class ScenarioRun:
 		return page
 
 	def run_turn(self, page):
-		from builder.ai.session import AISession, page_home
+		from builder.ai.session import AISession
 
-		session = AISession.create({"home": page_home(page.name)}, self.model)
+		session = AISession.create(self.model)
 		runner = self.send(session, page, self.scenario.prompt)
 		if self.scenario.follow_up:
 			self.first_reply = self.final_reply(session.name)
+			if self.scenario.follow_up_elsewhere:
+				self.second_page = page = self.make_page()
 			runner = self.send(session, page, self.scenario.follow_up)
 		return runner
 
@@ -186,15 +193,19 @@ class ScenarioRun:
 		from builder.ai import llm
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.page.workspace import PageWorkspace
+		from builder.ai.screen import ScreenContext
 		from builder.ai.session import page_home
 
-		session.append_message("user", text, message_type="chat", task_type="agent")
+		home = page_home(page.name)
+		session.append_message(
+			"user", text, message_type="chat", task_type="agent", metadata={"screen_context": {"home": home}}
+		)
 		frappe.db.commit()  # nosemgrep
 		runner = AgentRunner(
 			text,
 			self.model,
 			llm.resolve_api_key(self.model),
-			workspace=PageWorkspace(page_home(page.name)),
+			workspace=PageWorkspace(ScreenContext(home)),
 			session_id=session.name,
 		)
 		runner.run()

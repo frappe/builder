@@ -3,13 +3,13 @@ calls a model, and his guides come with his prompt."""
 
 from typing import TYPE_CHECKING
 
-from builder.ai.agent.context import GuideContext
 from builder.ai.agent.edits import composition_notes
 from builder.ai.agent.page.context import render_page_context
 from builder.ai.agent.page_changes import create_page as insert_page
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.generate import dropped_lines_note
 from builder.ai.agent.tools.settings import emit_refetch
+from builder.ai.agent.workspace import get_app_guides
 from builder.ai.page_writer import persist_page
 from builder.ai.prompts import Prompts
 from builder.ai.skills import Skills
@@ -22,8 +22,8 @@ GUIDES = {
 	"markup": lambda: f"{Prompts.MARKUP}\n\n{Prompts.STYLING_RULES}\n\n{Prompts.AI_TELLS}",
 	"new-page": lambda: Skills.read("new-page"),
 	"components": lambda: Skills.read("components"),
-	# Each app's guide for a chat with no page, as Bob gets it on the dashboard
-	"apps": lambda: GuideContext().text(None) or "The site has no other app with tools.",
+	# Each app's guide, as Bob's system prompt has it
+	"apps": lambda: get_app_guides() or "The site has no other app with tools.",
 }
 
 

@@ -6,8 +6,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import markup
-from builder.ai.agent.context import ContextProvider
-from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.page_writer import load_page_root
 from builder.ai.screen import SCREEN_KEY, share_screen
 from builder.ai.session import page_home
@@ -16,25 +15,17 @@ from builder.mcp import tools
 from builder.mcp.tools import screen
 
 
-class SectionScreen(ContextProvider):
-	def __init__(self, section: str):
-		self.section = section
-
-	def text(self, turn) -> str:
-		return f"The user has the shop's {self.section} open."
-
-
-class ShopWorkspace(PageWorkspace):
+class ShopWorkspace(AgentWorkspace):
 	screen_keys = ("section",)
 
-	@property
-	def context_providers(self) -> tuple:
-		return (SectionScreen(self.screen_context["section"]), *super().context_providers)
+	@classmethod
+	def get_screen_text(cls, values: dict) -> str:
+		return f"The user has the shop's {values['section']} open."
 
 
 def share_shop_screen():
-	with patch("builder.ai.screen.get_workspace_class", return_value=ShopWorkspace):
-		share_screen("acme/shop", {"section": "orders"})
+	with patch("builder.ai.screen.get_screen_workspace", return_value=ShopWorkspace):
+		share_screen({"home": "acme/shop", "section": "orders"})
 
 
 class TestScreen(IntegrationTestCase):
@@ -54,7 +45,7 @@ class TestScreen(IntegrationTestCase):
 			{"id": "screenhd01", "label": "Heading 'Hello'"},
 			{"id": "notsaved01", "label": "New block"},
 		]
-		share_screen(page_home(page_id), {"selected_blocks": selected})
+		share_screen({"home": page_home(page_id), "selected_blocks": selected})
 		text = self.read()
 		self.assertIn(f"on the page 'Morning' (route: {route}, id: {page_id})", text)
 		ref = markup.short_refs(load_page_root(page_id))["screenhd01"]
@@ -63,13 +54,15 @@ class TestScreen(IntegrationTestCase):
 
 	def test_a_page_deleted_since_it_was_shared(self):
 		page_id = make_page("Gone", f"screen-{frappe.generate_hash(length=6)}", [heading("screenhd02", "Hi")])
-		share_screen(page_home(page_id), {"selected_blocks": [{"id": "screenhd02", "label": "Heading"}]})
+		share_screen(
+			{"home": page_home(page_id), "selected_blocks": [{"id": "screenhd02", "label": "Heading"}]}
+		)
 		frappe.db.delete("Builder Page", page_id)
 		self.assertTrue(self.read().endswith("the editor, on a page that was deleted since."))
 
 	def test_a_view_tells_what_its_workspace_tells_bob(self):
 		share_shop_screen()
-		with patch("builder.mcp.tools.screen.get_workspace_class", return_value=ShopWorkspace):
+		with patch("builder.ai.screen.get_screen_workspace", return_value=ShopWorkspace):
 			text = self.read()
 		self.assertIn("the plugin view acme/shop.", text)
 		self.assertIn("The user has the shop's orders open.", text)
@@ -81,5 +74,5 @@ class TestScreen(IntegrationTestCase):
 	def test_no_screen_and_a_screen_too_large_to_keep(self):
 		self.assertEqual(self.read(), screen.NO_SCREEN)
 		with self.assertRaises(frappe.ValidationError):
-			share_screen("dashboard", {"canvas_theme": "x" * 5000})
+			share_screen({"home": "dashboard", "canvas_theme": "x" * 5000})
 		self.assertEqual(self.read(), screen.NO_SCREEN)

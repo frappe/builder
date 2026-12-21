@@ -3,6 +3,7 @@ model, the tools in pages.py and screen.py, and the tools of the site's other ap
 
 from dataclasses import dataclass
 
+from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import Tool, build_default_registry
 from builder.ai.agent.workspace import get_installed_workspaces
 from builder.mcp.tools import pages, screen
@@ -27,8 +28,9 @@ BOB_TOOLS = (
 	"seed_sample_data",
 	"connect_form",
 )
-# Arguments of Bob's tools that belong to his chat turn: its reply, and the pages it names beside the open one.
-TURN_ARGUMENTS = ("reply", "page_id", "pages")
+# Arguments of Bob's tools that belong to his chat turn: its reply, and the pages it names among or beside its
+# open ones. A tool that works on a page takes PAGE_ARGUMENT in their place.
+TURN_ARGUMENTS = ("reply", "page", "page_id", "pages")
 PAGE_ARGUMENT = {"type": "string", "description": "The page's id, route or title."}
 # They rewrite blocks of the page the agent saw, so they name the version they were written for.
 BLOCK_WRITES = ("edit_page", "write_page")
@@ -102,10 +104,12 @@ def get_offered_tools(asks_user: bool = False) -> dict[str, OfferedTool]:
 
 def get_app_tools() -> list[Tool]:
 	"""The tools of each installed app's workspace that run on the site or ask first. A tool that streams a
-	model's work or waits in the chat has no counterpart here."""
+	model's work, waits in the chat or needs its app's workspace open has no counterpart here: a call opens
+	only the page it names."""
 	return [
 		tool
 		for workspace in get_installed_workspaces()
 		for tool in workspace.get_tools()
-		if (tool.side == "server" and not tool.artifact) or tool.needs_approval
+		if ((tool.side == "server" and not tool.artifact) or tool.needs_approval)
+		and tool.require_workspace in (None, PageWorkspace)
 	]

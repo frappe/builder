@@ -82,35 +82,31 @@ def run_read_page(ctx: "ToolContext", args: dict) -> str:
 			f"FAILED: {why}. Find it with query_records('Builder Page', fields=['name', "
 			"'route', 'page_title'], filters={'page_title': ['like', '%<word>%']})."
 		)
-	if page_id == ctx.workspace.page_id:
+	if page := ctx.workspace.pages.get(page_id):
 		parts = [
-			render_page_context(ctx.workspace.root, ctx.workspace.focus_block_ids, ctx.workspace.style_sets),
+			render_page_context(page.root, ctx.workspace.focus_block_ids, ctx.workspace.style_sets),
 			render_scripts(page_id),
-			ctx.workspace.new_page_skill(ctx),
+			ctx.workspace.new_page_skill(ctx) if page is ctx.workspace.page else "",
 		]
 		return "\n\n".join(part for part in parts if part) or "The open page has no blocks yet."
-	edits = getattr(ctx.workspace, "page_changes", None)
-	held = edits.tree_of(page_id) if edits else None
-	if held is None:
-		if ctx.workspace.page_read_count >= MAX_PAGE_READS_PER_TURN:
-			return "Page-read limit reached for this turn: work with the references you have."
-		ctx.workspace.page_read_count += 1
+	if ctx.workspace.page_read_count >= MAX_PAGE_READS_PER_TURN:
+		return "Page-read limit reached for this turn: work with the references you have."
+	ctx.workspace.page_read_count += 1
 
 	from builder.ai.page_writer import load_page_root
 
 	title, route = frappe.db.get_value("Builder Page", page_id, ["page_title", "route"])
 	label = f"Page '{title or page_id}' (route: {route})"
-	root = held.root if held else load_page_root(page_id)
+	root = load_page_root(page_id)
 	if root is None:
 		return f"{label} has no blocks yet."
 	components = render_components(root)
 	fonts_missing = font_warning(root)
 	digest = design_digest(root)
 	prefix = "abcdefgh"[(ctx.workspace.page_read_count - 1) % 8]
-	pending = " It includes the edits you prepared for it this turn." if held else ""
 	header = (
-		f"{label}: another page of this site. To change it, edit_other_page(page='{page_id}') with these "
-		f"refs; such edits wait for the user's OK.{pending}"
+		f"{label}: another page of this site, not open this turn. To change it, open it with "
+		f"open_workspace('builder/page', '{page_id}'): its outline comes back with the refs edit_page takes."
 	)
 	parts = [
 		header,

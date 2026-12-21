@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 
+from builder.ai.agent.page.workspace import PAGE_ARG, PageWorkspace
 from builder.ai.agent.registry import Tool
 from builder.ai.public_files import publish_attachments
 
@@ -176,6 +177,7 @@ def script_labels(running: str, done: str, name: str | None) -> tuple[str, str]:
 set_page_script = Tool(
 	name="set_page_script",
 	on_page=True,
+	require_workspace=PageWorkspace,
 	describe=lambda ctx, args: script_labels("Adding", "Added", args.get("name")),
 	side="server",
 	handler=apply_set_page_script,
@@ -190,6 +192,7 @@ set_page_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script": {
 				"type": "string",
 				"description": "The full JavaScript or CSS source code to add to the page.",
@@ -214,6 +217,7 @@ set_page_script = Tool(
 attach_page_script = Tool(
 	name="attach_page_script",
 	on_page=True,
+	require_workspace=PageWorkspace,
 	label=("Attaching a shared script", "Attached a shared script"),
 	side="server",
 	handler=apply_attach_page_script,
@@ -229,6 +233,7 @@ attach_page_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script_name": {
 				"type": "string",
 				"description": (
@@ -244,6 +249,7 @@ attach_page_script = Tool(
 update_script = Tool(
 	name="update_script",
 	on_page=True,
+	require_workspace=PageWorkspace,
 	describe=lambda ctx, args: script_labels("Updating", "Updated", args.get("script_name")),
 	side="server",
 	handler=apply_update_script,
@@ -258,6 +264,7 @@ update_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script_name": {
 				"type": "string",
 				"description": "The exact 'script_name' value returned by get_page_scripts (e.g. 'BSC-00001'). Never invent this value.",
@@ -279,6 +286,7 @@ update_script = Tool(
 detach_page_script = Tool(
 	name="detach_page_script",
 	on_page=True,
+	require_workspace=PageWorkspace,
 	describe=lambda ctx, args: script_labels("Removing", "Removed", args.get("script_name")),
 	side="server",
 	handler=apply_detach_page_script,
@@ -291,6 +299,7 @@ detach_page_script = Tool(
 	parameters={
 		"type": "object",
 		"properties": {
+			"page": PAGE_ARG,
 			"script_name": {
 				"type": "string",
 				"description": "The exact 'script_name' value returned by get_page_scripts. Never invent this value.",

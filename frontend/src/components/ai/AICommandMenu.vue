@@ -59,7 +59,7 @@
 						<span
 							:class="[
 								item.icon,
-								'size-4 shrink-0',
+								'mr-1 size-4 shrink-0',
 								item.theme === 'red' ? 'text-ink-red-7' : 'text-ink-gray-6',
 							]" />
 					</template>
