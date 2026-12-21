@@ -3,16 +3,18 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
-from builder.ai.agent.context import AgentContext, ContextProvider
+from builder.ai.agent.context import ContextProvider, GuideContext
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.context import PageContext
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import ToolRegistry, build_default_registry
 from builder.ai.agent.tree import WorkingTree
+from builder.ai.agent.workspace import AgentWorkspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 
 
-def get_app_context(page_id):
+def get_guide(page_id):
 	return f"Instructions for {page_id}"
 
 
@@ -22,22 +24,62 @@ def get_no_context(page_id):
 
 def hooks(hook, *args, **kwargs):
 	if hook == "builder_agent_context":
-		return [f"{__name__}.get_app_context", f"{__name__}.get_no_context"]
+		return [f"{__name__}.get_guide", f"{__name__}.get_no_context"]
 	return []
 
 
+class AppWorkspace(AgentWorkspace):
+	name = "notes"
+	guide = "Notes are the app's lists."
+
+	@classmethod
+	def get_page_context(cls, page_id):
+		return f"Context for {page_id}"
+
+
+def installed(*workspaces):
+	apps = [(f"app_{index}", workspace) for index, workspace in enumerate(workspaces)]
+	return patch("builder.ai.agent.workspace.get_app_workspaces", return_value=apps)
+
+
 class TestAgentContext(UnitTestCase):
-	def test_apps_add_instructions_for_the_open_page(self):
-		workspace = PageWorkspace(page_home("page-x"))
+	def test_every_installed_workspace_tells_about_the_page_after_the_hooks(self):
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("dashboard"))
+		)
+		with patch("frappe.get_hooks", side_effect=hooks), installed(AppWorkspace, AgentWorkspace):
+			self.assertEqual(
+				GuideContext("page-x").text(runner), "Instructions for page-x\n\nContext for page-x"
+			)
+
+	def test_the_turn_adds_the_apps_page_context_after_the_homes_context(self):
+		workspace = PageWorkspace(ScreenContext(page_home("page-x")))
 		runner = AgentRunner("hi", model="m", api_key="k", workspace=workspace)
-		provider = next(p for p in workspace.context_providers if isinstance(p, AgentContext))
+		provider = runner.context_providers[len(workspace.context_providers)]
 		with patch("frappe.get_hooks", side_effect=hooks):
 			self.assertEqual(provider.text(runner), "Instructions for page-x")
 
-	def test_a_dashboard_chat_asks_apps_with_no_page(self):
-		runner = AgentRunner("hi", model="m", api_key="k")
-		with patch("frappe.get_hooks", side_effect=hooks):
-			self.assertEqual(AgentContext().text(runner), "Instructions for None")
+	def test_a_turn_with_no_page_asks_only_the_hooks(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
+		with patch("frappe.get_hooks", side_effect=hooks), installed(AppWorkspace):
+			self.assertEqual(GuideContext().text(runner), "Instructions for None")
+
+	def test_every_apps_guide_is_in_the_system_prompt_at_every_home(self):
+		with installed(AppWorkspace, AgentWorkspace):
+			prompts = {
+				AgentRunner(
+					"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(home))
+				).system_prompt
+				for home in (page_home("page-x"), "dashboard")
+			}
+
+		self.assertEqual(len(prompts), 1)
+		self.assertTrue(
+			prompts.pop().endswith(
+				"# Installed apps\n\n## app_0\nOpen its workspace with open_workspace('app_0/notes', <target>).\n"
+				"Notes are the app's lists."
+			)
+		)
 
 
 class Fixed(ContextProvider):
@@ -50,7 +92,7 @@ class Fixed(ContextProvider):
 
 class TestContextProviders(UnitTestCase):
 	def test_the_context_joins_each_providers_text_in_order(self):
-		runner = AgentRunner("hi", model="m", api_key="k")
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
 		runner.loop_model = "m"
 		runner.context_providers = (Fixed("first"), Fixed(""), Fixed("second"))
 
@@ -70,13 +112,13 @@ class TestHomePageNudge(IntegrationTestCase):
 		frappe.db.set_single_value("Builder Settings", "home_page", "")
 		frappe.db.set_single_value("Website Settings", "home_page", "")
 
-	def nudge(self, root=EMPTY, registry=None) -> str:
+	def nudge(self, root=EMPTY, tools=None) -> str:
 		runner = AgentRunner(
 			"Build my bakery's site",
 			model="m",
 			api_key="k",
-			workspace=PageWorkspace(page_home("page-x")),
-			registry=registry,
+			workspace=PageWorkspace(ScreenContext(page_home("page-x"))),
+			tools=tools,
 		)
 		runner.workspace.tree = WorkingTree(root)
 		return PageContext(runner.workspace).home_page_text(runner)
@@ -106,4 +148,4 @@ class TestHomePageNudge(IntegrationTestCase):
 		registry = ToolRegistry()
 		registry.extend([default.get(name) for name in default.names() if name != "set_home_page"])
 
-		self.assertEqual(self.nudge(registry=registry), "")
+		self.assertEqual(self.nudge(tools=registry), "")

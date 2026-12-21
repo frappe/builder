@@ -194,6 +194,14 @@ def find_app_plugin(app: str, plugin: str) -> AppPlugin | None:
 	return next((found for found in get_app_plugins(app) if found.name == plugin), None)
 
 
+def get_plugin_app(plugin: str) -> str | None:
+	"""The app that ships this plugin. A plugin in development has no app on its row, so the
+	installed apps' manifests on disk are searched for it."""
+	if app := frappe.db.get_value(INSTALLATION_DOCTYPE, {"plugin": plugin}, "source_app"):
+		return app
+	return next((app for app in frappe.get_installed_apps() if find_app_plugin(app, plugin)), None)
+
+
 def sync_app_plugins() -> None:
 	"""Make each app plugin's row match its build, and drop the orphan rows.
 

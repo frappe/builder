@@ -10,7 +10,7 @@
  * types reach most of the editor's source.
  */
 declare module "builder" {
-	import type { Component, ComputedRef, DefineComponent, SlotsType } from "vue";
+	import type { Component, ComputedRef } from "vue";
 
 	type RegistryEntry = {
 		name: string;
@@ -107,6 +107,8 @@ declare module "builder" {
 		icon: string | Component;
 		component: Component;
 		props?: () => Record<string, unknown>;
+		/** What Bob's panel offers to send while the view is open and its chat is empty. It shows the first 3. */
+		suggestions?: { label: string; prompt: string }[];
 	};
 
 	export const leftPanelTabs: Registry<LeftPanelTab>;
@@ -152,44 +154,12 @@ declare module "builder" {
 	 */
 	export function insertBlock(options: Record<string, unknown>): Block | undefined;
 
-	export type AIChatSuggestion = {
-		/** What the button shows. */
-		label: string;
-		/** What a click puts in the composer, for the user to finish and send. */
-		prompt: string;
-	};
-
 	/**
-	 * Bob's chat panel, for a plugin's own view, such as a dashboard item. It fills its container.
-	 *
-	 * The chat has no page: Bob works on the site, with the tools and the context that apps give
-	 * through `builder_agent_tools` and `builder_agent_context`, and on one page each turn through
-	 * `work_on_page`. The user's chats are the same in every plugin. In the editor, open the Chat
-	 * tab instead: `useBuilderStore().leftPanelActiveTab = "Chat"`.
+	 * Share what the view shows with Bob's chat and with agents outside Builder. Call it in the setup of a view
+	 * the plugin registers, or of a child of one. Its keys are the `screen_keys` of the Bob workspace of the
+	 * plugin's app: Builder refuses any other. `home` names one of the plugin's places: "blog" gives "<plugin>:blog". Bob's turns sent from this view run at that home.
 	 */
-	export const AIChatPanel: DefineComponent<
-		{
-			suggestions?: AIChatSuggestion[];
-			placeholder?: string;
-			/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front: "blog" gives "<plugin>:blog". Defaults to the plugin's one home. */
-			home?: string;
-			/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
-			context?: () => Record<string, unknown>;
-		},
-		{},
-		{},
-		{},
-		{},
-		{},
-		{},
-		{},
-		string,
-		{},
-		{},
-		{},
-		/** `actions`: buttons at the end of the panel's header, such as Close. */
-		SlotsType<{ actions?: {} }>
-	>;
+	export function sharePluginScreen(screenContext: () => Record<string, unknown>, home?: string): void;
 
 	/** Call from a draggable element's dragstart; the canvas inserts the block where it is dropped. */
 	export function startBlockDrag(event: DragEvent, options: Record<string, unknown>): void;

@@ -151,6 +151,23 @@ class TestBuilderPage(IntegrationTestCase):
 		self.assertIs(frappe.local.form_dict, form_dict)
 		self.assertNotIn("prefers_color_scheme", frappe.form_dict)
 
+	def test_get_preview_html_fills_a_dynamic_route_with_the_given_values(self):
+		page = frappe.get_doc(
+			{
+				"doctype": "Builder Page",
+				"page_title": "Preview Values",
+				"route": "/preview-values/<slug>",
+				"page_data_script": "data.title = 'Partner ' + (frappe.form_dict.slug or 'none')",
+			}
+		).insert()
+		form_dict = frappe.local.form_dict
+
+		html = page.get_preview_html(route_variables={"slug": "acme"})
+
+		self.assertIn("<title>Partner acme</title>", html)
+		self.assertIs(frappe.local.form_dict, form_dict)
+		self.assertNotEqual(frappe.form_dict.get("slug"), "acme")
+
 	def test_onload(self):
 		getdoc("Builder Page", self.page.name)
 		self.assertEqual(frappe.response.docs[0].get("__onload").get("builder_path"), "builder")

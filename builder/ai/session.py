@@ -11,8 +11,9 @@ from builder.ai.documents import TurnDocuments
 # run of empty "New chat" sessions, shallow enough to stay one small query.
 RECENT_SESSION_SCAN = 20
 
-# A chat's home is the place it lives, as "<kind>:<name>" or a bare "<kind>". Builder has
-# the "page" and "dashboard" kinds. A plugin's kind is its name, as "<publisher>/<plugin>".
+# A home is the screen a turn runs at, as "<kind>:<name>" or a bare "<kind>". Builder has the
+# "page" and "dashboard" kinds. A plugin's kind is its name, as "<publisher>/<plugin>". A chat
+# has no home: each message's screen context names the home it was sent from.
 PAGE_KIND = "page"
 
 
@@ -72,24 +73,16 @@ class AISession:
 
 	@classmethod
 	def can_open(cls, session_id: str) -> bool:
-		"""A user's chats are global: each one opens from any home."""
+		"""A user's chats are global: each one opens from anywhere."""
 		return frappe.db.get_value(cls.DOCTYPE, session_id, "session_user") == frappe.session.user
 
 	@classmethod
-	def delete_home(cls, home: str) -> None:
-		"""Every user's chats that live at the home go. A chat that went on elsewhere lives
-		there now, and stays."""
-		for session in frappe.get_all(cls.DOCTYPE, {"home": home}, pluck="name"):
-			frappe.delete_doc(cls.DOCTYPE, session, ignore_missing=True, ignore_permissions=True)
-
-	@classmethod
-	def create(cls, values: dict, model: str | None = None):
+	def create(cls, model: str | None = None):
 		"""Insert a fresh Active session. A chat gets one with its first message."""
 		doc = frappe.get_doc(
 			{
 				"doctype": cls.DOCTYPE,
 				"session_user": frappe.session.user,
-				**values,
 				"status": "Active",
 				"selected_model": model or "",
 				"last_interaction_on": frappe.utils.now_datetime(),
@@ -126,22 +119,6 @@ class AISession:
 	@property
 	def name(self):
 		return self._doc.name
-
-	@property
-	def home(self) -> str:
-		return self._doc.home
-
-	@property
-	def page(self) -> str | None:
-		return page_of(self._doc.home)
-
-	def move_to(self, home: str) -> None:
-		"""The chat goes on from another place, and lives there now. Its home is where the
-		server's own turns (a build, a resume) report, and which screen opens it first."""
-		if self._doc.home == home:
-			return
-		self._doc.home = home
-		frappe.db.set_value(self.DOCTYPE, self._doc.name, "home", home, update_modified=False)
 
 	@property
 	def selected_model(self):
@@ -204,17 +181,17 @@ class AISession:
 		return cls.load_metadata(metadata_json)
 
 	@classmethod
-	def last_working_page(cls, session_id: str | None) -> dict | None:
-		"""The page the latest reply of a dashboard chat worked on, if any."""
+	def latest_reply_metadata(cls, session_id: str | None) -> dict:
+		"""What the chat's latest reply left: the pages it worked on, and how it left them."""
 		if not session_id:
-			return None
+			return {}
 		metadata_json = frappe.db.get_value(
 			cls.MESSAGE_DOCTYPE,
 			{"session": session_id, "role": "assistant"},
 			"metadata_json",
 			order_by="creation desc",
 		)
-		return cls.load_metadata(metadata_json).get("workingPage")
+		return cls.load_metadata(metadata_json)
 
 	@staticmethod
 	def row_to_message(row: dict) -> dict:
@@ -288,6 +265,7 @@ class AISession:
 		history = list(reversed(rows[1:])) if rows else []
 		replay_images = self.images_to_replay(history) if include_images else {}
 		replay_documents = self.documents_to_replay(history)
+		last_page_id = None
 		out: list[dict] = []
 		for i, r in enumerate(history):
 			content = (r.get("content") or "").strip()
@@ -307,7 +285,9 @@ class AISession:
 			if role == "assistant":
 				content = self.sources_context_content(content, r.get("metadata_json"))
 			if role == "user":
-				content = self.sent_from(content, r.get("metadata_json"))
+				page = self.load_metadata(r.get("metadata_json")).get("page") or {}
+				content = self.sent_from(content, page, last_page_id)
+				last_page_id = page.get("page_id")
 			parts = replay_documents.get(i, []) + (replay_images[i].parts() if i in replay_images else [])
 			if parts:
 				out.append({"role": role, "content": [{"type": "text", "text": content}, *parts]})
@@ -344,10 +324,11 @@ class AISession:
 				budget -= min(budget, documents.chars())
 		return picked
 
-	def sent_from(self, content: str, metadata_json: str | None) -> str:
-		"""A message sent from another page says so: its "this page" meant that one."""
-		page = self.load_metadata(metadata_json).get("page") or {}
-		if not page.get("page_id") or page["page_id"] == self.page:
+	@staticmethod
+	def sent_from(content: str, page: dict, last_page_id: str | None) -> str:
+		"""A message sent from another page than the message before says so: its "this page" meant
+		that one. It hangs on the history alone, so a turn on another page keeps the prompt cache."""
+		if not page.get("page_id") or page["page_id"] == last_page_id:
 			return content
 		return f"[Sent from the page '{page.get('title')}' ({page.get('route')}), id {page['page_id']}]\n{content}"
 

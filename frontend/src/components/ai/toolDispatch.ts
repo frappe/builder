@@ -173,13 +173,15 @@ export class ToolDispatcher {
 		}
 		if (args.name !== undefined) block.blockName = args.name;
 		if (args.attributes) {
+			// One copy per key, as tree.merge_attributes keeps: the published page applies customAttributes over
+			// attributes, so a copy left in the other map shadows this write or outlives its removal.
 			Object.entries(args.attributes).forEach(([key, value]) => {
-				if (STANDARD_ATTRS.has(key)) {
-					block.setAttribute(key, value as string | undefined);
-					delete block.customAttributes[key];
-				} else {
-					block.customAttributes[key] = value as string | undefined;
-				}
+				const [mine, other] = STANDARD_ATTRS.has(key)
+					? [block.attributes, block.customAttributes]
+					: [block.customAttributes, block.attributes];
+				delete other[key];
+				if (value === null || value === undefined) delete mine[key];
+				else mine[key] = value as string;
 			});
 		}
 		// props = {name: value}. Starts from the instance's OWN props so untouched

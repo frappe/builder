@@ -7,6 +7,7 @@ from builder.ai import llm
 from builder.ai.agent import next_steps
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import chunk, heading, make_page
 
@@ -38,9 +39,13 @@ class TestNextStepsInATurn(IntegrationTestCase):
 	saved reply carries them as metadata the chat shows as buttons."""
 
 	def setUp(self):
+		# the turn commits (AgentRunner.checkpoint); patched out so the test's rollback removes what it made
+		commit = patch.object(frappe.db, "commit")
+		commit.start()
+		self.addCleanup(commit.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Studio", f"next-steps-{tag}", [heading("studiohead", "Stillwater")])
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 		self.streamed = []
 
 	def run_turn(self, *pieces: str) -> dict:
@@ -53,7 +58,7 @@ class TestNextStepsInATurn(IntegrationTestCase):
 			"tidy the page",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(self.page)),
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
 			session_id=self.session_id,
 		)
 		with (

@@ -5,13 +5,15 @@ from frappe.tests import IntegrationTestCase
 
 from builder.ai import llm
 from builder.ai.agent.loop import AgentRunner, CancelledError, NotesSentNow
+from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.api import steer, take_back_notes
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession
 
 
 class TestSteer(IntegrationTestCase):
 	def setUp(self):
-		self.session_id = AISession.create({"home": "dashboard"})._doc.name
+		self.session_id = AISession.create()._doc.name
 
 	def tearDown(self):
 		AISession.clear_notes(self.session_id)
@@ -31,7 +33,14 @@ class TestSteer(IntegrationTestCase):
 	def test_the_loop_reads_notes_in_and_saves_them(self):
 		for note in ("first", "second"):
 			AISession.queue_note(self.session_id, note)
-		runner = AgentRunner("hi", model="m", api_key="k", session_id=self.session_id, effort="high")
+		runner = AgentRunner(
+			"hi",
+			model="m",
+			api_key="k",
+			session_id=self.session_id,
+			effort="high",
+			workspace=AgentWorkspace(ScreenContext("test")),
+		)
 		messages = []
 
 		runner.read_notes(messages)
@@ -55,6 +64,21 @@ class TestSteer(IntegrationTestCase):
 		AISession.pop_notes(self.session_id)
 		self.assertFalse(AISession.notes_wanted_now(self.session_id))
 
+	def test_the_loop_tells_once_that_the_user_moved_and_saves_nothing(self):
+		runner = AgentRunner(
+			"hi", "m", "k", session_id=self.session_id, workspace=AgentWorkspace(ScreenContext("dashboard"))
+		)
+		messages = []
+		for home in ("dashboard", "acme/notes", "acme/notes"):
+			with patch(
+				"builder.ai.screen.get_shared_screen", return_value={"screen_context": {"home": home}}
+			):
+				runner.read_screen_move(messages)
+
+		self.assertEqual(len(messages), 1)
+		self.assertIn("the user moved to a screen of the plugin acme/notes", messages[0]["content"])
+		self.assertEqual(AISession.get(self.session_id).get_messages(), [])
+
 	def test_take_back_hands_over_only_unread_notes(self):
 		for note in ("first", "second"):
 			AISession.queue_note(self.session_id, note)
@@ -65,7 +89,13 @@ class TestSteer(IntegrationTestCase):
 		self.assertFalse(AISession.notes_wanted_now(self.session_id))
 
 	def test_a_cancel_ends_the_turn_and_notes_sent_now_end_the_step(self):
-		runner = AgentRunner("hi", model="m", api_key="k", session_id=self.session_id)
+		runner = AgentRunner(
+			"hi",
+			model="m",
+			api_key="k",
+			session_id=self.session_id,
+			workspace=AgentWorkspace(ScreenContext("test")),
+		)
 		self.assertIsNone(runner.stop_requested())
 
 		AISession.send_notes_now(self.session_id)
@@ -78,7 +108,13 @@ class TestSteer(IntegrationTestCase):
 			runner.clear_cancel_flag()
 
 	def test_notes_sent_now_drop_the_step_being_streamed(self):
-		runner = AgentRunner("hi", model="m", api_key="k", session_id=self.session_id)
+		runner = AgentRunner(
+			"hi",
+			model="m",
+			api_key="k",
+			session_id=self.session_id,
+			workspace=AgentWorkspace(ScreenContext("test")),
+		)
 		stream = MagicMock()
 		stream.__iter__.return_value = iter([MagicMock()])
 		AISession.send_notes_now(self.session_id)

@@ -10,17 +10,25 @@ export interface PageCardRow {
 	title: string;
 	route: string;
 	isNew: boolean;
-	/** The change lines, or a new page's brief. */
+	/** The changes to an existing page; a new page has none to show. */
 	lines: string[];
 	count: number;
-	result?: { status: PageResultStatus; detail?: string };
+	result?: PageCardResult;
 	/** A created page is empty until Bob builds it, a turn later: unset until then. */
 	built?: boolean;
 }
 
+/** `published` is where auto-publish put a changed page, `publishFailed` why it couldn't. */
+export type PageCardResult = {
+	status: PageResultStatus;
+	detail?: string;
+	published?: "live" | "staging";
+	publishFailed?: string;
+};
+
 interface CardPayload {
 	pages?: Array<{ page_id: string; title: string; route: string; changes?: string[]; change_count?: number }>;
-	new_pages?: Array<{ title: string; route: string; brief?: string }>;
+	new_pages?: Array<{ title: string; route: string }>;
 }
 
 interface PageResult {
@@ -29,6 +37,8 @@ interface PageResult {
 	route: string;
 	status: PageResultStatus;
 	detail?: string;
+	published?: "live" | "staging";
+	publish_failed?: string;
 }
 
 export interface BuildPage {
@@ -62,7 +72,7 @@ export function cardRows(
 			title: p.title,
 			route: withSlash(p.route),
 			isNew: true,
-			lines: p.brief ? [p.brief] : [],
+			lines: [],
 			count: 0,
 		})),
 		...(payload.pages || []).map((p) => ({
@@ -80,7 +90,12 @@ export function cardRows(
 		const key = result.action === "create" ? `new:${withSlash(result.route)}` : result.page_id;
 		const row = rows.find((r) => r.key === key);
 		if (!row) continue;
-		row.result = { status: result.status, detail: result.detail };
+		row.result = {
+			status: result.status,
+			detail: result.detail,
+			published: result.published,
+			publishFailed: result.publish_failed,
+		};
 		row.pageId = row.pageId || result.page_id;
 		if (result.status === "created" && row.pageId) row.built = builds[row.pageId];
 	}
@@ -89,16 +104,12 @@ export function cardRows(
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The card asks what it does to which pages, by name when there is one. */
+/** A card for several pages asks what it does to them; a lone page's own row says it. */
 export function cardQuestion(rows: PageCardRow[]): string {
-	const created = rows.filter((r) => r.isNew);
-	const edited = rows.filter((r) => !r.isNew);
-	if (created.length && edited.length)
-		return `Create ${count(created.length, "page")} and change ${count(edited.length, "other")}?`;
-	if (created.length === 1) return `Create the ${created[0].title} page?`;
-	if (created.length) return `Create these ${created.length} pages?`;
-	if (edited.length === 1) return `Apply these changes to ${edited[0].title}?`;
-	return `Change these ${edited.length} pages?`;
+	const created = rows.filter((r) => r.isNew).length;
+	const edited = rows.length - created;
+	if (created && edited) return `Create ${count(created, "page")} and change ${count(edited, "other")}?`;
+	return created ? `Create these ${created} pages?` : `Change these ${edited} pages?`;
 }
 
 /** The apply button names what it does to the pages still ticked. */
@@ -116,9 +127,12 @@ export function cardOutcome(rows: PageCardRow[], skippedAll: boolean): string {
 	if (skippedAll) return "Skipped, nothing changed";
 	const said = (status: PageResultStatus) => rows.filter((r) => r.result?.status === status);
 	const named = (list: PageCardRow[]) => (list.length === 1 ? list[0].title : count(list.length, "page"));
+	const changed = said("changed");
+	// auto-publish put every changed page out
+	const published = changed.length > 0 && changed.every((r) => r.result?.published);
 	const parts = [
 		said("created").length && `created ${named(said("created"))}`,
-		said("changed").length && `changed ${named(said("changed"))}`,
+		changed.length && `changed ${published ? "and published " : ""}${named(changed)}`,
 		said("failed").length && `${said("failed").length} failed`,
 		said("skipped").length && `left out ${said("skipped").length}`,
 	].filter(Boolean) as string[];

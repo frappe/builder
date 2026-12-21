@@ -1,9 +1,10 @@
 """What the chat sees of a turn: its realtime events, the timeline of steps saved
 with the reply, and the answer text streamed so far.
 
-Realtime event contract (consumed by the frontend). Every event name is
-suffixed with the CHANNEL, the chat's home (Workspace.channel), such as
-`page:<page id>`, `dashboard` or a plugin's home, e.g. `ai_chat_stream_<channel>`:
+Realtime event contract (consumed by the frontend). A chat goes on from anywhere, so its
+events have no suffix, and every chat panel of the user filters them by session_id. An event
+for the canvas is suffixed with the home of the page it changes, e.g.
+`ai_chat_tool_batch_page:<page id>`, so it reaches that page's editor:
 
     ai_chat_progress       {message}
     ai_chat_stream         {chunk, kind?, replace?}  kind="page_blocks" {blocks} → live
@@ -31,7 +32,7 @@ suffixed with the CHANNEL, the chat's home (Workspace.channel), such as
     ai_chat_complete       {message}
     ai_chat_error          {message}
 
-All events also carry {session_id} and the workspace's tags (Workspace.event_tags),
+All events also carry {session_id} and the tags the workspace sets at start,
 such as {page_id} for a page chat. Clarify messages are persisted+committed
 before the event fires, so a session reload on receipt is race-free.
 """
@@ -50,12 +51,10 @@ LIVE_SAVE_SECONDS = 0.5
 
 
 class TurnEvents:
-	def __init__(self, user: str, session_id: str | None, channel: str | None, tags: dict | None = None):
+	def __init__(self, user: str, session_id: str | None, tags: dict | None = None):
 		self.user = user
 		self.session_id = session_id
-		# From the workspace (Workspace.channel), else the session's.
-		self.channel = channel or session_id
-		# Fields every event carries, from the workspace (Workspace.event_tags).
+		# Fields every event carries, which the workspace sets at start.
 		self.tags = tags or {}
 		# The turn's timeline, streamed to the chat as ai_chat_step events and persisted
 		# on the final message: what the model thought about, the tools it ran, and the
@@ -77,15 +76,15 @@ class TurnEvents:
 		self.saved_at = 0.0
 
 	def emit(self, suffix: str, *, after_commit: bool = False, channel: str | None = None, **kwargs):
-		# `channel` sends one event elsewhere, such as a canvas event to the page it
-		# changes (PageWorkspace.emit_to_canvas). kwargs override the tags.
+		# `channel` sends one event to a page's editor. Example: PageWorkspace.emit_to_canvas
+		# sends a canvas event to the page it changes. kwargs override the tags.
 		#
 		# after_commit=True for any event whose handler READS what this turn just wrote
 		# (a reload, a refetch, the final transcript): frappe holds the emit until the
 		# transaction lands and drops it on rollback, so the client can never fetch
 		# state that doesn't exist yet. Live narration (stream/progress) emits at once.
 		event = f"{EVENT_PREFIX}_{suffix}"
-		if channel := channel or self.channel:
+		if channel:
 			event = f"{event}_{channel}"
 		frappe.publish_realtime(
 			event,

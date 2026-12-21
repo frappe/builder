@@ -118,10 +118,12 @@ import BuilderCommandPalette from "@/components/BuilderCommandPalette.vue";
 import BuilderLeftPanel from "@/components/BuilderLeftPanel.vue";
 import BuilderRightPanel from "@/components/BuilderRightPanel.vue";
 import BuilderToolbar from "@/components/BuilderToolbar.vue";
+import type { PageCanvas } from "@/components/ai/toolDispatch";
 import { installEditorDemo } from "@/components/EditorDemo";
 import Dialog from "@/components/Controls/Dialog.vue";
 import PageListModal from "@/components/Modals/PageListModal.vue";
 import TemplatesDialog from "@/components/Templates/TemplatesDialog.vue";
+import builderTokens from "@/data/builderToken";
 import { webPages } from "@/data/webPage";
 import { sessionUser } from "@/router";
 import useBuilderStore from "@/stores/builderStore";
@@ -134,10 +136,22 @@ import blockController from "@/utils/blockController";
 import { offerPendingAssetImport } from "@/utils/builderBlockCopyPaste";
 import componentController from "@/utils/componentController.js";
 import { getPageUsageMessage, getRootBlockTemplate } from "@/utils/helpers";
+import { blockLabel, shareScreen } from "@/utils/sharedScreen";
 import { useBuilderEvents } from "@/utils/useBuilderEvents";
+import { useBuilderToken } from "@/utils/useBuilderToken";
 import { useDebounceFn } from "@vueuse/core";
 import { createResource, KeyboardShortcutsDialog, useKeyboardShortcut } from "frappe-ui";
-import { computed, onActivated, onDeactivated, onMounted, provide, ref, watch, watchEffect } from "vue";
+import {
+	computed,
+	inject,
+	onActivated,
+	onDeactivated,
+	onMounted,
+	provide,
+	ref,
+	watch,
+	watchEffect,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CodeEditor from "../components/Controls/CodeEditor.vue";
 import { prefetchBuilderSettings, prefetchTemplateGallery } from "@/utils/prefetch";
@@ -153,6 +167,31 @@ const usageCount = ref(0);
 const componentUsedInPages = ref<BuilderPage[]>([]);
 const pageListDialog = ref(false);
 const blockContextMenu = ref<InstanceType<typeof BlockContextMenu> | null>(null);
+
+// a selection inside a component being edited is not on the page
+shareScreen(
+	() => `page:${route.params.pageId}`,
+	() => ({
+		selected_blocks:
+			canvasStore.editingMode === "page"
+				? (canvasStore.activeCanvas?.selectedBlocks || []).map((block) => ({
+						id: block.blockId,
+						label: blockLabel(block),
+					}))
+				: [],
+		canvas_theme: builderStore.canvasDarkMode ? "dark" : "light",
+		breakpoint: canvasStore.activeCanvas?.activeBreakpoint || "desktop",
+		route_variables: pageStore.routeVariables,
+		editing_fragment:
+			canvasStore.editingMode === "fragment"
+				? {
+						type: canvasStore.fragmentData.fragmentType,
+						name: canvasStore.fragmentData.fragmentName,
+						id: canvasStore.fragmentData.fragmentId,
+					}
+				: null,
+	}),
+);
 
 watch(
 	[
@@ -184,10 +223,10 @@ declare global {
 
 window.blockController = blockController;
 
-const pageCanvas = ref<InstanceType<typeof BuilderCanvas> | null>(null);
+// App provides it, so Bob's panel outside the editor edits this canvas too
+const pageCanvas = inject<PageCanvas>("pageCanvas")!;
 const fragmentCanvas = ref<InstanceType<typeof BuilderCanvas> | null>(null);
 
-provide("pageCanvas", pageCanvas);
 provide("fragmentCanvas", fragmentCanvas);
 if (editorDemo) {
 	installEditorDemo();
@@ -254,7 +293,25 @@ async function saveExpandedEditorContent(val: string) {
 	canvasStore.showEditorDialog = false;
 }
 
+type RealtimeUpdate = { doctype: string; name: string };
+const { syncToken } = useBuilderToken();
+const isPageClientScript = (name: string) =>
+	pageStore.activePageScripts.some((script) => script.name === name);
+const syncOutsideChange = ({ doctype, name }: RealtimeUpdate) => {
+	if (doctype === "Builder Token") syncToken(name);
+	if (doctype === "Builder Client Script" && isPageClientScript(name)) pageStore.reloadPageClientScripts();
+};
+const reloadOutsidePageSave = ({ doctype, name }: RealtimeUpdate) => {
+	if (doctype === "Builder Page" && name === pageStore.activePage?.name) pageStore.reloadIfChangedOutside();
+};
+
 onActivated(async () => {
+	// tokens saved while the editor was hidden sent events no one listened to
+	if (builderTokens.list.fetched) builderTokens.reload();
+	builderStore.realtime.doctype_subscribe("Builder Token");
+	builderStore.realtime.doctype_subscribe("Builder Client Script");
+	builderStore.realtime.on("list_update", syncOutsideChange);
+	builderStore.realtime.on("doc_update", reloadOutsidePageSave);
 	builderStore.realtime.on("doc_viewers", async (data: { users: [] }) => {
 		builderStore.viewers = await getUsersInfo(
 			data.users.filter((user: string) => user !== sessionUser.value),
@@ -291,6 +348,18 @@ watch(
 	},
 );
 
+// A link to the page already on the canvas, such as Bob's show_screen with ?slug=, only changes the
+// query: preview the page with its values, as a fresh load of that link does.
+watch(
+	() => route.query,
+	(query) => {
+		const pageId = route.params.pageId;
+		if (route.name !== "builder" || pageId !== pageStore.selectedPage || !Object.keys(query).length) return;
+		pageStore.loadRouteVariables(pageId as string, query);
+		pageStore.setPageData(pageStore.activePage as BuilderPage);
+	},
+);
+
 watch(
 	route,
 	(to, from) => {
@@ -315,6 +384,10 @@ watch(
 onDeactivated(() => {
 	builderStore.realtime.doc_close("Builder Page", pageStore.activePage?.name as string);
 	builderStore.realtime.off("doc_viewers", () => {});
+	builderStore.realtime.off("list_update", syncOutsideChange);
+	builderStore.realtime.off("doc_update", reloadOutsidePageSave);
+	builderStore.realtime.doctype_unsubscribe("Builder Token");
+	builderStore.realtime.doctype_unsubscribe("Builder Client Script");
 	builderStore.viewers = [];
 });
 

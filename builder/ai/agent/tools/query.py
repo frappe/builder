@@ -11,16 +11,15 @@ import frappe
 
 from builder.ai import markup
 from builder.ai.agent.page.context import render_page_context
-from builder.ai.agent.page.workspace import on_pages
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.selectors import block_label, design_digest, find_block, walk_blocks
 
 if TYPE_CHECKING:
-	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
-def read_open_block(ctx: "AgentRunner", ref: str, show_image: bool) -> str:
-	root = ctx.workspace.root if ctx.workspace else None
+def read_open_block(ctx: "ToolContext", ref: str, show_image: bool) -> str:
+	root = ctx.workspace.root
 	block = find_block(root, ref) if root else None
 	if block is None:
 		return f"No block found with ref {ref}."
@@ -74,7 +73,7 @@ def resolve_page_reference(ref: str) -> tuple[str | None, str]:
 	return None, f"no page on this site has id, route, or title '{ref}'"
 
 
-def run_read_page(ctx: "AgentRunner", args: dict) -> str:
+def run_read_page(ctx: "ToolContext", args: dict) -> str:
 	if ref := (args.get("ref") or "").strip():
 		return read_open_block(ctx, ref, bool(args.get("show_image")))
 	page_id, why = resolve_page_reference(args.get("page_id") or ctx.workspace.page_id or "")
@@ -83,39 +82,35 @@ def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 			f"FAILED: {why}. Find it with query_records('Builder Page', fields=['name', "
 			"'route', 'page_title'], filters={'page_title': ['like', '%<word>%']})."
 		)
-	if page_id == ctx.workspace.page_id:
+	if page := ctx.workspace.pages.get(page_id):
 		parts = [
-			render_page_context(ctx.workspace.root, ctx.selected_block_ids, ctx.style_sets),
+			render_page_context(page.root, ctx.workspace.focus_block_ids, ctx.workspace.style_sets),
 			render_scripts(page_id),
-			ctx.workspace.new_page_skill(ctx),
+			ctx.workspace.new_page_skill(ctx) if page is ctx.workspace.page else "",
 		]
 		return "\n\n".join(part for part in parts if part) or "The open page has no blocks yet."
-	edits = getattr(ctx.workspace, "page_changes", None)
-	held = edits.tree_of(page_id) if edits else None
-	if held is None:
-		if ctx.page_read_count >= MAX_PAGE_READS_PER_TURN:
-			return "Page-read limit reached for this turn: work with the references you have."
-		ctx.page_read_count += 1
+	if ctx.workspace.page_read_count >= MAX_PAGE_READS_PER_TURN:
+		return "Page-read limit reached for this turn: work with the references you have."
+	ctx.workspace.page_read_count += 1
 
 	from builder.ai.page_writer import load_page_root
 
 	title, route = frappe.db.get_value("Builder Page", page_id, ["page_title", "route"])
 	label = f"Page '{title or page_id}' (route: {route})"
-	root = held.root if held else load_page_root(page_id)
+	root = load_page_root(page_id)
 	if root is None:
 		return f"{label} has no blocks yet."
 	components = render_components(root)
 	fonts_missing = font_warning(root)
 	digest = design_digest(root)
-	prefix = "abcdefgh"[(ctx.page_read_count - 1) % 8]
-	pending = " It includes the edits you prepared for it this turn." if held else ""
+	prefix = "abcdefgh"[(ctx.workspace.page_read_count - 1) % 8]
 	header = (
-		f"{label}: another page of this site. To change it, edit_other_page(page='{page_id}') with these "
-		f"refs; such edits wait for the user's OK.{pending}"
+		f"{label}: another page of this site, not open this turn. To change it, open it with "
+		f"open_workspace('builder/page', '{page_id}'): its outline comes back with the refs edit_page takes."
 	)
 	parts = [
 		header,
-		render_reference(root, digest, prefix, getattr(ctx, "style_sets", None), markup.short_refs(root)),
+		render_reference(root, digest, prefix, ctx.workspace.style_sets, markup.short_refs(root)),
 	]
 	if fonts_missing:
 		parts.append(fonts_missing)
@@ -125,7 +120,7 @@ def run_read_page(ctx: "AgentRunner", args: dict) -> str:
 		parts.append(scripts)
 	# For the generation step, which sees only the brief — and briefs lose exactly
 	# this (geometry, font roles). See artifact.reference_geometry.
-	if (reads := getattr(ctx, "reference_reads", None)) is not None:
+	if (reads := getattr(ctx.workspace, "reference_reads", None)) is not None:
 		sections = (f"{label}:", layout_scaffold(root), digest, fonts_missing, components)
 		reads.append("\n".join(section for section in sections if section))
 	return "\n".join(parts)
@@ -546,9 +541,9 @@ def describe_read_page(ctx, args: dict) -> tuple[str, str]:
 
 read_page = Tool(
 	name="read_page",
+	reads_only=True,
 	describe=describe_read_page,
 	side="server",
-	available=on_pages,
 	handler=run_read_page,
 	description=(
 		"Read a page as markup. No arguments: the OPEN page as it is now, with its attached "

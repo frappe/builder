@@ -152,7 +152,7 @@ import { FileUploader, Popover, Switch, TabButtons, type TabButtonValue } from "
 import { computed, ref, watch } from "vue";
 
 const builderStore = useBuilderStore();
-const { getVariableName, resolveVariableValue, variables } = useBuilderToken();
+const { getVariableName, resolveVariableValue, pickableTokens } = useBuilderToken();
 
 const activeState = ref<string | null>(null);
 const colorPickerRef = ref<InstanceType<typeof ColorPicker> | null>(null);
@@ -233,7 +233,7 @@ const getControlAttrs = (state: string | null) => ({
 });
 
 const getColorOptions = async (query: string) =>
-	getColorVariableOptions(query, variables.value, resolveVariableValue, builderStore.canvasDarkMode);
+	getColorVariableOptions(query, pickableTokens.value, resolveVariableValue, builderStore.canvasDarkMode);
 
 const getDisplayValue = (state: string | null) => {
 	const bg = blockController.getStyle(getStyleKey("backgroundImage", state)) as string;

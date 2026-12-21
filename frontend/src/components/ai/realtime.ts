@@ -1,5 +1,6 @@
-/** The unified `ai_chat_*` realtime event family. Each event name is suffixed with the
- * chat's home, such as "page:<id>" or "dashboard" (see builder/ai/agent/events.py). */
+/** The unified `ai_chat_*` realtime event family (see builder/ai/agent/events.py). A chat's
+ * events have no suffix: every chat panel of the user hears them, and keeps those of its own
+ * session. An event for the canvas is suffixed with the home of the page it changes, "page:<id>". */
 
 type Handler = (data: any) => void;
 
@@ -18,6 +19,8 @@ export interface AIChatHandlers {
 	onRefetch?: Handler;
 	/** The running turn read a note the user sent while it worked. */
 	onNote?: Handler;
+	/** Bob opened a Builder screen or a Desk form on the user's screen (show_screen). */
+	onShowScreen?: Handler;
 }
 
 interface Realtime {
@@ -37,17 +40,21 @@ function listenerMap(h: AIChatHandlers): Record<string, Handler> {
 	if (h.onStep) map.ai_chat_step = h.onStep;
 	if (h.onRefetch) map.ai_chat_refetch = h.onRefetch;
 	if (h.onNote) map.ai_chat_note = h.onNote;
+	if (h.onShowScreen) map.ai_chat_show_screen = h.onShowScreen;
 	return map;
 }
 
-const eventName = (base: string, pageId: string) => (pageId ? `${base}_${pageId}` : base);
+/** The channel of a chat's own events. */
+export const CHAT_CHANNEL = "";
 
-export function attachAIChatListeners(realtime: Realtime, pageId: string, handlers: AIChatHandlers) {
+const eventName = (base: string, channel: string) => (channel ? `${base}_${channel}` : base);
+
+export function attachAIChatListeners(realtime: Realtime, channel: string, handlers: AIChatHandlers) {
 	const map = listenerMap(handlers);
-	Object.entries(map).forEach(([base, handler]) => realtime.on(eventName(base, pageId), handler));
+	Object.entries(map).forEach(([base, handler]) => realtime.on(eventName(base, channel), handler));
 }
 
-export function detachAIChatListeners(realtime: Realtime, pageId: string, handlers: AIChatHandlers) {
+export function detachAIChatListeners(realtime: Realtime, channel: string, handlers: AIChatHandlers) {
 	const map = listenerMap(handlers);
-	Object.entries(map).forEach(([base, handler]) => realtime.off(eventName(base, pageId), handler));
+	Object.entries(map).forEach(([base, handler]) => realtime.off(eventName(base, channel), handler));
 }

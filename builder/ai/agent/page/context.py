@@ -74,13 +74,23 @@ def render_selected_context(
 	return "\n\n".join(parts)
 
 
+def render_selection(root: dict | None, blocks: list[dict]) -> str:
+	"""Blocks the editor names, by the @refs the page markup gives them. A block added since the last save is
+	not in the page yet."""
+	refs = markup.short_refs(root) if root else {}
+	return ", ".join(
+		f"@{refs[block['id']]} ({block.get('label') or 'block'})"
+		for block in blocks
+		if block.get("id") in refs
+	)
+
+
 DASHBOARD_CONTEXT = (
 	"No page is open: the user chats outside the editor, so there is no canvas and no "
-	"selected block. read_page reads any page, create_page proposes a new one, and "
-	"edit_other_page proposes changes to one. To change an existing page directly, call "
-	"work_on_page with it: it becomes this turn's working page, and every page tool works on it "
-	"as in the editor, generate_page for an empty page included. Its edits apply at once, and "
-	"the user can revert the turn. One page per turn. Do not ask the user to open the page."
+	"selected block. read_page reads any page, and create_page proposes a new one. To change "
+	"an existing page, open it with open_workspace('builder/page', <page>): every page tool then works on "
+	"it as in the editor, generate_page for an empty page included. Its edits apply at once, and "
+	"the user can revert the turn. Do not ask the user to open the page."
 )
 
 # A site whose first page Bob builds has no home page yet, so its address shows none of its pages, which a new user
@@ -97,6 +107,14 @@ PAGE_CHANGED = (
 	"This page has changed outside this chat since your last turn on it. Where your earlier "
 	"replies describe it differently, go by the page as it is now, and keep those changes "
 	"unless asked."
+)
+
+# A chat goes on from any page, so a follow-up that names no page may mean the one the last turn
+# worked on. Bob asks before he changes the wrong one.
+PAGE_MOVED = (
+	"Your last turn in this chat worked on {pages}, not on this one: the user has moved here "
+	"since. If the request names no page and could be about another, ask which page before you "
+	"change one."
 )
 
 
@@ -117,6 +135,8 @@ class PageContext(ContextProvider):
 			return DASHBOARD_CONTEXT + self.last_page_text(turn)
 		parts = (
 			self.open_page_text(turn),
+			self.moved_text(turn),
+			self.selection_text(),
 			self.changed_text(turn),
 			self.tree_text(turn),
 			self.home_page_text(turn),
@@ -124,23 +144,32 @@ class PageContext(ContextProvider):
 		return "\n\n".join(part for part in parts if part)
 
 	def last_page_text(self, turn: "AgentRunner") -> str:
-		"""A dashboard turn starts with no page, and a follow-up most often means the last one."""
-		page = AISession.last_working_page(turn.session_id)
-		if not page:
+		"""A dashboard turn starts with no page, and a follow-up most often means the last ones."""
+		pages = AISession.latest_reply_metadata(turn.session_id).get("workingPages") or []
+		if not pages:
 			return ""
+		names = ", ".join(f"'{page['title']}' ({page['route']})" for page in pages)
 		return (
-			f" Last turn you worked on '{page['title']}' ({page['route']}). To go on with it, "
-			f"call work_on_page('{page['page_id']}')."
+			f" Last turn you worked on {names}. To go on, open one with "
+			f"open_workspace('builder/page', '{pages[0]['page_id']}')."
 		)
+
+	def moved_text(self, turn: "AgentRunner") -> str:
+		"""On the page open in the editor, when the chat's last turn worked on another page."""
+		worked = list(AISession.latest_reply_metadata(turn.session_id).get("pageMarks") or {})
+		if not worked or self.page_id in worked or self.workspace.off_screen:
+			return ""
+		titles = ", ".join(f"'{page_row(page_id)['title']}'" for page_id in worked)
+		return PAGE_MOVED.format(pages=f"the page{'s' if len(worked) > 1 else ''} {titles}")
 
 	def user_prompt_addon(self, turn: "AgentRunner") -> str:
 		"""Attaching is a scoping act, not a hint — and labels ride along because a
 		bare ref gives the model nothing to anchor the request's nouns to."""
-		if not turn.selected_block_ids:
+		if not self.workspace.attached_block_ids:
 			return ""
 		root = self.workspace.root
 		labelled = []
-		for ref in turn.selected_block_ids:
+		for ref in self.workspace.attached_block_ids:
 			block = find_block(root, ref) if root else None
 			labelled.append(f"{ref} ({block_label(block)})" if block else ref)
 		return (
@@ -157,7 +186,10 @@ class PageContext(ContextProvider):
 		pulled on demand (run_python, read_page, query_records) — nothing is pre-baked
 		into the context."""
 		row = frappe.db.get_value(
-			"Builder Page", self.page_id, ["page_title", "route", "published", "staging"], as_dict=True
+			"Builder Page",
+			self.page_id,
+			["page_title", "route", "published", "staging", "published_at"],
+			as_dict=True,
 		)
 		if not row:
 			return ""
@@ -168,17 +200,48 @@ class PageContext(ContextProvider):
 				f"Working page: '{row.page_title or self.page_id}', id {self.page_id}, route {route}, "
 				f"{state}. {'A new page the user approved. ' if self.workspace.build_page else ''}"
 				f"{self.chat_place()} where this chat is, so they follow your progress here, not on a "
-				"canvas. Everything this turn applies to the working page except edit_other_page."
+				"canvas. Everything this turn applies to the working page except what names another page."
+				f"{auto_publish_text(turn, row)}"
 			)
 		context = (
 			f"Open page: '{row.page_title or self.page_id}' — id {self.page_id}, route {route}, {state}."
 		)
-		if turn.canvas_theme:
+		if self.workspace.canvas_theme:
 			context += (
-				f" The user is viewing it in {turn.canvas_theme} mode in the editor, so what they "
-				f"describe seeing is the {turn.canvas_theme}-mode rendering."
+				f" The user is viewing it in {self.workspace.canvas_theme} mode in the editor, so what they "
+				f"describe seeing is the {self.workspace.canvas_theme}-mode rendering."
 			)
-		return context
+		return context + self.editor_text() + auto_publish_text(turn, row)
+
+	def editor_text(self) -> str:
+		"""What else the editor shows that only the user's browser knows."""
+		workspace = self.workspace
+		text = ""
+		if workspace.breakpoint in ("tablet", "mobile"):
+			text += f" They are editing the {workspace.breakpoint} layout."
+		if workspace.route_variables:
+			values = ", ".join(f"{key} = {value!r}" for key, value in workspace.route_variables.items())
+			text += (
+				f" The editor previews it with {values} in frappe.form_dict, so the record they see is the "
+				"one those values load. preview_page and the test run of a data script use them too."
+			)
+		if fragment := workspace.editing_fragment:
+			kind = "block template" if fragment.get("type") == "blockTemplate" else "component"
+			text += (
+				f" They have the {kind} '{fragment.get('name')}' (id {fragment.get('id')}) open on its own "
+				"canvas, not the page: a block they point at may be in it, and page edits do not change it."
+			)
+		return text
+
+	def selection_text(self) -> str:
+		"""What the user has selected on the canvas. Unlike attached blocks, it does not limit the request."""
+		if self.workspace.off_screen:
+			return ""
+		attached = set(self.workspace.attached_block_ids)
+		selected = [block for block in self.workspace.selected_blocks if block.get("id") not in attached]
+		if refs := render_selection(self.workspace.root, selected):
+			return f"Selected on the canvas: {refs}."
+		return ""
 
 	def chat_place(self) -> str:
 		"""Where the user is while the turn works on a page that is not on their canvas."""
@@ -201,7 +264,7 @@ class PageContext(ContextProvider):
 		root = self.workspace.root
 		if not (root and root.get("children")):
 			return "The open page is empty.\n\n" + self.workspace.new_page_skill(turn)
-		context = render_page_context(root, turn.selected_block_ids, turn.style_sets)
+		context = render_page_context(root, self.workspace.focus_block_ids, self.workspace.style_sets)
 		if any(block.get("extendedFromComponent") for block, _ in walk_blocks(root)):
 			context += "\n\n" + turn.attach_skill("components", "This page embeds components")
 		if context.startswith(PAGE_PREAMBLE):
@@ -209,7 +272,7 @@ class PageContext(ContextProvider):
 		return (
 			f"The open page is large; read_page('{self.page_id}') returns its outline. Editor plugins "
 			"can use the page API at runtime without reading this page's blocks.\n\n"
-			+ render_selected_context(root, turn.selected_block_ids)
+			+ render_selected_context(root, self.workspace.focus_block_ids)
 		)
 
 	def home_page_text(self, turn: "AgentRunner") -> str:
@@ -218,7 +281,7 @@ class PageContext(ContextProvider):
 		root = self.workspace.root
 		if self.workspace.off_screen or (root and root.get("children")):
 			return ""
-		if not turn.registry.get("set_home_page") or site_has_home_page():
+		if not turn.tools.get("set_home_page") or site_has_home_page():
 			return ""
 		if frappe.db.exists("Builder Page", {"is_template": 0, "name": ("!=", self.page_id)}):
 			return ""
@@ -230,4 +293,20 @@ def site_has_home_page() -> bool:
 	return bool(
 		frappe.db.get_single_value("Builder Settings", "home_page")
 		or frappe.db.get_single_value("Website Settings", "home_page")
+	)
+
+
+def auto_publish_text(turn: "AgentRunner", page) -> str:
+	"""What the user's auto-publish does with this turn's edits, so the reply doesn't ask them to publish."""
+	from builder.ai import auto_publish
+
+	if not auto_publish.is_on(turn.user):
+		return ""
+	if not (where := auto_publish.destination(page)):
+		return " Auto-publish is on, but this page was taken offline, so its edits stay in the draft."
+	place = "on staging" if where == "staging" else "live"
+	return (
+		f" The user's auto-publish is on: once this turn completes, its edits to this page go {place} "
+		f"by themselves, so say they're {place}, never ask the user to publish, and don't call "
+		"publish_page for it."
 	)

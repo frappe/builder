@@ -28,6 +28,7 @@ from .measures import (
 	authored_text,
 	card_measures,
 	changed_blocks,
+	motion_measures,
 	read_json,
 	reply_measures,
 	run_measures,
@@ -41,9 +42,18 @@ from .scenarios import EDITS, SCENARIOS, Scenario
 MINTED = ("Builder Component", "Builder Client Script", "Builder Token", "Builder AI Memory")
 
 
-def run(model: str, fixture: str | None = None, label: str = "run", only=None, repeat: int = 1, out_dir=None):
+def run(
+	model: str,
+	fixture: str | None = None,
+	label: str = "run",
+	only=None,
+	repeat: int = 1,
+	out_dir=None,
+	keep: bool = False,
+):
 	"""Run every scenario (or those named in `only`) `repeat` times, writing one JSON
-	per attempt plus summary.json into `out_dir`. Returns the directory."""
+	per attempt plus summary.json into `out_dir`. Returns the directory. With `keep`, the
+	built pages and what they minted stay, to look at in the editor."""
 	stamp = frappe.utils.now_datetime().strftime("%Y%m%d-%H%M")
 	out_dir = out_dir or frappe.get_site_path("private", "bob-eval", f"{label}-{stamp}")
 	os.makedirs(out_dir, exist_ok=True)
@@ -52,7 +62,7 @@ def run(model: str, fixture: str | None = None, label: str = "run", only=None, r
 		if (only and scenario.name not in only) or (scenario.on_fixture and not fixture):
 			continue
 		for attempt in range(1, repeat + 1):
-			result = ScenarioRun(scenario, model, fixture, out_dir, attempt).execute()
+			result = ScenarioRun(scenario, model, fixture, out_dir, attempt, keep).execute()
 			results.append(result)
 			write_json(os.path.join(out_dir, f"{scenario.name}-{attempt}.json"), result)
 			print(summary_line(result))  # nosemgrep
@@ -107,14 +117,25 @@ def arm_line(results: list[dict]) -> str:
 
 
 class ScenarioRun:
-	def __init__(self, scenario: Scenario, model: str, fixture: str | None, out_dir: str, attempt: int = 1):
+	def __init__(
+		self,
+		scenario: Scenario,
+		model: str,
+		fixture: str | None,
+		out_dir: str,
+		attempt: int = 1,
+		keep: bool = False,
+	):
 		self.scenario = scenario
+		self.keep = keep
 		self.attempt = attempt
 		self.model = model
 		self.fixture = fixture
 		self.out_dir = out_dir
 		# what the first turn ended on, when the scenario answers it with a follow_up
 		self.first_reply: dict | None = None
+		# the page a follow_up_elsewhere comes from
+		self.second_page = None
 
 	def execute(self) -> dict:
 		started = frappe.utils.now_datetime()
@@ -135,6 +156,9 @@ class ScenarioRun:
 			}
 		finally:
 			self.clean_up(page.name, started)
+			if self.second_page:
+				frappe.delete_doc("Builder Page", self.second_page.name, force=True, ignore_permissions=True)
+				frappe.db.commit()  # nosemgrep
 
 	def make_page(self):
 		blocks = None
@@ -154,12 +178,14 @@ class ScenarioRun:
 		return page
 
 	def run_turn(self, page):
-		from builder.ai.session import AISession, page_home
+		from builder.ai.session import AISession
 
-		session = AISession.create({"home": page_home(page.name)}, self.model)
+		session = AISession.create(self.model)
 		runner = self.send(session, page, self.scenario.prompt)
 		if self.scenario.follow_up:
 			self.first_reply = self.final_reply(session.name)
+			if self.scenario.follow_up_elsewhere:
+				self.second_page = page = self.make_page()
 			runner = self.send(session, page, self.scenario.follow_up)
 		return runner
 
@@ -167,15 +193,19 @@ class ScenarioRun:
 		from builder.ai import llm
 		from builder.ai.agent.loop import AgentRunner
 		from builder.ai.agent.page.workspace import PageWorkspace
+		from builder.ai.screen import ScreenContext
 		from builder.ai.session import page_home
 
-		session.append_message("user", text, message_type="chat", task_type="agent")
+		home = page_home(page.name)
+		session.append_message(
+			"user", text, message_type="chat", task_type="agent", metadata={"screen_context": {"home": home}}
+		)
 		frappe.db.commit()  # nosemgrep
 		runner = AgentRunner(
 			text,
 			self.model,
 			llm.resolve_api_key(self.model),
-			workspace=PageWorkspace(page_home(page.name)),
+			workspace=PageWorkspace(ScreenContext(home)),
 			session_id=session.name,
 		)
 		runner.run()
@@ -226,6 +256,7 @@ class ScenarioRun:
 			measure = PageMeasure(root, tokens)
 			result["page"] = measure.measures()
 			result["look"] = measure.look()
+			result["motion"] = motion_measures(self.page_css(page.name))
 			result["screenshot"] = self.screenshot(page.name)
 			# the tree itself, so a page can be re-measured after its scratch page is gone
 			write_json(os.path.join(self.out_dir, f"{self.scenario.name}-{self.attempt}.blocks.json"), root)
@@ -281,8 +312,29 @@ class ScenarioRun:
 			f.write(image)
 		return path
 
+	def page_css(self, page_id: str) -> str:
+		scripts = frappe.get_all(
+			"Builder Page Client Script", {"parent": page_id}, pluck="builder_script", ignore_permissions=True
+		)
+		return "\n".join(
+			frappe.get_all(
+				"Builder Client Script",
+				{"name": ["in", scripts or [""]], "script_type": "CSS"},
+				pluck="script",
+			)
+		)
+
 	def clean_up(self, page_id: str, since):
 		frappe.db.rollback()
+		if self.keep:
+			frappe.db.set_value(
+				"Builder Page",
+				page_id,
+				"page_title",
+				f"Bob eval: {self.scenario.name} ({self.out_dir.rsplit('/', 1)[-1]})",
+			)
+			frappe.db.commit()  # nosemgrep
+			return
 		frappe.delete_doc("Builder Page", page_id, force=True, ignore_permissions=True)
 		for doctype in MINTED:
 			for name in frappe.get_all(doctype, {"creation": [">=", since]}, pluck="name"):

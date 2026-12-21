@@ -9,7 +9,7 @@ from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
-	from builder.ai.agent.workspace import Workspace
+	from builder.ai.agent.workspace import AgentWorkspace
 
 
 class ContextProvider:
@@ -24,18 +24,34 @@ class ContextProvider:
 		return ""
 
 
-class AgentContext(ContextProvider):
-	"""Instructions installed apps give through the builder_agent_context hook: for the turn's
-	page, or with None for a chat with no page. The workspace gives the page."""
+class GuideContext(ContextProvider):
+	"""What the turn's page is to each installed app (AgentWorkspace.get_page_context). The apps'
+	guides are in the system prompt."""
 
 	def __init__(self, page_id: str | None = None):
 		self.page_id = page_id
 
 	def text(self, turn: "AgentRunner") -> str:
-		texts = (
+		from builder.ai.agent.workspace import get_installed_workspaces
+
+		# deprecated: builder_agent_context. Phase it out once apps moved to their workspace.
+		legacy = [
 			frappe.get_attr(method)(self.page_id) for method in frappe.get_hooks("builder_agent_context")
-		)
-		return "\n\n".join(text for text in texts if text)
+		]
+		workspaces = get_installed_workspaces() if self.page_id else []
+		contexts = [workspace.get_page_context(self.page_id) for workspace in workspaces]
+		return "\n\n".join(text for text in (*legacy, *contexts) if text)
+
+
+class AppScreenContext(ContextProvider):
+	"""What a plugin's screen shows, in the words of its app's workspace."""
+
+	def __init__(self, workspace: type["AgentWorkspace"], values: dict):
+		self.workspace = workspace
+		self.values = values
+
+	def text(self, turn: "AgentRunner") -> str:
+		return self.workspace.get_screen_text(self.values)
 
 
 class MemoryContext(ContextProvider):
@@ -59,14 +75,5 @@ class PluginsContext(ContextProvider):
 		return ""
 
 
-class ScreenContext(ContextProvider):
-	def __init__(self, workspace: "Workspace"):
-		self.workspace = workspace
-
-	def text(self, turn: "AgentRunner") -> str:
-		return self.workspace.screen_text()
-
-
-# Every turn has these. The turn's workspace puts its own (Workspace.context_providers) before
-# them, the apps' AgentContext included.
+# Every turn has these, after the home's context and the apps' page context.
 CONTEXT_PROVIDERS = (MemoryContext(), PluginsContext())

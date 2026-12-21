@@ -1,5 +1,9 @@
 <template>
-	<Sidebar class="border-r border-outline-gray-1">
+	<!-- collapsed by hand only; unset, it collapses by itself on a narrow screen -->
+	<Sidebar
+		class="group border-r border-outline-gray-1"
+		:collapsed="isCollapsed || null"
+		@update:collapsed="(collapsed) => (isCollapsed = !!collapsed)">
 		<SidebarHeader title="Builder" :logo="builderLogo" :menuItems="appMenuItems" class="px-1.5" />
 
 		<ScrollArea class="min-h-0 flex-1" viewport-class="px-2 pt-0.5 pb-2">
@@ -23,18 +27,19 @@
 			</nav>
 
 			<div class="mt-5 flex h-7 items-center justify-between">
-				<SidebarLabel>{{ __("Folders") }}</SidebarLabel>
+				<SidebarLabel divider class="flex-1">{{ __("Folders") }}</SidebarLabel>
 				<Button
 					variant="ghost"
 					size="sm"
 					icon="lucide-plus text-ink-gray-5"
 					:label="__('New folder')"
+					class="group-data-[state=collapsed]:hidden"
 					@click="promptCreateFolder()" />
 			</div>
 
 			<p
 				v-if="!builderProjectFolder.data?.length"
-				class="mt-0.5 flex h-7 items-center pl-2 text-sm text-ink-gray-5">
+				class="mt-0.5 flex h-7 items-center pl-2 text-sm text-ink-gray-5 group-data-[state=collapsed]:hidden">
 				{{ __("No folders yet") }}
 			</p>
 			<nav class="mt-0.5 space-y-0.5">
@@ -96,8 +101,10 @@
 		<div class="mt-auto">
 			<DashboardCloneCard @open-domains="openSettings('global_cloud_domains')" />
 			<DashboardTrialCard @open-billing="openSettings('global_billing')" />
-			<p class="p-2 text-center text-sm text-ink-gray-4">{{ __("Version") }}: {{ builderVersion }}</p>
 			<TrialBanner v-if="builderStore.isFCSite" />
+			<div class="p-2">
+				<SidebarCollapseToggle />
+			</div>
 		</div>
 	</Sidebar>
 	<Dialog v-model="showSettingsDialog" :dismissable="false" size="5xl" bare>
@@ -125,7 +132,7 @@ import useBuilderStore from "@/stores/builderStore";
 import { BuilderProjectFolder } from "@/types/doctypes";
 import { promptCreateFolder } from "@/utils/dialogs";
 import { confirm } from "@/utils/helpers";
-import { useDark, useToggle } from "@vueuse/core";
+import { useDark, useStorage, useToggle } from "@vueuse/core";
 import {
 	createResource,
 	Dialog,
@@ -133,6 +140,7 @@ import {
 	ScrollArea,
 	Sidebar,
 	SidebarHeader,
+	SidebarCollapseToggle,
 	SidebarHeaderProps,
 	SidebarItem,
 	SidebarLabel,
@@ -143,6 +151,7 @@ import { computed, defineAsyncComponent, h, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 const BuilderSettings = defineAsyncComponent(() => import("@/components/BuilderSettings.vue"));
+const isCollapsed = useStorage("dashboardSidebarCollapsed", false);
 const isDark = useDark({
 	attribute: "data-theme",
 });
@@ -268,5 +277,4 @@ const openSettings = (pane: string) => {
 	builderStore.settingsActiveTab = pane;
 	showSettingsDialog.value = true;
 };
-const builderVersion = (window as any).builder_version;
 </script>

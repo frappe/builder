@@ -24,7 +24,8 @@
 		"*-chat*",
 		"*gpt-*-pro",
 		"*deep-research*",
-		"*-customtools*"
+		"*-customtools*",
+		"*-healthcare*"
 	],
 	"newest_per_family": 1,
 	"within_days_of_newest": 120,

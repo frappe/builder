@@ -1,5 +1,6 @@
 import type Block from "@/block";
 import { builderSettings } from "@/data/builderSettings";
+import builderTokens from "@/data/builderToken";
 import { webPages } from "@/data/webPage";
 import router from "@/router";
 import useBuilderStore from "@/stores/builderStore";
@@ -7,6 +8,7 @@ import useCanvasStore from "@/stores/canvasStore";
 import useComponentStore from "@/stores/componentStore.js";
 import { __ } from "@/translation";
 import { BuilderClientScript, BuilderPage } from "@/types/doctypes";
+import type { RestoreChange, SharedRestore } from "@/types/pageVersion";
 import getBlockTemplate from "@/utils/blockTemplate";
 import { editorDemo } from "@/utils/editorDemo";
 import {
@@ -115,20 +117,7 @@ const usePageStore = defineStore("pageStore", {
 			canvasStore.clearVersionPreview();
 			canvasStore.activeCanvas?.setRootBlock(this.pageBlocks[0], resetCanvas, true, keepViewport);
 
-			if (page.client_scripts?.length) {
-				// Fetch full script documents for each script
-				const scriptsResource = createListResource({
-					doctype: "Builder Client Script",
-					fields: ["script_type", "name", "script"],
-					filters: [["name", "in", page.client_scripts.map((script) => script.builder_script)]],
-					auto: true,
-				});
-
-				await scriptsResource.list.promise;
-				this.activePageScripts = scriptsResource.data as BuilderClientScript[];
-			} else {
-				this.activePageScripts = [];
-			}
+			await this.loadPageClientScripts(page);
 
 			nextTick(() => {
 				const componentStore = useComponentStore();
@@ -151,6 +140,56 @@ const usePageStore = defineStore("pageStore", {
 					}
 				}, 50);
 			});
+		},
+
+		async loadPageClientScripts(page: BuilderPage) {
+			if (!page.client_scripts?.length) {
+				this.activePageScripts = [];
+				return;
+			}
+			const scriptsResource = createListResource({
+				doctype: "Builder Client Script",
+				fields: ["script_type", "name", "script", "owner_page"],
+				filters: [["name", "in", page.client_scripts.map((script) => script.builder_script)]],
+				auto: true,
+			});
+			await scriptsResource.list.promise;
+			this.activePageScripts = scriptsResource.data as BuilderClientScript[];
+		},
+
+		// An MCP client, Desk or another tab saved the page. A queued save of the old tree
+		// is dropped, the same way as for Bob's server edits, so that it cannot write over
+		// the newer draft. A save already in flight can still land after the outside write.
+		async reloadIfChangedOutside() {
+			const builderStore = useBuilderStore();
+			const canvasStore = useCanvasStore();
+			const pageName = this.activePage?.name;
+			if (!pageName || canvasStore.editingMode !== "page" || canvasStore.versionPreviewBlock) return;
+			if (builderStore.aiBuildingCanvas) return;
+			while (this.saveId) await new Promise((resolve) => setTimeout(resolve, 100));
+			const [page] = (await webPages.fetchOne.submit(pageName)) as BuilderPage[];
+			if (page && page.modified !== this.activePage?.modified) await this.reloadOutsideChange(pageName);
+		},
+
+		async reloadOutsideChange(pageName: string) {
+			const droppedEdit = this.savingPage;
+			useBuilderStore().aiEditEpoch++;
+			await this.setPage(pageName, false, router.currentRoute.value.query);
+			this.scriptsVersion++;
+			if (droppedEdit) {
+				toast.warning(__("This page changed outside the editor"), {
+					description: __("Your last edit was not saved."),
+				});
+			}
+		},
+
+		// a client script of this page was saved outside the client script manager
+		async reloadPageClientScripts() {
+			if (!this.activePage) return;
+			const scriptText = () => this.activePageScripts.map((script) => script.name + script.script).join();
+			const before = scriptText();
+			await this.loadPageClientScripts(this.activePage);
+			if (scriptText() !== before) this.scriptsVersion++;
 		},
 
 		loadRouteVariables(pageName: string, routeParams: Record<string, unknown> | null = null) {
@@ -298,13 +337,46 @@ const usePageStore = defineStore("pageStore", {
 			return res;
 		},
 
-		async restoreSnapshot(snapshotName: string) {
+		// a version's blocks carry its token values, so the preview shows its colors
+		async previewVersion(snapshotName: string) {
+			const res = await webPages.runDocMethod.submit({
+				name: this.selectedPage as string,
+				method: "get_version_preview",
+				snapshot: snapshotName,
+			});
+			useCanvasStore().previewVersionBlocks(res?.message, snapshotName);
+		},
+
+		async getRestorePlan(snapshotName: string): Promise<RestoreChange[]> {
+			const res = await webPages.runDocMethod.submit({
+				name: this.selectedPage as string,
+				method: "get_restore_plan",
+				snapshot: snapshotName,
+			});
+			return res?.message || [];
+		},
+
+		async removePageOverrides() {
+			await this.waitTillPageIsSaved();
+			await webPages.runDocMethod.submit({
+				name: this.selectedPage as string,
+				method: "remove_page_overrides",
+			});
+			this.setPage(this.selectedPage as string, false);
+			builderTokens.reload();
+			toast.success(__("This page uses the current tokens and scripts"));
+		},
+
+		/** `live` puts an AI revert out as well, for an edit auto-publish put out. */
+		async restoreSnapshot(snapshotName: string, shared: SharedRestore = "none", live = false) {
 			// wait out any in-flight autosave so it can't clobber the restored draft
 			await this.waitTillPageIsSaved();
 			const res = await webPages.runDocMethod.submit({
 				name: this.selectedPage as string,
 				method: "restore_snapshot",
 				snapshot: snapshotName,
+				shared,
+				...(live ? { live } : {}),
 			});
 			// surface any deleted-dependency warnings after the upcoming reload
 			const warnings = (res?.message?.warnings || []) as string[];
@@ -314,6 +386,10 @@ const usePageStore = defineStore("pageStore", {
 			// router.go(0);
 			// Instead of a hard reload, we could are just re-fetching the page document
 			this.setPage(this.selectedPage as string, false);
+			// a restore can add token copies or change shared tokens
+			builderTokens.reload();
+			// a restore auto-saves the draft it replaces, and a live page also gets a Publish version
+			this.snapshotsVersion++;
 			toast.success(__("Version restored"));
 		},
 

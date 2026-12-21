@@ -20,6 +20,11 @@
 			<DashboardHead />
 			<DashboardContent />
 		</div>
+		<!-- GlobalBobPanel moves Bob's one chat panel in here -->
+		<div
+			v-show="builderStore.showBob"
+			id="dashboard-bob-slot"
+			class="h-full w-[360px] shrink-0 border-l border-outline-gray-1" />
 	</div>
 	<BuilderCommandPalette />
 	<TemplatesDialog />
@@ -33,12 +38,16 @@ import DashboardSidebar from "@/components/DashboardSidebar.vue";
 import DashboardToolbar from "@/components/DashboardToolbar.vue";
 import TemplatesDialog from "@/components/Templates/TemplatesDialog.vue";
 import router from "@/router";
+import useBuilderStore from "@/stores/builderStore";
 import { __ } from "@/translation";
 import { prefetchBuilderSettings, prefetchTemplateGallery } from "@/utils/prefetch";
+import { shareScreen } from "@/utils/sharedScreen";
 import { computed, onMounted } from "vue";
 import { useRoute } from "vue-router";
 
 const route = useRoute();
+const builderStore = useBuilderStore();
+shareScreen(() => "dashboard");
 const activeItem = computed(() =>
 	dashboardItems.visible.value.find((item) => item.name === route.params.item),
 );

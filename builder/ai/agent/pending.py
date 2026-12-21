@@ -2,10 +2,10 @@
 
 A sensitive tool has `needs_approval`, the function that describes its change (the tool is
 `side="terminal"`). In Bob's turn the loop calls only that, and the `PendingAction` it returns is
-shown as an Apply/Skip card: the turn ends, and the tool's handler does not run. On Apply, the
-`confirm_pending_settings` endpoint runs `apply_pending_action`, which calls the handler once,
-with the args the card saved. So every privileged write is user-triggered: the model can only
-*propose*.
+shown as a card with a confirm button and Skip: the turn ends, and the tool's handler does not run.
+On confirm, the `confirm_pending_settings` endpoint runs `apply_pending_action`, which calls the
+handler once, with the args the card saved. So every privileged write is user-triggered: the model
+can only *propose*.
 """
 
 from dataclasses import dataclass
@@ -19,21 +19,24 @@ from builder.ai.session import AISession
 
 if TYPE_CHECKING:
 	from builder.ai.agent.loop import AgentRunner
+	from builder.ai.agent.registry import ToolContext
 
 
 @dataclass
 class PendingAction:
-	"""What a sensitive tool's needs_approval returns to ask the user: the card's text, and the args its
-	handler runs with once the user approves."""
+	"""What a sensitive tool's needs_approval returns to ask the user: the card's text, the args its
+	handler runs with once the user approves, and the button that approves it. The button answers the
+	card's question ("Import", "Delete"), which a bare "Apply" doesn't."""
 
 	summary: str
 	args: dict
+	confirm: str = "Apply"
 
 
 GLOBAL_SETTING_FIELDS = {"script", "style", "head_html", "body_html"}
 
 
-def can_create_doctypes(ctx: "AgentRunner | None" = None) -> bool:
+def can_create_doctypes(ctx: "ToolContext | None" = None) -> bool:
 	"""Whether this user may create DocTypes, which a new data model and a saving form both need."""
 	return bool(frappe.has_permission("DocType", "create"))
 
@@ -48,9 +51,11 @@ def not_permitted(action: str) -> str:
 	)
 
 
-def request_confirmation(ctx: "AgentRunner", kind: str, summary: str, payload: dict) -> None:
+def request_confirmation(
+	ctx: "AgentRunner", kind: str, summary: str, payload: dict, confirm: str = "Apply"
+) -> None:
 	"""Persist + emit a pending sensitive action, then end the turn without mutating."""
-	metadata = {"status": "pending_action", "kind": kind, "payload": payload}
+	metadata = {"status": "pending_action", "kind": kind, "payload": payload, "confirm": confirm}
 	# The card is this turn's ONLY persisted message — without the timeline and
 	# trace, everything the turn did before proposing (a whole page build) is
 	# invisible on reload and undebuggable after the fact.
@@ -69,8 +74,8 @@ def request_confirmation(ctx: "AgentRunner", kind: str, summary: str, payload: d
 	ctx.events.emit(
 		"clarify",
 		question=summary,
-		options=["Apply", "Skip"],
-		pending_action={"kind": kind, "payload": payload},
+		options=[confirm, "Skip"],
+		pending_action={"kind": kind, "payload": payload, "confirm": confirm},
 		message_id=message_id,
 		after_commit=True,
 	)
@@ -88,13 +93,13 @@ def apply_pending_action(kind: str, payload: dict) -> str:
 	return tool.handler(None, payload or {})
 
 
-def apply_home_page(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_home_page(ctx: "ToolContext | None", payload: dict) -> str:
 	route = (payload.get("route") or "").strip().lstrip("/")
 	frappe.db.set_single_value("Builder Settings", "home_page", route)
 	return frappe._("Home page set to /{0}").format(route)
 
 
-def apply_global_settings(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_global_settings(ctx: "ToolContext | None", payload: dict) -> str:
 	settings = frappe.get_single("Builder Settings")
 	changed = []
 	for field in GLOBAL_SETTING_FIELDS:
@@ -107,7 +112,7 @@ def apply_global_settings(ctx: "AgentRunner | None", payload: dict) -> str:
 	return frappe._("Updated global settings: {0}").format(", ".join(changed) or "nothing")
 
 
-def apply_create_doctype(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_create_doctype(ctx: "ToolContext | None", payload: dict) -> str:
 	"""Create a Custom DocType (custom=1, no code files or migration). No Guest read:
 	it would publish every field over the REST API; public pages use a data script."""
 	name = (payload.get("name") or "").strip()
@@ -149,7 +154,7 @@ def apply_create_doctype(ctx: "AgentRunner | None", payload: dict) -> str:
 	return frappe._("Created DocType {0} with {1} field(s)").format(name, len(fields))
 
 
-def apply_seed_sample_data(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_seed_sample_data(ctx: "ToolContext | None", payload: dict) -> str:
 	doctype = (payload.get("doctype") or "").strip()
 	rows = payload.get("rows") or []
 	if not doctype or not frappe.db.exists("DocType", doctype):
@@ -163,7 +168,7 @@ def apply_seed_sample_data(ctx: "AgentRunner | None", payload: dict) -> str:
 	return frappe._("Seeded {0} sample record(s) into {1}").format(created, doctype)
 
 
-def apply_connect_form(ctx: "AgentRunner | None", payload: dict) -> str:
+def apply_connect_form(ctx: "ToolContext | None", payload: dict) -> str:
 	"""Wire a page form to real data: a private submission DocType + a guest-safe
 	Web Form (the trusted, rate-limited, field-whitelisted boundary) + a client
 	script that POSTs the form's fields to the Web Form's accept endpoint. Reused

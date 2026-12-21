@@ -1,8 +1,8 @@
 <template>
 	<div class="flex h-full min-h-full flex-col bg-surface-base">
-		<!-- fixed height, so a title arriving later doesn't push the chat down -->
-		<div class="flex h-14 shrink-0 items-center justify-between border-b border-outline-gray-1 px-3">
-			<div class="flex min-w-0 flex-col gap-1">
+		<!-- fixed at the toolbars' height: their dividers meet, and a late title doesn't push the chat down -->
+		<div class="flex h-12 shrink-0 items-center justify-between border-b border-outline-gray-1 px-3">
+			<div class="flex min-w-0 flex-col gap-0.5">
 				<div class="text-sm font-semibold text-ink-gray-9">Bob AI</div>
 				<div v-if="isSubmitting || currentSessionTitle" class="truncate text-p-xs leading-4 text-ink-gray-5">
 					{{ isSubmitting ? currentActivity : currentSessionTitle }}
@@ -17,14 +17,28 @@
 						tooltip="New chat"
 						:disabled="isSubmitting"
 						@click="newSession" />
-					<Dropdown v-if="sessionOptions.length" :options="sessionOptions" :offset="6">
-						<Button
-							variant="ghost"
-							size="sm"
-							icon="lucide-history"
-							tooltip="Your chats"
-							:disabled="isSubmitting" />
-					</Dropdown>
+					<Combobox
+						v-if="sessions.length"
+						trigger="button"
+						align="end"
+						placeholder="Search chats"
+						emptyText="No chats"
+						:modelValue="sessionId || null"
+						:options="sessionOptions"
+						:disabled="isSubmitting"
+						@update:modelValue="(id) => id && switchSession(String(id))">
+						<template #search-prefix>
+							<span class="lucide-search size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
+						</template>
+						<template #trigger>
+							<Button
+								variant="ghost"
+								size="sm"
+								icon="lucide-history"
+								tooltip="Your chats"
+								:disabled="isSubmitting" />
+						</template>
+					</Combobox>
 				</template>
 				<!-- the host's own buttons, such as Close -->
 				<slot name="actions" />
@@ -170,7 +184,8 @@
 								!message.metadata?.buildPage &&
 								(message.metadata?.affectedBlocks?.length ||
 									message.metadata?.affectedScripts?.length ||
-									message.metadata?.revertSnapshot ||
+									canRevert(message) ||
+									message.metadata?.autoPublished ||
 									message.metadata?.debug)
 							"
 							class="mb-2 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-gray-4">
@@ -181,7 +196,19 @@
 								@select-block="selectBlockById"
 								@open-script="openScriptByName" />
 
-							<Tooltip v-if="canRevert(message)" text="Revert the page to before this AI edit">
+							<Tooltip
+								v-if="message.metadata?.autoPublished"
+								:text="
+									message.metadata.autoPublished === 'staging'
+										? 'Auto-publish put this edit on staging'
+										: 'Auto-publish put this edit live'
+								">
+								<span class="inline-flex items-center gap-1">
+									<span class="lucide-cloud-upload size-3" />
+									{{ message.metadata.autoPublished === "staging" ? "On staging" : "Published" }}
+								</span>
+							</Tooltip>
+							<Tooltip v-if="canRevert(message)" text="Revert the pages to before this AI edit">
 								<button
 									class="inline-flex items-center gap-1 transition-colors hover:text-ink-gray-7 disabled:cursor-not-allowed disabled:opacity-40"
 									:disabled="isSubmitting || !isEditingPage"
@@ -278,7 +305,7 @@
 						v-if="
 							message.role === 'user' &&
 							(sentFrom(message) ||
-								message.metadata?.selectedBlockContext?.length ||
+								sentBlocks(message).length ||
 								sentAttachmentChips(message.metadata).length)
 						"
 						class="mt-1 flex max-w-[88%] flex-wrap items-center gap-1">
@@ -308,13 +335,13 @@
 							{{ block.label }}
 						</button>
 						<button
-							v-if="(message.metadata?.selectedBlockContext?.length ?? 0) > MAX_VISIBLE_CHIPS"
+							v-if="sentBlocks(message).length > MAX_VISIBLE_CHIPS"
 							class="inline-flex items-center rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-5 transition-colors hover:bg-surface-gray-3"
 							@click="toggleChips(message.id)">
 							{{
 								expandedMessages.has(message.id)
 									? "Show less"
-									: `+${(message.metadata?.selectedBlockContext?.length ?? 0) - MAX_VISIBLE_CHIPS} more`
+									: `+${sentBlocks(message).length - MAX_VISIBLE_CHIPS} more`
 							}}
 						</button>
 					</div>
@@ -383,6 +410,9 @@
 					</span>
 				</div>
 			</Transition>
+			<p v-if="hasAttachedFont" class="mb-2 text-xs text-ink-gray-6">
+				{{ __("Sending a font can install it on this site as a public file.") }}
+			</p>
 			<div
 				v-for="(note, i) in queuedNotes"
 				:key="i"
@@ -468,27 +498,29 @@
 						multiple
 						class="hidden"
 						@change="pickFiles" />
+					<!-- the model and how hard it thinks, as one choice: "Opus 5.5 High" -->
 					<Button
 						variant="ghost"
 						size="xs"
 						icon-right="lucide-chevron-down"
-						:label="modelLabel"
+						:label="selectedEffort ? `${modelLabel} ${effortLabel(selectedEffort)}` : modelLabel"
+						tooltip="Model and thinking effort"
 						class="min-w-0 !shrink"
 						@click="menu.toggle(modelLevel(bob))" />
+					<!-- one click flips auto-publish; icon only, as a label squeezes the model's name in a narrow panel -->
 					<Button
-						variant="ghost"
+						:variant="builderStore.aiAutoPublish ? 'subtle' : 'ghost'"
+						:theme="builderStore.aiAutoPublish ? 'blue' : 'gray'"
 						size="xs"
-						:icon="selectedEffort ? undefined : 'lucide-brain'"
-						:icon-left="selectedEffort ? 'lucide-brain' : undefined"
-						:label="selectedEffort ? effortLabel(selectedEffort) : undefined"
-						tooltip="Thinking effort"
+						:icon="builderStore.aiAutoPublish ? 'lucide-cloud-check' : 'lucide-cloud-upload'"
+						:aria-pressed="builderStore.aiAutoPublish"
+						:tooltip="builderStore.aiAutoPublish ? 'Auto-publish on' : 'Auto-publish off'"
 						class="shrink-0"
-						@click="menu.toggle(effortLevel(bob))" />
+						@click="toggleAutoPublish" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
 						<Badge variant="subtle" :theme="creditsTheme(credits)" :label="creditsLabel(credits)" />
 					</Tooltip>
 					<span class="flex-1" />
-					<AIContextMeter v-if="contextUsage" :usage="contextUsage" />
 					<Button
 						v-if="isSubmitting"
 						variant="solid"
@@ -513,9 +545,12 @@
 				<Transition name="fade">
 					<div
 						v-if="isDragging"
-						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1/60">
-						<div class="flex items-center gap-1.5 text-xs font-medium text-ink-blue-4">
-							<span class="lucide-paperclip h-3.5 w-3.5" />
+						class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-6 border-2 border-dashed border-outline-blue-3 bg-surface-blue-1 px-6">
+						<!-- the list wraps in a narrow panel: the clip goes above, the lines centred and clear of the border,
+						     on a solid ground so the prompt's placeholder doesn't show through -->
+						<div
+							class="flex flex-col items-center gap-1 text-balance text-center text-xs font-medium text-ink-blue-4">
+							<span class="lucide-paperclip h-3.5 w-3.5 shrink-0" />
 							<template v-if="isVisionModel">
 								{{ __("Drop images, a video, {0} to attach", [ATTACHABLE_FILES]) }}
 							</template>
@@ -539,77 +574,72 @@ import AIPageBuild from "@/components/ai/AIPageBuild.vue";
 import AIPageCard from "@/components/ai/AIPageCard.vue";
 import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
-import AIContextMeter from "@/components/ai/AIContextMeter.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
 import {
 	ATTACHABLE_FILES,
 	acceptFor,
 	fileIcon,
+	fileKindOf,
 	isRead,
 	sentAttachmentChips,
 } from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
-import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
+import { effortLabel } from "@/components/ai/commands/effort";
+import { toggleAutoPublish } from "@/components/ai/commands/publishing";
 import { modelLevel } from "@/components/ai/commands/models";
 import { caretAtEdge, usePromptHistory } from "@/components/ai/promptHistory";
 import { providersLevel } from "@/components/ai/commands/providers";
 import { type BobContext, creditsLabel, creditsTheme, money } from "@/components/ai/commands/shared";
 import AIUISpec from "@/components/ai/AIUISpec.vue";
+import { dashboardItems } from "@/components/DashboardItems";
 import BobOrb from "@/components/ai/BobOrb.vue";
 import { AIChatController } from "@/components/AIChatController";
 import { useAIStatePoll } from "@/composables/useAIStatePoll";
 import AIDebugPanel from "@/components/AIDebugPanel.vue";
-import Dialog from "@/components/Controls/Dialog.vue";
 import SparklesIcon from "@/components/Icons/Sparkles.vue";
 import { cardAnswers } from "@/components/ai/cardAnswers";
 import { linkParts, renderMarkdown } from "@/components/ai/markdown";
 import { pageBuilds } from "@/components/ai/pageChanges";
 import type { AITurnStep, ChatMessage } from "@/components/ai/types";
 import { reloadAIRegistry } from "@/data/aiModels";
-import { PLUGIN_KEY } from "@/utils/createRegistry";
 import { __ } from "@/translation";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
-import { Badge, Button, Dropdown, KeyboardShortcut, Textarea, Tooltip, useKeyboardShortcut } from "frappe-ui";
+// not Builder's wrapper: its route guard needs a view of the router, and the panel sits outside them
+import {
+	Badge,
+	Button,
+	Combobox,
+	Dialog,
+	KeyboardShortcut,
+	Textarea,
+	Tooltip,
+	useKeyboardShortcut,
+} from "frappe-ui";
 import { onClickOutside } from "@vueuse/core";
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 
 type Suggestion = { label: string; prompt: string };
 
 const props = defineProps<{
-	/** On the page open in the editor. Only the editor's Chat tab sets it: two panels would both edit the canvas. */
-	onPage?: boolean;
-	/** What an empty chat offers. The label shows, and a click puts the prompt in the composer. */
-	suggestions?: Suggestion[];
-	placeholder?: string;
-	/** Which of the plugin's places the chat lives at. Builder puts the plugin's name in front. */
-	home?: string;
-	/** What the user's screen shows, sent with each message. Bob gets it as JSON. */
-	context?: () => Record<string, unknown>;
+	/** On screen: the panel stays mounted while it is closed, so a running turn goes on. */
+	isOpen: boolean;
 }>();
 
-// the plugin whose view shows the panel, from the registry that rendered the view
-const plugin = inject(PLUGIN_KEY, null);
-if (!props.onPage && !plugin)
-	console.warn(
-		"[builder] AIChatPanel is outside a plugin's registered view, so its chats live in the dashboard",
-	);
-const panelHome = () => {
-	if (!plugin) return "dashboard";
-	return props.home ? `${plugin}:${props.home}` : plugin;
-};
-
-const chat = new AIChatController(props.onPage, panelHome, () => props.context?.());
+// the one chat panel: its turns run at the screen the user is on
+const chat = new AIChatController();
+const { onPage } = chat;
 
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
-const { selectedEffort, contextUsage, queuedNotes, sentPrompts } = chat;
+const { selectedEffort, queuedNotes, sentPrompts } = chat;
 const { isEditingPage } = chat;
 const { selectedModelUnusable } = chat;
+const { revertTurn, selectOption } = chat;
 const { progressMessage } = chat;
 const currentActivity = computed(() => progressMessage.value || "Thinking…");
-const { revertTurn, selectOption } = chat;
 const { sessions, sessionId, switchSession, newSession, deleteSession, isLoadingSession } = chat;
 
 const currentSessionTitle = computed(() => {
@@ -619,45 +649,22 @@ const currentSessionTitle = computed(() => {
 	return current?.title || "New chat";
 });
 
-/** VS Code-style session switcher: this page's chats (current one checked),
- * plus delete for the current chat. Titles are first prompts, so cap them —
- * the dropdown sizes to its longest label and would sprawl across the canvas. */
-const truncateTitle = (title: string, max = 44) =>
-	title.length > max ? title.slice(0, max - 1).trimEnd() + "…" : title;
-
-const sessionOptions = computed(() => {
-	if (!sessions.value.length) return [];
-	// Delete sits in its own group so it reads as an action on the current chat
-	// rather than a fifth chat to switch to — frappe-ui draws the divider.
-	return [
-		{
-			group: "Chats",
-			hideLabel: true,
-			options: sessions.value.map((s) => ({
-				label: truncateTitle(s.title || "New chat"),
-				icon: s.name === sessionId.value ? "lucide-check" : "lucide-message-circle",
-				onClick: () => switchSession(s.name),
-			})),
-		},
-		{
-			group: "Manage",
-			hideLabel: true,
-			// theme belongs on the item — a group-level one isn't inherited.
-			options: [
-				{
-					label: "Delete current chat",
-					icon: "lucide-trash-2",
-					theme: "red",
-					onClick: deleteSession,
-				},
-			],
-		},
-	];
-});
+const sessionOptions = computed(() => [
+	...sessions.value.map((s) => ({ label: s.title || "New chat", value: s.name })),
+	{
+		type: "custom" as const,
+		key: "delete",
+		label: "Delete this chat",
+		icon: "lucide-trash-2",
+		condition: ({ query }: { query: string }) => !!sessionId.value && !query,
+		onClick: deleteSession,
+	},
+]);
 const { selectBlockById, openScriptByName } = chat;
 const { attachedBlocks, attachableBlocks } = chat;
 const { isDragging, isVisionModel } = chat;
 const attachedItems = chat.attachments.items;
+const hasAttachedFont = computed(() => attachedItems.value.some((item) => fileKindOf(item.name) === "font"));
 
 const confirmingAction = ref(false);
 async function confirmPendingAction(message: ChatMessage, decision: "apply" | "skip", skip: string[] = []) {
@@ -702,16 +709,8 @@ function pendingPreview(message: ChatMessage): string {
 	}
 }
 
-/** The apply button names the action it performs; a bare "Apply" makes the user
- * re-read the card to know what they're agreeing to. */
-const APPLY_LABELS: Record<string, string> = {
-	create_doctype: "Create it",
-	connect_form: "Connect form",
-	seed_sample_data: "Add records",
-	set_home_page: "Set home page",
-	edit_global_settings: "Apply",
-};
-const applyLabel = (m: Record<string, any> = {}) => APPLY_LABELS[m.kind || ""] || "Apply";
+/** The tool that asked names its button ("Import", "Delete"); cards from before it did say "Apply". */
+const applyLabel = (m: Record<string, any> = {}) => m.confirm || "Apply";
 const builderStore = useBuilderStore();
 const canvasStore = useCanvasStore();
 
@@ -752,12 +751,9 @@ function turnRunning(message: ChatMessage): boolean {
 	return isSubmitting.value && message.id === lastMessageId.value && message.metadata?.status === "running";
 }
 
-/** A turn's snapshot restores onto its own page, and a chat goes on across pages. */
+/** A turn's snapshots restore onto their own pages, on the canvas or on the server. */
 function canRevert(message: ChatMessage): boolean {
-	// a dashboard chat restores the page on the server
-	if (!props.onPage) return !!message.metadata?.revertSnapshot && !!message.metadata?.pageId;
-	const page = message.metadata?.pageId;
-	return !!message.metadata?.revertSnapshot && (!page || page === chat.pageId.value);
+	return Object.keys(message.metadata?.revertSnapshots || {}).length > 0;
 }
 
 /** The page a message was sent from, when that's not the page open now. */
@@ -901,12 +897,15 @@ function sample3(pool: Suggestion[]): Suggestion[] {
 // Picked once per mount (a computed would reshuffle on every reactive read).
 const buildPicks = sample3(BUILD_POOL);
 const editPicks = sample3(EDIT_POOL);
+const route = useRoute();
 const promptSuggestions = computed(() => {
-	if (props.suggestions || !props.onPage) return props.suggestions ?? [];
-	return pageHasContent.value ? editPicks : buildPicks;
+	if (onPage.value) return pageHasContent.value ? editPicks : buildPicks;
+	if (!route.params.item) return buildPicks;
+	const item = dashboardItems.visible.value.find(({ name }) => name === route.params.item);
+	return item?.suggestions?.slice(0, 3) ?? [];
 });
 const emptyTitle = computed(() => {
-	if (!props.onPage) return "What should we do?";
+	if (!onPage.value) return "What should we do?";
 	return pageHasContent.value ? "What should we change?" : "Tell me what you're building";
 });
 const promptInput = ref<InstanceType<typeof Textarea> | null>(null);
@@ -932,7 +931,7 @@ const cardPlugins = (message: ChatMessage): string[] =>
 watch(
 	() => builderStore.aiPromptDraft,
 	(draft) => {
-		if (draft === null || !props.onPage) return;
+		if (draft === null) return;
 		builderStore.aiPromptDraft = null;
 		prompt.value = draft;
 		nextTick(() => promptInput.value?.focus());
@@ -982,8 +981,7 @@ function formatDuration(ms: number): string {
 	return mins % 60 ? `${hrs}h ${mins % 60}m` : `${hrs}h`;
 }
 
-// the Chat tab stays mounted behind the editor's other tabs; any other host unmounts the panel
-const isOpen = () => !props.onPage || builderStore.leftPanelActiveTab === "Chat";
+const isOpen = () => props.isOpen;
 
 // --- "/" commands ----------------------------------------------------------
 const menu = useCommandMenu(prompt);
@@ -1016,8 +1014,7 @@ const composerPlaceholder = computed(() => {
 	if (menuLevel.value && !menuLevel.value.input) return "Type to filter";
 	if (isSubmitting.value && queuedNotes.value.length) return "Press ↑ to edit what Bob hasn't read";
 	if (isSubmitting.value) return "Tell Bob something while it works";
-	if (props.placeholder) return props.placeholder;
-	if (!props.onPage) return "Ask Bob, or type / for commands";
+	if (!onPage.value) return "Ask Bob, or type / for commands";
 	return "Ask to create or edit this page, or type / for commands";
 });
 
@@ -1085,13 +1082,13 @@ onMounted(() => {
 });
 useAIStatePoll(isOpen, builderStore);
 
-// the chat usually loads behind the closed tab, where the scroll can't land
+// the chat usually loads behind the closed panel, where the scroll can't land
 watch(
-	() => builderStore.leftPanelActiveTab,
-	(tab) => {
-		if (tab === "Chat") chat.scroll.flushPending();
-	},
+	() => props.isOpen,
+	(shown) => shown && chat.scroll.flushPending(),
 );
+// a move between the dashboard and the editor's left panel resets the scroll to the top
+watch(onPage, chat.scroll.restore, { flush: "post" });
 
 onUnmounted(() => chat.unmount());
 
@@ -1123,8 +1120,20 @@ function handleDrop(event: DragEvent) {
 const MAX_VISIBLE_CHIPS = 3;
 const expandedMessages = ref(new Set<string>());
 
+// Every message since attached blocks left the screen context has attached_blocks. Older ones keep them in
+// the screen context, or before that in selectedBlockContext.
+function sentBlocks(message: ChatMessage): { id: string; label: string }[] {
+	const { metadata } = message;
+	return (
+		metadata?.attached_blocks ??
+		metadata?.screen_context?.selected_blocks ??
+		metadata?.selectedBlockContext ??
+		[]
+	);
+}
+
 function getVisibleChips(message: ChatMessage) {
-	const blocks: { id: string; label: string }[] = message.metadata?.selectedBlockContext || [];
+	const blocks = sentBlocks(message);
 	if (expandedMessages.value.has(message.id)) return blocks;
 	return blocks.slice(0, MAX_VISIBLE_CHIPS);
 }
