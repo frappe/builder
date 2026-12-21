@@ -141,6 +141,9 @@ class Tool:
 	reads_only: bool = False
 	# Works on the turn's working page. An agent outside a chat names that page with `page`.
 	on_page: bool = False
+	# What an agent outside a chat (builder.mcp) reads in place of `description`, when that speaks of Bob's
+	# chat: its turns and cards, the open page, or tools only Bob has. Not in Bob's schema.
+	mcp_description: str | None = None
 
 	def __post_init__(self):
 		# only a terminal tool ends the turn, which a card needs

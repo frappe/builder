@@ -34,6 +34,8 @@ class PendingAction:
 
 
 GLOBAL_SETTING_FIELDS = {"script", "style", "head_html", "body_html"}
+# How a tool that asks first tells an agent outside a chat (Tool.mcp_description) that the user approves it.
+ASKS_FIRST = "The user confirms before anything changes."
 
 
 def can_create_doctypes(ctx: "ToolContext | None" = None) -> bool:

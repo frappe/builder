@@ -28,6 +28,18 @@ BOB_TOOLS = (
 	"seed_sample_data",
 	"connect_form",
 )
+# Builder's tools work on the site alone. An app's tool may reach other systems.
+BUILDER_TOOLS = (*BOB_TOOLS, "read_guide", "read_screen", "create_page", "write_page")
+# Writes that only add, and writes that change nothing more when repeated. Clients choose by these hints which
+# calls to ask the user about.
+ADDS_ONLY = ("create_page", "set_page_script", "attach_page_script", "create_doctype", "seed_sample_data")
+REPEATABLE = (
+	"attach_page_script",
+	"update_script",
+	"detach_page_script",
+	"set_page_settings",
+	"publish_page",
+)
 # Arguments of Bob's tools that belong to his chat turn: its reply, and the pages it names among or beside its
 # open ones. A tool that works on a page takes PAGE_ARGUMENT in their place.
 TURN_ARGUMENTS = ("reply", "page", "page_id", "pages")
@@ -38,12 +50,16 @@ VERSION_ARGUMENT = {
 	"type": "string",
 	"description": "The page version your last call on this page gave. A page changed since is refused.",
 }
-# Bob's own text is about cards and the open page.
-DESCRIPTIONS = {
-	"publish_page": (
-		"Put a page's draft live, as the editor's Publish button does. Visitors see it at once. Only when the "
-		"user asks for it."
-	),
+# What a page tool gives back besides its text, for a client that reads results as data.
+PAGE_OUTPUT = {
+	"type": "object",
+	"properties": {
+		"page_version": {
+			"type": "string",
+			"description": "Send it as `version` with your next change to the page.",
+		}
+	},
+	"required": ["page_version"],
 }
 
 
@@ -59,12 +75,28 @@ class OfferedTool:
 		return {
 			"name": tool.name,
 			"title": tool.name.replace("_", " ").capitalize(),
-			"description": DESCRIPTIONS.get(tool.name, tool.description),
+			"description": tool.mcp_description or tool.description,
 			"inputSchema": self.input_schema,
-			# a client may ask the user before a tool that is not read-only
-			"annotations": {"readOnlyHint": True}
-			if tool.reads_only
-			else {"readOnlyHint": False, "destructiveHint": True},
+			**({"outputSchema": PAGE_OUTPUT} if self.has_page_version else {}),
+			"annotations": self.annotations,
+		}
+
+	@property
+	def has_page_version(self) -> bool:
+		"""A tool that asks first replies after the user's answer, about no page."""
+		return self.tool.on_page and not self.tool.needs_approval
+
+	@property
+	def annotations(self) -> dict:
+		name = self.tool.name
+		hints = {"openWorldHint": False} if name in BUILDER_TOOLS else {}
+		if self.tool.reads_only:
+			return {"readOnlyHint": True, **hints}
+		return {
+			"readOnlyHint": False,
+			"destructiveHint": name not in ADDS_ONLY,
+			"idempotentHint": name in REPEATABLE,
+			**hints,
 		}
 
 	@property

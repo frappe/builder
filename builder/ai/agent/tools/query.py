@@ -558,6 +558,14 @@ read_page = Tool(
 		"reference FIRST and carry its exact values (font families, hexes, $token handles, "
 		"section structure, its $sets) into your brief or edits."
 	),
+	mcp_description=(
+		"Read a page as markup, with its attached scripts. Each block has an @ref that edit_page uses. "
+		"Read the page again after large changes. `ref`: one block and its children, and with show_image "
+		"its images (and their dark-mode versions) for you to see. Look at an image before you describe, "
+		"judge or recreate it: never work from its file name. To learn the site's design, read its other "
+		"pages before you build or restyle one, and use their exact values: fonts, colors, token handles,"
+		" section structure and style sets."
+	),
 	parameters={
 		"type": "object",
 		"properties": {

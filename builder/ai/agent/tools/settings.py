@@ -17,7 +17,7 @@ import frappe
 
 from builder.ai.agent import pending
 from builder.ai.agent.page_changes import page_row
-from builder.ai.agent.pending import PendingAction
+from builder.ai.agent.pending import ASKS_FIRST, PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
 from builder.ai.public_files import publish_attachments
@@ -278,6 +278,10 @@ set_page_settings_tool = Tool(
 		"canonical URL, language, custom head/body HTML, disable indexing). The open page's apply "
 		"immediately; another page's (`page`) wait for the user's OK on a card when your turn ends."
 	),
+	mcp_description=(
+		"Change a page's SEO, meta and page-level settings: title, URL route, meta description, meta "
+		"image, canonical URL, language, custom head and body HTML, and indexing. They are live at once."
+	),
 	parameters={
 		"type": "object",
 		"properties": {
@@ -336,6 +340,13 @@ set_design_token_tool = Tool(
 		"colours. Spacing, sizes and radii are NOT tokens — set them as literal values "
 		"on the block."
 	),
+	mcp_description=(
+		"Create or update a design token (Builder Token): the site's colors and font families, which "
+		"restyle the whole site from one place. The result names the CSS handle to use in styles: "
+		"var(--<id>). Give an `id` (such as 'acme-ink') to choose the handle before you write the styles "
+		"that use it. type is Color or Font (value is the bare family name). Give colors a dark_value. "
+		"Spacing, sizes and radii are not tokens: set them as values on the block."
+	),
 	parameters={
 		"type": "object",
 		"properties": {
@@ -365,6 +376,7 @@ set_home_page_tool = Tool(
 	label=("Setting the home page", "Set the home page"),
 	side="terminal",
 	description="Propose making a route the site's home page (served at /). SENSITIVE — ends your turn and asks the user to confirm before changing the global setting.",
+	mcp_description=("Make a route the site's home page, served at /. " + ASKS_FIRST),
 	parameters={
 		"type": "object",
 		"properties": {"route": {"type": "string"}},
@@ -402,6 +414,10 @@ publish_page_tool = Tool(
 		"(never on the card, ids mean nothing to the user) to map the reply back. Defaults to the open "
 		"page."
 	),
+	mcp_description=(
+		"Put a page's draft live, as the editor's Publish button does. Visitors see it at once. Only when"
+		" the user asks for it."
+	),
 	parameters={
 		"type": "object",
 		"properties": {
@@ -424,6 +440,10 @@ edit_global_settings_tool = Tool(
 	label=("Updating site settings", "Updated site settings"),
 	side="terminal",
 	description="Propose site-wide code that loads on EVERY page: global script (JS), style (CSS), head_html, body_html. SENSITIVE — ends your turn and asks the user to confirm before applying.",
+	mcp_description=(
+		"Change the site-wide code that loads on every page: global script (JS), style (CSS), head_html "
+		"and body_html. " + ASKS_FIRST
+	),
 	parameters={
 		"type": "object",
 		"properties": {

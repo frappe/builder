@@ -6,6 +6,8 @@ changed nothing keeps its writes, as in a chat, and its reply says what it did."
 import functools
 
 import frappe
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
 
 from builder.ai.agent.context import GuideContext
 from builder.ai.agent.page.context import render_page_context
@@ -25,6 +27,11 @@ from builder.mcp.tools.context import (
 WRITE_REFUSED = (
 	"Not changed: this page changed since version {version}, such as in the editor. Its blocks now are below. "
 	"Keep those changes, and send your change again with the new version."
+)
+# A block write fails on its markup, or on a style set its agent read more than two hours ago.
+BLOCK_WRITE_HELP = (
+	"The markup syntax is in read_guide('markup'). A style set such as $s1 lasts two hours after the read_page "
+	"that showed it: read the page again, or define the set in your script with `$name {css}`."
 )
 # Their reply tells what the site's apps say about the page.
 GUIDED_READS = ("read_page",)
@@ -104,10 +111,13 @@ def get_page_outcome(tool: Tool, ctx: AgentToolContext, arguments: dict) -> dict
 	version = get_page_version(page_id)
 	keep_style_sets(ctx, version)
 	if "text" not in outcome:
+		if tool.name in BLOCK_WRITES:
+			outcome["error"] += f"\n\n{BLOCK_WRITE_HELP}"
 		return outcome
 	if tool.name in GUIDED_READS and (guide := GuideContext(page_id).text(None)):
 		outcome["text"] += f"\n\n{guide}"
 	outcome["text"] += f"\n\nPage version: {version}"
+	outcome["structured"] = {"page_version": version}
 	return outcome
 
 
@@ -128,10 +138,12 @@ def get_outcome(ctx: AgentToolContext | None, text: str) -> dict:
 
 
 def argument_problem(schema: dict, arguments: dict) -> str | None:
-	if unknown := sorted(set(arguments) - set(schema["properties"])):
-		return f"Unknown argument: {', '.join(unknown)}."
+	"""The first way the arguments break the tool's input schema, told so the agent can send them again."""
 	if missing := [name for name in schema["required"] if arguments.get(name) in (None, "")]:
 		return f"Missing argument: {', '.join(missing)}."
+	if error := best_match(Draft202012Validator(schema).iter_errors(arguments)):
+		where = ".".join(str(part) for part in error.absolute_path)
+		return f"Wrong argument {where}: {error.message}." if where else f"Wrong arguments: {error.message}."
 	return None
 
 

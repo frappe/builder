@@ -32,8 +32,9 @@ def definitions(asks_user: bool = False) -> list[dict]:
 
 
 def run(name: str, arguments: dict, asks_user: bool = False) -> dict:
-	"""{"text", "images"}, or {"error"} for a refusal the agent can act on. A tool that asks first changes
-	nothing and gives {"confirm", "args"}: the host asks the user, and on yes calls apply with those args."""
+	"""{"text", "images"}, or {"error"} for a refusal the agent can act on. A tool whose definition has an
+	outputSchema also gives "structured", for MCP's structuredContent. A tool that asks first changes nothing and
+	gives {"confirm", "args"}: the host asks the user, and on yes calls apply with those args."""
 	return call.run(get_offered_tools(asks_user)[name], arguments)
 
 

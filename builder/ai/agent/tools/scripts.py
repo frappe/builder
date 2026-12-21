@@ -189,6 +189,13 @@ set_page_script = Tool(
 		"or [id=x] for one element) via edit_page, never by a block's @ref: it is not in the "
 		"published DOM."
 	),
+	mcp_description=(
+		"Create a JavaScript or CSS script and attach it to the page, for behavior that block styles "
+		"cannot express. It is live at once. CSS and JS are separate scripts: stylesheet content (reveal "
+		"or hover classes, @keyframes) goes in a script_type='CSS' script, never in a <style> tag built "
+		"from JS. Target elements by a class or an [id=x] that you give them with edit_page, never by a "
+		"block's @ref: refs are not in the published page."
+	),
 	parameters={
 		"type": "object",
 		"properties": {
@@ -295,6 +302,11 @@ detach_page_script = Tool(
 		"and the script doc is kept for any other page using it. This is how a script comes off "
 		"a page; never blank one with update_script. Remove only scripts you added in this chat "
 		"or ones the user named."
+	),
+	mcp_description=(
+		"Remove a script from this page, as the editor's Remove action does. It stops running here, and "
+		"the script stays for other pages that use it. Use this to take a script off a page: never blank "
+		"it with update_script. Remove only scripts that you added or that the user named."
 	),
 	parameters={
 		"type": "object",

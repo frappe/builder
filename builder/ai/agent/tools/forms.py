@@ -20,7 +20,7 @@ import frappe
 from frappe.model import child_table_fields, default_fields
 
 from builder.ai.agent import pending
-from builder.ai.agent.pending import PendingAction
+from builder.ai.agent.pending import ASKS_FIRST, PendingAction
 from builder.ai.agent.registry import Tool
 
 if TYPE_CHECKING:
@@ -166,6 +166,14 @@ connect_form_tool = Tool(
 		"List `fields` in the SAME ORDER the inputs appear in the form (they map positionally); one field "
 		"per input/select. `form_selector` is a best-effort hint — the tool auto-finds the form if it "
 		"misses, so you need not pre-set name attributes or a class. Ends your turn to confirm."
+	),
+	mcp_description=(
+		"Make a form on the page save its submissions. Use it for every form that collects input "
+		"(contact, booking, signup, waitlist, RSVP). It creates a private DocType for the submissions, a "
+		"guest-safe Web Form and a script that sends the form's fields to it: the owner reads entries in "
+		"Desk at /app/<doctype>. List `fields` in the order the inputs appear in the form, one field for "
+		"each input or select. `form_selector` is a hint: the tool finds the form when it misses. "
+		+ ASKS_FIRST
 	),
 	parameters={
 		"type": "object",

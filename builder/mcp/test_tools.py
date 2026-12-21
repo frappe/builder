@@ -1,6 +1,7 @@
 """Bob's tools over MCP (builder.mcp.tools). Each call is a request of its own, so nothing but the page, the
 lock and the style sets may carry over from one to the next. A change names the page version it was written for."""
 
+import re
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -55,8 +56,10 @@ class TestTools(IntegrationTestCase):
 	def test_a_reply_about_a_page_ends_with_its_version(self):
 		read = self.text("read_page", page=self.page_id)
 		self.assertTrue(read.endswith(f"Page version: {self.version()}"))
-		edited = self.text("edit_page", page=self.page_id, ops='@mcphead01 "Hi"', version=self.version())
-		self.assertTrue(edited.endswith(f"Page version: {self.version()}"))
+		edited = self.call("edit_page", page=self.page_id, ops='@mcphead01 "Hi"', version=self.version())
+		self.assertTrue(edited["text"].endswith(f"Page version: {self.version()}"))
+		# a client that reads results as data gets it from MCP's structuredContent
+		self.assertEqual(edited["structured"], {"page_version": self.version()})
 		self.assertNotIn(self.version(), read)
 
 	def test_a_change_for_a_version_changed_since_is_refused_with_the_page(self):
@@ -167,11 +170,13 @@ class TestTools(IntegrationTestCase):
 		self.assertEqual(outcome["images"], [{"mimeType": "image/webp", "data": "AAAA"}])
 		self.assertTrue(outcome["text"].startswith("Sees images: True\n\nPage version: "))
 
-	def test_an_edit_that_changes_nothing_is_an_error(self):
-		self.assertIn(
-			"@nosuch not found",
-			self.call("edit_page", page=self.page_id, ops='@nosuch "x"', version=self.version())["error"],
-		)
+	def test_a_call_that_does_nothing_is_an_error_that_says_how_to_go_on(self):
+		refused = self.call("edit_page", page=self.page_id, ops='@nosuch "x"', version=self.version())
+		self.assertIn("@nosuch not found", refused["error"])
+		self.assertIn("read_guide('markup')", refused["error"])
+		self.assertNotIn("structured", refused)
+		missing = self.call("query_records", doctype="No Such Thing")["error"]
+		self.assertEqual(missing, "FAILED: DocType 'No Such Thing' not found.")
 
 	def test_a_tool_that_asks_first_proposes_and_changes_only_once_approved(self):
 		proposal = tools.run("set_home_page", {"route": self.route}, asks_user=True)
@@ -202,11 +207,17 @@ class TestTools(IntegrationTestCase):
 	def test_arguments_are_checked_before_the_tool_runs(self):
 		for arguments, why in (
 			({"page": self.page_id}, "Missing argument: ops, version."),
-			({"page": self.page_id, "ops": "x", "reply": "Done"}, "Unknown argument: reply."),
+			({"page": self.page_id, "ops": "x", "version": "v", "reply": "Done"}, "('reply' was unexpected)"),
+			(
+				{"page": self.page_id, "ops": ["x"], "version": "v"},
+				"Wrong argument ops: ['x'] is not of type",
+			),
 			({"page": "no-such-page", "ops": "x", "version": "v"}, "no page on this site"),
 		):
 			with self.subTest(why=why):
 				self.assertIn(why, self.call("edit_page", **arguments)["error"])
+		wrong_type = self.call("set_design_token", token_name="Ink", value="#111", type="Colour")["error"]
+		self.assertEqual(wrong_type, "Wrong argument type: 'Colour' is not one of ['Color', 'Font'].")
 
 	def test_a_page_the_user_cannot_edit_is_refused(self):
 		with patch("frappe.has_permission", side_effect=frappe.PermissionError("Not permitted")):
@@ -266,14 +277,37 @@ class TestDefinitions(IntegrationTestCase):
 				tool = offered.tool
 				self.assertEqual((tool.side, tool.artifact, tool.needs_approval), ("server", None, None))
 
-	def test_every_tool_has_a_title_and_says_whether_it_writes(self):
+	def test_every_tool_has_a_title_and_hints_for_the_client(self):
 		for listed in tools.definitions(asks_user=True):
 			with self.subTest(tool=listed["name"]):
 				self.assertTrue(listed["title"])
-				hints = listed["annotations"]
-				self.assertNotEqual(hints["readOnlyHint"], hints.get("destructiveHint", False))
-		titles = {listed["name"]: listed["title"] for listed in tools.definitions()}
-		self.assertEqual((titles["read_page"], titles["edit_page"]), ("Read page", "Edit page"))
+				# Builder's tools reach no system outside the site
+				self.assertIs(listed["annotations"]["openWorldHint"], False)
+		listed = {listed["name"]: listed for listed in tools.definitions()}
+		self.assertEqual(
+			(listed["read_page"]["title"], listed["edit_page"]["title"]), ("Read page", "Edit page")
+		)
+		self.assertEqual(listed["read_page"]["annotations"], {"readOnlyHint": True, "openWorldHint": False})
+		hints = {name: listed[name]["annotations"] for name in ("create_page", "edit_page", "publish_page")}
+		self.assertEqual(
+			{name: (hint["destructiveHint"], hint["idempotentHint"]) for name, hint in hints.items()},
+			{"create_page": (False, False), "edit_page": (True, False), "publish_page": (True, True)},
+		)
+
+	def test_a_page_tool_declares_the_version_it_gives_back(self):
+		listed = {tool["name"]: tool for tool in tools.definitions(asks_user=True)}
+		self.assertEqual(listed["edit_page"]["outputSchema"]["required"], ["page_version"])
+		# it replies after the user answers, about no page
+		self.assertNotIn("outputSchema", listed["connect_form"])
+		self.assertNotIn("outputSchema", listed["query_records"])
+
+	def test_builders_tools_are_told_without_bobs_chat(self):
+		chat_words = re.compile(
+			r"\b(turns?|rounds?|cards?|chat|open page|generate_page|present_ui|open_workspace)\b", re.I
+		)
+		for listed in tools.definitions(asks_user=True):
+			with self.subTest(tool=listed["name"]):
+				self.assertIsNone(chat_words.search(listed["description"]))
 
 	def test_a_host_that_asks_the_user_gets_the_tools_that_ask_first(self):
 		asking = {d["name"]: d for d in tools.definitions(asks_user=True)}
@@ -290,12 +324,13 @@ class TestDefinitions(IntegrationTestCase):
 			{"connect_form"},
 		)
 
-	def test_on_page_stays_out_of_bobs_schemas(self):
+	def test_what_only_mcp_reads_stays_out_of_bobs_schemas(self):
 		# they open the prompt the provider caches
 		registry = build_default_registry()
 		for tool in (registry.get(name) for name in registry.names()):
 			with self.subTest(tool=tool.name):
-				self.assertEqual(replace(tool, on_page=not tool.on_page).schema(), tool.schema())
+				changed = replace(tool, on_page=not tool.on_page, mcp_description="An agent's text.")
+				self.assertEqual(changed.schema(), tool.schema())
 
 	def test_every_guide_is_there(self):
 		for name in tools.pages.GUIDES:

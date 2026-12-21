@@ -40,6 +40,12 @@ edit_page = Tool(
 		"blocks or a page-wide translation is one call. Never add script or style "
 		"elements, or code in a block's text: JS and CSS go through set_page_script.\n" + EDIT_OPS_DOC
 	),
+	mcp_description=(
+		"Change a page's blocks with an edit script. Put every change you plan for the page in one "
+		"script: a section, a restyle of twenty blocks or a page-wide translation is one call. Never add "
+		"script or style elements, or code in a block's text: JS and CSS go through set_page_script.\n"
+		+ EDIT_OPS_DOC
+	),
 	parameters={
 		"type": "object",
 		"properties": {

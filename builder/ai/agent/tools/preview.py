@@ -366,6 +366,16 @@ preview_page = Tool(
 		"from a desktop light capture. Every capture also measures text against the colour "
 		"behind it in light and dark mode and lists what's unreadable."
 	),
+	mcp_description=(
+		"Render a page's draft as screenshots for you to see. It also refreshes the page's thumbnail on "
+		"the dashboard. Call it after write_page or a large edit, fix what looks broken with small edits,"
+		" and preview once more to confirm a layout fix. Do not loop screenshots. Preview another page to"
+		" study it before you design a page that must match it. Pick viewport and color_scheme for the "
+		"case you changed: a mobile fix at mobile, a dark-mode change in dark. Never report a mobile or "
+		"dark-mode change as done from a desktop light capture. Each capture lists text that is hard to "
+		"read against its background in light and dark mode. If the renderer is not available, go on "
+		"without it."
+	),
 	parameters={
 		"type": "object",
 		"properties": {

@@ -12,4 +12,4 @@ INSTRUCTIONS = """These tools read and change the site's pages. A page is a tree
 - Changes are saved to the page's draft. Page scripts, page settings and design tokens are live at once. Call publish_page only when the user asks for it.
 - Facts about a real business, person or product come from the user. Never invent testimonials, ratings or statistics.
 
-The guides and some results were written for Bob, the assistant in the editor. Where they name generate_page, use write_page. Where they name present_ui or a card, ask the user yourself. Where they name open_workspace, call the tool with that page as `page`. A tool that says it ends your turn to confirm asks the user before it changes anything, and its reply says what they chose."""
+The guides and some results were written for Bob, the assistant in the editor. Where they name generate_page, use write_page. Where they name present_ui or a card, ask the user yourself. Where they name open_workspace, call the tool with that page as `page`."""

@@ -55,11 +55,11 @@ class TestQueryRecords(IntegrationTestCase):
 		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Field Probe"}).insert()
 		request = {"doctype": "Builder Page", "filters": {"name": page.name}}
 
-		refused = json.loads(query_records(None, {**request, "fields": ["name", "title"]}))
+		refused = query_records(None, {**request, "fields": ["name", "title"]})
 		rows = json.loads(query_records(None, {**request, "fields": ["name", "page_title"]}))
 
-		self.assertIn("no field 'title' on Builder Page", refused["error"])
-		self.assertIn("page_title", refused["error"])
+		self.assertTrue(refused.startswith("FAILED: no field 'title' on Builder Page"))
+		self.assertIn("page_title", refused)
 		self.assertEqual(rows, [{"name": page.name, "page_title": "Field Probe"}])
 
 

@@ -20,7 +20,7 @@ import frappe
 from frappe.utils.safe_exec import SERVER_SCRIPT_FILE_PREFIX
 
 from builder.ai.agent import pending
-from builder.ai.agent.pending import PendingAction
+from builder.ai.agent.pending import ASKS_FIRST, PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.scripts import LIVE_NOTE
 from builder.ai.public_files import publish_attachments
@@ -72,7 +72,7 @@ def get_doctype_schema(ctx: "ToolContext", args: dict) -> str:
 def query_records(ctx: "ToolContext", args: dict) -> str:
 	dt = (args.get("doctype") or "").strip()
 	if not dt or not frappe.db.exists("DocType", dt):
-		return json.dumps({"error": f"DocType '{dt}' not found"})
+		return f"FAILED: DocType '{dt}' not found."
 	fields = args.get("fields") or ["name"]
 	filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
 	limit = min(int(args.get("limit") or 20), 100)
@@ -82,12 +82,12 @@ def query_records(ctx: "ToolContext", args: dict) -> str:
 	columns = meta.get_valid_columns()
 	if unknown := [field for field in fields if field.isidentifier() and field not in columns]:
 		missing = ", ".join(f"'{field}'" for field in unknown)
-		return json.dumps({"error": f"no field {missing} on {dt}. Its fields: {', '.join(columns)}"})
+		return f"FAILED: no field {missing} on {dt}. Its fields: {', '.join(columns)}."
 	try:
 		# get_list, not get_all — reads answer with the session user's permissions.
 		rows = frappe.get_list(dt, filters=filters, fields=fields, limit=limit + 1, start=start)
 	except Exception as e:
-		return json.dumps({"error": str(e)})
+		return f"FAILED: {e}"
 	records = [truncate_record(dt, meta, dict(r)) for r in rows[:limit]]
 	if len(rows) <= limit:
 		return json.dumps(records, default=str)
@@ -653,6 +653,11 @@ create_doctype_tool = Tool(
 		"before anything is created. After it exists you can seed_sample_data and query it from a "
 		"page data script. Prefer reusing an existing DocType (list_doctypes) when one fits."
 	),
+	mcp_description=(
+		"Create a new DocType (a record type made at runtime) for structured site data, such as Event, "
+		"Product, Team Member or Testimonial. Use an existing DocType when one fits: list them with "
+		"query_records('DocType'). After it exists, seed_sample_data can fill it. " + ASKS_FIRST
+	),
 	parameters={
 		"type": "object",
 		"properties": {
@@ -675,6 +680,10 @@ seed_sample_data_tool = Tool(
 		"Propose inserting sample records into a DocType so data-driven pages render with real "
 		"content instead of empty states. Ends your turn and asks the user to confirm. Each row is "
 		"an object of field→value matching the DocType's schema (call get_doctype_schema first)."
+	),
+	mcp_description=(
+		"Insert sample records into a DocType, so pages that show its records have real content. Each row"
+		" maps the DocType's field names to values. " + ASKS_FIRST
 	),
 	parameters={
 		"type": "object",
