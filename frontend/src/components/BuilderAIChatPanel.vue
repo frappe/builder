@@ -322,10 +322,7 @@
 							:key="chip.key"
 							:title="chip.title"
 							class="inline-flex items-center gap-1 rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] text-ink-gray-6">
-							<span
-								v-if="chip.kind === 'document'"
-								:class="isModelName(chip.label) ? 'lucide-box' : 'lucide-file-text'"
-								class="size-2.5" />
+							<span v-if="chip.kind === 'document'" :class="fileIcon(chip.label)" class="size-2.5" />
 							<img v-else :src="chip.thumb" class="h-3 w-3 rounded-4 object-cover" alt="" />
 							<span class="max-w-[140px] truncate">{{ chip.label }}</span>
 						</span>
@@ -397,12 +394,12 @@
 						<span v-if="!isRead(item)" class="lucide-loader-circle h-3 w-3 animate-spin" />
 						<span
 							v-else-if="item.kind === 'document'"
-							:class="isModelName(item.name) ? 'lucide-box' : 'lucide-file-text'"
+							:class="fileIcon(item.name)"
 							class="h-3 w-3 text-ink-gray-5" />
 						<img v-else :src="item.images[0].data" class="h-3 w-3 rounded-4 object-cover" alt="" />
 						<span v-if="item.kind === 'video'" class="lucide-film h-3 w-3 text-ink-gray-5" />
 						<span class="max-w-[120px] truncate">{{ item.name }}</span>
-						<Tooltip :text="`Remove ${item.kind}`">
+						<Tooltip :text="`Remove ${item.kind === 'document' ? 'file' : item.kind}`">
 							<button
 								type="button"
 								class="ml-0.5 flex items-center text-ink-gray-4 hover:text-ink-red-7"
@@ -413,6 +410,9 @@
 					</span>
 				</div>
 			</Transition>
+			<p v-if="hasAttachedFont" class="mb-2 text-xs text-ink-gray-6">
+				{{ __("Sending a font can install it on this site as a public file.") }}
+			</p>
 			<div
 				v-for="(note, i) in queuedNotes"
 				:key="i"
@@ -486,8 +486,8 @@
 						label="Attach files"
 						:tooltip="
 							isVisionModel
-								? 'Attach images, a video or documents'
-								: `Attach documents (${modelLabel} can't read images)`
+								? `Attach images, a video, ${ATTACHABLE_FILES}`
+								: `Attach ${ATTACHABLE_FILES} (${modelLabel} can't read images)`
 						"
 						:disabled="!isEditingPage"
 						@click="fileInput?.click()" />
@@ -552,7 +552,7 @@
 							class="flex flex-col items-center gap-1 text-balance text-center text-xs font-medium text-ink-blue-4">
 							<span class="lucide-paperclip h-3.5 w-3.5 shrink-0" />
 							<template v-if="isVisionModel">
-								{{ __("Drop images, a video, documents or 3D files to attach") }}
+								{{ __("Drop images, a video, {0} to attach", [ATTACHABLE_FILES]) }}
 							</template>
 							<template v-else>{{ __("Drop files to attach") }}</template>
 						</div>
@@ -575,7 +575,14 @@ import AIPageCard from "@/components/ai/AIPageCard.vue";
 import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
-import { acceptFor, isModelName, isRead, sentAttachmentChips } from "@/components/ai/attachments";
+import {
+	ATTACHABLE_FILES,
+	acceptFor,
+	fileIcon,
+	fileKindOf,
+	isRead,
+	sentAttachmentChips,
+} from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
@@ -657,6 +664,7 @@ const { selectBlockById, openScriptByName } = chat;
 const { attachedBlocks, attachableBlocks } = chat;
 const { isDragging, isVisionModel } = chat;
 const attachedItems = chat.attachments.items;
+const hasAttachedFont = computed(() => attachedItems.value.some((item) => fileKindOf(item.name) === "font"));
 
 const confirmingAction = ref(false);
 async function confirmPendingAction(message: ChatMessage, decision: "apply" | "skip", skip: string[] = []) {

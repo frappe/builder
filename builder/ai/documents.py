@@ -1,15 +1,14 @@
-"""Documents the user attaches to one chat turn: PDF, Word, plain text, Markdown and CSV, and 3D files.
+"""Files the user attaches to one chat turn, other than images and video: documents, 3D files, fonts and
+whatever else file_kinds.json lists.
 
-Every model reads text, so a document reaches the model as the text in it, labelled with its name and
-the address of its original: a private file named like an attached image (ai-attachment-<hash>.<ext>),
-which Bob can link from a page. The text rides in the message's metadata, so later turns replay it
-without reading the file again.
+Each is kept as a private file named like an attached image (ai-attachment-<hash>.<ext>), which Bob can
+link from a page, and reaches the model labelled with its name, what it is and that address. What more
+Bob can do with it is its kind's (file_kinds.py).
 
-A PDF with no text layer (a scan) has nothing to read. A vision model gets its first pages as images
-instead, a few per message, as it would photos of them; any other model is refused it, saying why.
-
-A 3D file (glTF, FBX, USD, or a 3D app's own file) has no text a model reads. It is kept the same way, and
-the model is told its name, its kind and its address, so Bob can link it from a page for visitors to get.
+Every model reads text, so a document reaches the model as the text in it. The text rides in the
+message's metadata, so later turns replay it without reading the file again. A PDF with no text layer (a
+scan) has nothing to read. A vision model gets its first pages as images instead, a few per message, as
+it would photos of them; any other model is refused it, saying why.
 """
 
 import base64
@@ -20,42 +19,10 @@ import frappe
 from frappe import _
 
 from builder.ai.attachments import AttachedImage, save_private_file
-from builder.ai.document_text import KINDS, DocumentReader, render_pages
+from builder.ai.document_text import KINDS, render_pages
+from builder.ai.file_kinds import FileKind, attachable, file_kind
 
-# 3D files Bob keeps but can't look inside, by extension: the three scene formats most used to move
-# models between tools, and the files the common 3D apps save.
-MODEL_KINDS = {
-	"glb": "glTF binary 3D model",
-	"gltf": "glTF 3D model",
-	"fbx": "FBX 3D model",
-	"usd": "USD 3D scene",
-	"usda": "USD 3D scene",
-	"usdc": "USD 3D scene",
-	"usdz": "USDZ 3D model",
-	"blend": "Blender file",
-	"max": "3ds Max file",
-	"ma": "Maya file",
-	"mb": "Maya file",
-	"c4d": "Cinema 4D file",
-	"skp": "SketchUp file",
-	"ztl": "ZBrush file",
-}
-KIND_NAMES = {
-	"pdf": "PDF",
-	"docx": "Word document",
-	"txt": "text",
-	"md": "Markdown",
-	"csv": "CSV",
-	**MODEL_KINDS,
-}
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
-MODEL_NOTE = (
-	"It is a 3D file: you can't see inside it. To offer it on the page, link its address "
-	"(for example a download button); placing it publishes a copy."
-)
-MODEL_UNSAVED_NOTE = (
-	"It is a 3D file: you can't see inside it, and it couldn't be saved, so it can't be placed."
-)
 
 
 class AttachedDocument:
@@ -70,6 +37,7 @@ class AttachedDocument:
 		pages_read: int | None = None,
 		scanned: bool = False,
 		content: bytes = b"",
+		facts: dict | None = None,
 	):
 		self.name = name
 		self.kind = kind
@@ -82,27 +50,17 @@ class AttachedDocument:
 		self.content = content  # the original, only on the turn it was sent
 		self.page_images: list[AttachedImage] = []  # a scan's pages, only on the turn it was sent
 		self.pages_shown = 0
+		self.facts = facts or {}  # what its kind learned about it (file_kinds.py)
 
 	@classmethod
 	def from_request(cls, d: dict) -> "AttachedDocument":
 		name = clean_name(d.get("name"))
 		extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-		if extension in MODEL_KINDS:
-			return cls(name, extension, content=decode(name, d["data"]))
-		kind = KINDS.get(extension)
+		kind = file_kind(extension)
 		if not kind:
-			frappe.throw(
-				_(
-					"Attach documents as PDF, Word (.docx), text, Markdown or CSV files, or 3D files as glTF, "
-					"FBX, USD, or Blender, 3ds Max, Maya, Cinema 4D, SketchUp or ZBrush files."
-				)
-			)
-		content = decode(name, d["data"])
-		read = DocumentReader(name, kind, content).read()
-		# a scan's few stray characters (a page number, "Scanned by ...") are no text to read
-		text = "" if read.scanned else read.text
-		document = cls(name, kind, text, truncated=read.truncated, scanned=read.scanned, content=content)
-		document.pages, document.pages_read = read.pages, read.pages_read
+			frappe.throw(_("Bob can't take {0}. Attach images, a video, {1}.").format(name, attachable()))
+		document = cls(name, KINDS.get(extension, extension), content=decode(name, d["data"]))
+		kind.read(document, d.get("facts") if isinstance(d.get("facts"), dict) else {})
 		return document
 
 	@classmethod
@@ -110,7 +68,7 @@ class AttachedDocument:
 		url = str(d.get("url") or "")
 		document = cls(
 			clean_name(d.get("name")),
-			d.get("kind") if d.get("kind") in KIND_NAMES else "txt",
+			d.get("kind") if file_kind(d.get("kind")) else "txt",
 			str(d.get("text") or ""),
 			url if url.startswith("/") else "",
 			truncated=bool(d.get("truncated")),
@@ -119,6 +77,8 @@ class AttachedDocument:
 			scanned=bool(d.get("scanned")),
 		)
 		document.pages_shown = count(d.get("pages_shown")) or 0
+		facts = d.get("facts")
+		document.facts = document.file_kind.clean(facts) if isinstance(facts, dict) else {}
 		return document
 
 	def to_dict(self) -> dict:
@@ -135,11 +95,13 @@ class AttachedDocument:
 			d["truncated"] = True
 		if self.scanned:
 			d.update(scanned=True, pages_shown=self.pages_shown)
+		if self.facts:
+			d["facts"] = self.facts
 		return d
 
 	@property
-	def is_model(self) -> bool:
-		return self.kind in MODEL_KINDS
+	def file_kind(self) -> FileKind:
+		return file_kind(self.kind) or file_kind("txt")
 
 	@property
 	def extension(self) -> str:
@@ -147,17 +109,18 @@ class AttachedDocument:
 
 	def save(self) -> None:
 		"""Keep the original as a private file, as an attached image is kept: Bob links it from a page by
-		its address, and placing it there publishes a copy."""
+		its address, and placing it there publishes a copy. Then its kind puts it to use."""
 		try:
 			self.url = save_private_file(self.content, self.extension)
 		except Exception:
 			frappe.logger("builder.ai.attachments").warning("could not save a document", exc_info=True)
+		self.file_kind.saved(self)
 
 	def shown(self, number: int, budget: int) -> str:
 		"""The label, and as much of the text as `budget` characters leave room for."""
 		label = self.label(number)
-		if self.is_model:
-			return f"{label}. {MODEL_NOTE if self.url else MODEL_UNSAVED_NOTE}"
+		if not self.file_kind.reads_text:
+			return f"{label}. {self.file_kind.note(self)}"
 		if self.scanned:
 			return f"{label}. {self.scan_note()}"
 		if budget <= 0 and self.text:
@@ -169,7 +132,7 @@ class AttachedDocument:
 		return f"{label}. {self.extent()}\n<document>\n{body}\n</document>{cut}"
 
 	def label(self, number: int) -> str:
-		facts = [KIND_NAMES.get(self.kind, "text")]
+		facts = [self.file_kind.names.get(self.kind, "file")]
 		if self.pages:
 			facts.append(f"{self.pages} page{'s' if self.pages != 1 else ''}")
 		if self.url:
@@ -231,13 +194,13 @@ class TurnDocuments:
 	def from_request(cls, documents: list | None, vision: bool) -> "TurnDocuments":
 		documents = [d for d in documents or [] if isinstance(d, dict) and isinstance(d.get("data"), str)]
 		if len(documents) > cls.MAX_DOCUMENTS:
-			frappe.throw(_("Attach at most {0} documents to a message.").format(cls.MAX_DOCUMENTS))
+			frappe.throw(_("Attach at most {0} files to a message.").format(cls.MAX_DOCUMENTS))
 		for d in documents:
 			if decoded_size(d["data"]) > cls.MAX_DOCUMENT_BYTES:
 				name, limit = clean_name(d.get("name")), cls.MAX_DOCUMENT_BYTES // (1024 * 1024)
-				frappe.throw(_("{0} is over {1} MB. Attach a smaller document.").format(name, limit))
+				frappe.throw(_("{0} is over {1} MB. Attach a smaller file.").format(name, limit))
 		if sum(decoded_size(d["data"]) for d in documents) > cls.MAX_TOTAL_BYTES:
-			frappe.throw(_("These documents are too large to send together. Remove some and try again."))
+			frappe.throw(_("These files are too large to send together. Remove some and try again."))
 		turn = cls([AttachedDocument.from_request(d) for d in documents])
 		turn.fit_text()
 		turn.render_scans(vision)
@@ -294,6 +257,15 @@ class TurnDocuments:
 
 	def file_urls(self) -> set[str]:
 		return {document.url for document in self.documents if document.url}
+
+	def fonts(self) -> dict[str, str]:
+		"""The site's fonts this turn's font files are, by family, at their public files: the editor loads
+		them, so text Bob sets in one shows in it at once."""
+		return {
+			document.facts["family"]: document.facts["font_file"]
+			for document in self.documents
+			if document.file_kind.key == "font" and document.facts.get("font_file")
+		}
 
 	def parts(self, budget: int | None = None) -> list[dict]:
 		"""A text part per document: its label, then as much of its text as `budget` characters leave
