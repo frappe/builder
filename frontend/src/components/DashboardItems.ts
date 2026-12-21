@@ -11,6 +11,8 @@ export type DashboardItem = RegistryItem & {
 	icon: string | Component;
 	component: Component;
 	props?: () => Record<string, unknown>;
+	/** what Bob's panel offers to send while the view is open and its chat is empty; it shows the first 3 */
+	suggestions?: { label: string; prompt: string }[];
 };
 
 export type DashboardItemProps = {

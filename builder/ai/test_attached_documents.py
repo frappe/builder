@@ -14,6 +14,7 @@ from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.documents import AttachedDocument, TurnDocuments
 from builder.ai.file_kinds import attachable
 from builder.ai.models import ModelRegistry
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.site_key import CHARS_PER_TOKEN, DEFAULT_COMPLETION_TOKENS, IMAGE_TOKENS
 from builder.ai.test_agent_jobs import chat_session
@@ -246,7 +247,7 @@ class TestDocumentParts(IntegrationTestCase):
 			"make a menu page",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(page)),
+			workspace=PageWorkspace(ScreenContext(page_home(page))),
 			session_id=session,
 			documents=turn.payload(),
 		)
@@ -260,7 +261,7 @@ class TestDocumentParts(IntegrationTestCase):
 			"make a menu page",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(page)),
+			workspace=PageWorkspace(ScreenContext(page_home(page))),
 			session_id=session,
 			documents=self.saved_menu().payload(),
 		)
@@ -399,7 +400,7 @@ class TestSendingDocuments(TurnsTestCase):
 		self.assertFalse(ModelRegistry.supports_vision(MODEL["name"]))
 		api.run(
 			"a menu page",
-			page_home(self.page),
+			{"home": page_home(self.page)},
 			model=MODEL["name"],
 			documents=[request("menu.md", MENU.encode())],
 		)
@@ -409,10 +410,12 @@ class TestSendingDocuments(TurnsTestCase):
 		sent = AISession.get(self.enqueue.call_args.kwargs["session_id"]).get_messages()[-1]
 		self.assertEqual(sent["metadata"]["attachedDocuments"][0]["name"], "menu.md")
 		with self.assertRaises(frappe.ValidationError):
-			api.run("like this", page_home(self.page), model=MODEL["name"], images=[{"data": DATA_URL}])
+			api.run(
+				"like this", {"home": page_home(self.page)}, model=MODEL["name"], images=[{"data": DATA_URL}]
+			)
 
 	def test_a_turn_without_documents_queues_none(self):
-		api.run("hi", page_home(self.page), model=MODEL["name"])
+		api.run("hi", {"home": page_home(self.page)}, model=MODEL["name"])
 		self.assertNotIn("documents", self.enqueue.call_args.kwargs)
 
 	def test_the_allowance_must_have_room_for_the_documents_text(self):
@@ -424,7 +427,7 @@ class TestSendingDocuments(TurnsTestCase):
 		):
 			api.run(
 				"read this",
-				page_home(self.page),
+				{"home": page_home(self.page)},
 				model=MODEL["name"],
 				documents=[request("a.txt", text.encode())],
 			)
@@ -434,8 +437,9 @@ class TestSendingDocuments(TurnsTestCase):
 
 	def test_a_font_comes_back_for_the_editor_to_load_and_rides_to_the_turn(self):
 		family = f"Brand Serif {frappe.generate_hash(length=6)}"
-		home = page_home(self.page)
-		response = api.run("use my font", home, model=MODEL["name"], documents=[font(family)])
+		response = api.run(
+			"use my font", {"home": page_home(self.page)}, model=MODEL["name"], documents=[font(family)]
+		)
 		url = frappe.db.get_value("User Font", {"font_name": family}, "font_file")
 		self.assertEqual(response["fonts"], {family: url})
 		[document] = self.enqueue.call_args.kwargs["documents"]

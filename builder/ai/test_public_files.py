@@ -14,6 +14,7 @@ from builder.ai.agent.tree import WorkingTree
 from builder.ai.attachments import AttachedImage
 from builder.ai.page_writer import load_page_root, persist_page
 from builder.ai.public_files import COPY_PREFIX, FOLDER, publish_attachments
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_attached_images import PNG_BYTES, make_user
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
@@ -68,8 +69,8 @@ class TestPublicFiles(IntegrationTestCase):
 			"put my photo under the heading",
 			"m",
 			"k",
-			workspace=PageWorkspace(page_home(page)),
-			session_id=AISession.create({"home": page_home(page)}).name,
+			workspace=PageWorkspace(ScreenContext(page_home(page))),
+			session_id=AISession.create().name,
 		)
 		events = []
 		model = ScriptedModel([("edit_page", {"ops": f"add @root\n  img [src={self.url}]"})], "Added.")
@@ -141,13 +142,14 @@ class TestPublicFiles(IntegrationTestCase):
 		self.assertEqual(second, f"url({first['src']})")
 		self.assertEqual(frappe.db.count("File", {"file_url": first["src"]}), 1)
 
-	def test_an_edit_held_for_another_page_publishes_only_on_the_users_ok(self):
+	def test_a_data_script_held_for_another_page_publishes_only_on_the_users_ok(self):
 		page = make_page("About", f"pub-held-{self.tag}", [heading("pubhead3", "About us")])
 		changes = PageChanges()
 		before = public_copies()
 
-		changes.edit(page, f"add @root\n  img [src={self.url}]", {})
+		changes.set_fields(page, {"page_data_script": f"data.photo = '{self.url}'"})
 		self.assertEqual(public_copies(), before)
 
 		apply_page_changes(changes.payload())
-		self.assertPublicCopy(load_page_root(page)["children"][-1]["attributes"]["src"])
+		script = frappe.db.get_value("Builder Page", page, "page_data_script")
+		self.assertPublicCopy(script.split("'")[1])

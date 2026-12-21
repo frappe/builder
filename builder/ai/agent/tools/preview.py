@@ -285,8 +285,9 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	viewport = args.get("viewport") if args.get("viewport") in VIEWPORTS else "desktop"
 	color_scheme = args.get("color_scheme") if args.get("color_scheme") in COLOR_SCHEMES else "light"
 	variant = f"{viewport}, {color_scheme} mode"
+	route_variables = ctx.workspace.get_route_variables(page_id)
 	try:
-		markup = page.get_preview_html(color_scheme=color_scheme)
+		markup = page.get_preview_html(color_scheme=color_scheme, route_variables=route_variables)
 	except Exception as error:
 		logger.warning("preview_page: %s failed to render", page_id, exc_info=True)
 		return page_error(page, error)

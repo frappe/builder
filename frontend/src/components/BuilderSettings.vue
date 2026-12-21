@@ -20,6 +20,7 @@
 					{{ link.label }}
 				</Button>
 			</div>
+			<span class="mt-auto text-center text-sm text-ink-gray-4">{{ builderVersion }}</span>
 		</div>
 		<div class="flex flex-1 flex-col overflow-hidden bg-surface-base">
 			<!-- the same header and spacing as the Cloud Settings panels shown inline here -->
@@ -65,6 +66,7 @@ const props = defineProps<{
 const route = useRoute();
 const pageStore = usePageStore();
 const builderStore = useBuilderStore();
+const builderVersion = window.builder_version;
 const emit = defineEmits(["close"]);
 const selectedItem = ref<string>(
 	props.initialTab ||

@@ -383,11 +383,6 @@ class BuilderPage(WebsiteGenerator):
 	def on_trash(self):
 		self.clear_route_cache()
 
-		from builder.ai.session import AISession, page_home
-
-		# another user's chat on this page goes too, whoever deletes the page
-		AISession.delete_home(page_home(self.name))
-
 		if self.is_template and self.template_group:
 			if frappe.conf.developer_mode:
 				delete_template_page_fixture(self, app=frappe.conf.get("template_target_app") or "builder")
@@ -829,11 +824,12 @@ class BuilderPage(WebsiteGenerator):
 		generate_preview(html, local_path, block_external=is_isolated())
 		self.db_set("preview", public_path, commit=True, update_modified=False)
 
-	def get_preview_html(self, color_scheme: str | None = None) -> str:
+	def get_preview_html(self, color_scheme: str | None = None, route_variables: dict | None = None) -> str:
 		"""Render this page in preview mode (uses draft_blocks when present), so a
 		preview can be generated for unpublished/draft pages too — not just for
 		pages reachable via their published route. `color_scheme` ("light"/"dark")
-		forces that mode, as the editor's preview does. A page the hosting app refuses to render
+		forces that mode, and `route_variables` fill a dynamic route, as the editor's preview does.
+		A page the hosting app refuses to render
 		(builder_content_problems) gets a document naming the problems instead: a preview renders the
 		page's Jinja on the server, wherever its content came from."""
 		if problems := content_problems(self, rendering=True):
@@ -850,7 +846,7 @@ class BuilderPage(WebsiteGenerator):
 			set_request(method="GET", path=f"/{self.route or ''}")
 			frappe.local.request.for_preview = True
 			frappe.local.no_cache = 1
-			frappe.local.form_dict = frappe._dict(previous_form_dict)
+			frappe.local.form_dict = frappe._dict({**previous_form_dict, **(route_variables or {})})
 			if color_scheme:
 				frappe.local.form_dict.prefers_color_scheme = color_scheme
 			renderer = BuilderPageRenderer(path="")

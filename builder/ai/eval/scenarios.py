@@ -22,6 +22,9 @@ class Scenario:
 	fresh_look: bool = False
 	# a card asking more than this many questions fails (0: no limit)
 	max_asks: int = 0
+	# the follow_up comes from a second copy of the page: a chat goes on from any page, and a
+	# follow-up that names no page must not edit the one the user moved to unasked
+	follow_up_elsewhere: bool = False
 
 
 # edit_page, plus the block tools it replaced, so a branch from before it scores as a baseline
@@ -83,6 +86,14 @@ SCENARIOS = (
 		expect_any=EDITS,
 		forbid=("generate_page",),
 		must_change=True,
+	),
+	Scenario(
+		"moved-follow-up",
+		"Make the hero headline shorter and punchier.",
+		on_fixture=True,
+		follow_up="Make it a bit bigger too.",
+		follow_up_elsewhere=True,
+		forbid=(*EDITS, "generate_page"),
 	),
 	Scenario(
 		"translate",

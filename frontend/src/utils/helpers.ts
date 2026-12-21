@@ -526,7 +526,7 @@ async function decompressFontIfWoff2(arrayBuffer: ArrayBuffer, isWoff2: boolean)
 
 async function getFontNameFromFile(file: File): Promise<string> {
 	const arrayBuffer = await file.arrayBuffer();
-	const buffer = await decompressFontIfWoff2(arrayBuffer, file.name.endsWith(".woff2"));
+	const buffer = await decompressFontIfWoff2(arrayBuffer, /\.woff2$/i.test(file.name));
 	const opentype = await import("opentype.js");
 	// opentype 2 splits the name table per platform, so there is no flat names.fullName
 	const names = opentype.parse(buffer).names as Record<string, any>;

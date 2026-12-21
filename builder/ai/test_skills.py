@@ -7,26 +7,27 @@ from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tree import WorkingTree
 from builder.ai.prompts import Prompts
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.skills import Skills
 
 
-def offered(skills=None) -> set[str]:
-	return {schema["function"]["name"] for schema in build_default_registry().schemas(skills)}
+def offered() -> set[str]:
+	return {schema["function"]["name"] for schema in build_default_registry().schemas()}
 
 
 def runner_on(root) -> AgentRunner:
-	runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+	runner = AgentRunner(
+		"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home("page-x")))
+	)
 	runner.workspace.tree = WorkingTree(root)
 	return runner
 
 
 class TestSkillBoundTools(UnitTestCase):
-	def test_a_skill_bound_tool_is_offered_only_with_its_skill(self):
-		self.assertNotIn("connect_form", offered())
-		self.assertIn("connect_form", offered({"forms-and-data"}))
-		self.assertNotIn("edit_component", offered({"forms-and-data"}))
-		self.assertIn("extract_component", offered())
+	def test_a_skill_bound_tool_is_offered_before_its_skill_is_read(self):
+		# a schema that joined after read_skill would miss the provider's prompt cache
+		self.assertTrue({"connect_form", "edit_component", "write_plugin"} <= offered())
 
 	def test_calling_one_before_its_skill_asks_for_the_skill(self):
 		runner = runner_on({"blockId": "root", "children": []})
@@ -54,7 +55,7 @@ class TestSkillBoundTools(UnitTestCase):
 class TestSkillsAcrossTurns(IntegrationTestCase):
 	def runner_after(self, message_type: str, skills: list[str], children=()) -> AgentRunner:
 		runner = runner_on({"blockId": "root", "children": list(children)})
-		session = AISession.create({"home": page_home(runner.page_id)}, "m")
+		session = AISession.create("m")
 		session.append_message(
 			"assistant",
 			"Which of the 412 do you still remember?",

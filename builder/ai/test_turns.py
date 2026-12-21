@@ -102,10 +102,10 @@ class TestQueueingATurn(TurnsTestCase):
 		self.enqueue = self.enterContext(patch("frappe.enqueue"))
 
 	def sessions(self) -> int:
-		return frappe.db.count(AISession.DOCTYPE, {"home": page_home(self.page)})
+		return frappe.db.count(AISession.DOCTYPE, {"session_user": frappe.session.user})
 
 	def test_a_turn_goes_first_and_carries_its_ticket(self):
-		api.run("hi", page_home(self.page), model=MODEL["name"])
+		api.run("hi", home=page_home(self.page), model=MODEL["name"])
 		job = self.enqueue.call_args.kwargs
 		self.assertTrue(job["at_front"])
 		self.assertEqual(TurnQueue.in_flight(), 1)
@@ -119,11 +119,11 @@ class TestQueueingATurn(TurnsTestCase):
 			patch.object(turns, "has_worker", return_value=True),
 		):
 			with patch(queues, return_value={**builtin, "builder_ai_test": 3660}):
-				api.run("hi", page_home(self.page), model=MODEL["name"])
+				api.run("hi", home=page_home(self.page), model=MODEL["name"])
 			self.assertEqual(self.enqueue.call_args.kwargs["queue"], "builder_ai_test")
 			# a queue no worker config declares has no worker either: such a turn would wait forever
 			with patch(queues, return_value=builtin):
-				api.run("hi", page_home(self.page), model=MODEL["name"])
+				api.run("hi", home=page_home(self.page), model=MODEL["name"])
 			self.assertEqual(self.enqueue.call_args.kwargs["queue"], turns.DEFAULT_QUEUE)
 
 	def test_a_turn_goes_to_the_default_queue_while_no_worker_serves_the_named_one(self):
@@ -134,10 +134,10 @@ class TestQueueingATurn(TurnsTestCase):
 			patch(queues, return_value=declared),
 		):
 			# nothing listens on builder_ai_test: RQ knows of no worker for it
-			api.run("hi", page_home(self.page), model=MODEL["name"])
+			api.run("hi", home=page_home(self.page), model=MODEL["name"])
 			self.assertEqual(self.enqueue.call_args.kwargs["queue"], turns.DEFAULT_QUEUE)
 			with patch.object(turns, "has_worker", return_value=True):
-				api.run("hi", page_home(self.page), model=MODEL["name"])
+				api.run("hi", home=page_home(self.page), model=MODEL["name"])
 			self.assertEqual(self.enqueue.call_args.kwargs["queue"], "builder_ai_test")
 
 	def test_a_turn_on_the_site_key_holds_a_worker_no_longer_than_the_host_allows(self):
@@ -146,7 +146,7 @@ class TestQueueingATurn(TurnsTestCase):
 			patch("builder.ai.site_key.allowance", return_value=None),
 			patch.dict(frappe.local.conf, {"builder_ai_site_key_max_effort": "high"}),
 		):
-			api.run("hi", page_home(self.page), model=MODEL["name"], effort="xhigh")
+			api.run("hi", home=page_home(self.page), model=MODEL["name"], effort="xhigh")
 		job = self.enqueue.call_args.kwargs
 		self.assertEqual((job["effort"], job["timeout"]), ("high", Effort("high").job_timeout))
 
@@ -159,24 +159,25 @@ class TestQueueingATurn(TurnsTestCase):
 
 	def test_a_site_with_every_turn_queued_is_refused_before_anything_is_saved(self):
 		for _ in range(turns.DEFAULT_TURNS_IN_FLIGHT):
-			api.run("hi", page_home(self.page), model=MODEL["name"])
+			api.run("hi", home=page_home(self.page), model=MODEL["name"])
 		sessions = self.sessions()
 		with self.assertRaises(frappe.TooManyRequestsError):
-			api.run("one more", page_home(self.page), model=MODEL["name"])
+			api.run("one more", home=page_home(self.page), model=MODEL["name"])
 		self.assertEqual(self.enqueue.call_count, turns.DEFAULT_TURNS_IN_FLIGHT)
 		self.assertEqual(self.sessions(), sessions)
 
 	def test_a_spent_allowance_refuses_the_turn_before_it_is_queued(self):
+		sessions = self.sessions()
 		with (
 			patch("builder.ai.site_key.is_site_key", return_value=True),
 			patch("builder.ai.site_key.allowance") as allowance,
 			self.assertRaises(UsageLimitError) as refused,
 		):
 			allowance.return_value.check.side_effect = UsageLimitError(SPENT)
-			api.run("hi", page_home(self.page), model=MODEL["name"])
+			api.run("hi", home=page_home(self.page), model=MODEL["name"])
 		self.assertEqual(str(refused.exception), SPENT)
 		self.enqueue.assert_not_called()
-		self.assertEqual((self.sessions(), TurnQueue.in_flight()), (1, 0))
+		self.assertEqual((self.sessions(), TurnQueue.in_flight()), (sessions, 0))
 
 	def attachment_files(self) -> int:
 		return frappe.db.count("File", {"file_name": ("like", "ai-attachment-%")})
@@ -188,7 +189,10 @@ class TestQueueingATurn(TurnsTestCase):
 			patch.object(ModelRegistry, "supports_vision", return_value=True),
 		):
 			api.run(
-				"like these", page_home(self.page), model=MODEL["name"], images=[{"data": DATA_URL}] * count
+				"like these",
+				home=page_home(self.page),
+				model=MODEL["name"],
+				images=[{"data": DATA_URL}] * count,
 			)
 
 	def test_a_turn_whose_images_do_not_fit_what_is_left_is_refused_before_they_are_saved(self):

@@ -13,6 +13,7 @@ from builder.ai.agent.registry import build_default_registry
 from builder.ai.agent.tools.query import run_read_page
 from builder.ai.agent.tools.skills import run_read_skill
 from builder.ai.agent.tree import WorkingTree
+from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 from builder.ai.stock_look import LOCAL_FACES, FontDraw
 from builder.builder.tests.hosting_hooks import hosting_hooks, no_say, page_tools, preview_tools
@@ -49,7 +50,9 @@ class TestAgentToolsHook(IntegrationTestCase):
 	def test_a_call_to_a_withheld_tool_is_refused(self):
 		"""set_page_script and set_home_page are page tools, and run_python is the site's"""
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
-			runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+			runner = AgentRunner(
+				"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home("page-x")))
+			)
 
 		for name in ("run_python", "set_page_script", "set_home_page"):
 			op = {"tool_name": name, "args": {}}
@@ -59,7 +62,9 @@ class TestAgentToolsHook(IntegrationTestCase):
 
 	def test_a_call_to_a_tool_that_does_not_exist_is_refused(self):
 		"""A made-up name used to run as a client op and come back "Applied." """
-		runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+		runner = AgentRunner(
+			"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home("page-x")))
+		)
 
 		op = {"tool_name": "search_the_web", "args": {"q": "fonts"}}
 		self.assertEqual(runner.op_kind(op), "unknown")
@@ -74,7 +79,9 @@ class TestAgentToolsHook(IntegrationTestCase):
 	def test_the_model_hears_which_tools_the_host_withheld(self):
 		"""His instructions name search_images and set_page_script, and his next steps become buttons"""
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
-			runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+			runner = AgentRunner(
+				"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home("page-x")))
+			)
 
 		context = WithheldContext().text(runner)
 		withheld = context.splitlines()[0]
@@ -88,7 +95,9 @@ class TestAgentToolsHook(IntegrationTestCase):
 
 	def test_nothing_is_said_where_no_hook_limits_the_tools(self):
 		with hosting_hooks(builder_allowed_agent_tools=[no_say]):
-			runner = AgentRunner("hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x")))
+			runner = AgentRunner(
+				"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home("page-x")))
+			)
 
 		self.assertEqual(WithheldContext().text(runner), "")
 
@@ -101,7 +110,7 @@ class TestAgentToolsHook(IntegrationTestCase):
 					"hi",
 					model="m",
 					api_key="k",
-					workspace=PageWorkspace(page_home("page-x")),
+					workspace=PageWorkspace(ScreenContext(page_home("page-x"))),
 					session_id="chat-a",
 				)
 
@@ -139,7 +148,7 @@ class TestAgentToolsHook(IntegrationTestCase):
 		def read(hook):
 			with hosting_hooks(builder_allowed_agent_tools=[hook]):
 				runner = AgentRunner(
-					"hi", model="m", api_key="k", workspace=PageWorkspace(page_home("page-x"))
+					"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home("page-x")))
 				)
 			with patch("builder.ai.agent.tools.query.google_font_exists", return_value=False) as probe:
 				return run_read_page(runner, {"page_id": page.name}), probe

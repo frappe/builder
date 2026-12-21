@@ -78,12 +78,17 @@ def query_records(ctx: "ToolContext", args: dict) -> str:
 	filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
 	limit = min(int(args.get("limit") or 20), 100)
 	start = max(int(args.get("start") or 0), 0)
+	meta = frappe.get_meta(dt)
+	# get_list drops an unknown field without an error, so Bob would read its absence as data
+	columns = meta.get_valid_columns()
+	if unknown := [field for field in fields if field.isidentifier() and field not in columns]:
+		missing = ", ".join(f"'{field}'" for field in unknown)
+		return json.dumps({"error": f"no field {missing} on {dt}. Its fields: {', '.join(columns)}"})
 	try:
 		# get_list, not get_all — reads answer with the session user's permissions.
 		rows = frappe.get_list(dt, filters=filters, fields=fields, limit=limit + 1, start=start)
 	except Exception as e:
 		return json.dumps({"error": str(e)})
-	meta = frappe.get_meta(dt)
 	records = [truncate_record(dt, meta, dict(r)) for r in rows[:limit]]
 	if len(rows) <= limit:
 		return json.dumps(records, default=str)
@@ -297,26 +302,27 @@ class DataScriptTrial:
 
 	SAVEPOINT = "builder_ai_data_script_trial"
 
-	def __init__(self, page_id: str, script: str):
+	def __init__(self, page_id: str, script: str, route_variables: dict | None = None):
 		self.script = script
+		self.route_variables = route_variables or {}
 		self.error = self.run(page_id)
 
 	def run(self, page_id: str) -> Exception | None:
 		page = frappe.get_doc("Builder Page", page_id)
 		page.page_data_script = self.script
 		frappe.db.savepoint(self.SAVEPOINT)
+		previous_form_dict = frappe.local.form_dict
 		# asked as the editor's canvas asks (BuilderPage.get_page_data), apps give the page sample
 		# data: a collection's post page gets its newest entry, not "No entry at this address"
-		method = frappe.form_dict.pop("method", None)
-		frappe.form_dict.method = "get_page_data"
+		frappe.local.form_dict = frappe._dict(
+			{**previous_form_dict, **self.route_variables, "method": "get_page_data"}
+		)
 		try:
 			page._get_page_data()
 		except Exception as error:
 			return error
 		finally:
-			frappe.form_dict.pop("method", None)
-			if method is not None:
-				frappe.form_dict.method = method
+			frappe.local.form_dict = previous_form_dict
 			frappe.db.rollback(save_point=self.SAVEPOINT)
 		return None
 
@@ -330,6 +336,11 @@ class DataScriptTrial:
 	def warning(self) -> str:
 		if not self.error:
 			return ""
+		if self.route_variables:
+			return (
+				"\nA test run with the editor's preview values raised the error below: fix it, unless "
+				f"those values name no record.\n{ScriptError(self.error, self.script)}"
+			)
 		return (
 			"\nA test run without URL or query params raised the error below: expected if the page "
 			f"always gets those params, otherwise fix it.\n{ScriptError(self.error, self.script)}"
@@ -351,7 +362,8 @@ def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
 	if page_id != ctx.workspace.page_id:
 		# its attachments publish on the user's OK, with the script
 		refuse_unsafe_write("Builder Page", page_id, {"page_data_script": script})
-		if (trial := DataScriptTrial(page_id, script)).blocks_save:
+		trial = DataScriptTrial(page_id, script, ctx.workspace.get_route_variables(page_id))
+		if trial.blocks_save:
 			return trial_failure(trial, script)
 		return hold_page_fields(ctx, page_id, {"page_data_script": script}) + trial.warning()
 	# an attachment's address in the data (an image a binding shows) must be one guests can fetch
@@ -359,7 +371,7 @@ def write_page_data_script(ctx: "ToolContext", args: dict) -> str:
 	# set_value skips validate, so the hosting app is asked first (builder_content_problems),
 	# before the test run executes the script at all
 	refuse_unsafe_write("Builder Page", page_id, {"page_data_script": script})
-	trial = DataScriptTrial(page_id, script)
+	trial = DataScriptTrial(page_id, script, ctx.workspace.get_route_variables(page_id))
 	if trial.blocks_save:
 		return trial_failure(trial, script)
 	ctx.workspace.ensure_revert_snapshot()

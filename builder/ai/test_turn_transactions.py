@@ -11,6 +11,7 @@ from builder.ai.agent import loop
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.page_writer import load_page_root
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, chunk, heading, make_page, texts
 
@@ -32,7 +33,7 @@ class TestTurnTransactions(IntegrationTestCase):
 	def setUp(self):
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"tx-home-{tag}", [heading("txhead", "Welcome")])
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 		frappe.db.commit()
 		# a page build keeps its raw output there
 		self.addCleanup(
@@ -93,7 +94,11 @@ class TestTurnTransactions(IntegrationTestCase):
 
 	def turn(self, model, generation=None, log_error=None) -> AgentRunner:
 		runner = AgentRunner(
-			"go", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"go",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		# generate_page asks for the skill, which context gives an empty page only
 		runner.attached_skills.add("new-page")
@@ -203,11 +208,11 @@ class TestTurnTransactions(IntegrationTestCase):
 
 	def test_a_revert_snapshot_that_cannot_be_saved_is_tried_once(self):
 		model = ScriptedModel(EDIT, [("edit_page", {"ops": "@txhead {color:red}"})], "Done.")
-		with patch("builder.ai.agent.page.workspace.save_revert_snapshot", return_value=None) as save:
+		with patch("builder.ai.agent.page.working_page.save_revert_snapshot", return_value=None) as save:
 			self.turn(model)
 
 		self.assertEqual(save.call_count, 1)
-		self.assertNotIn("revertSnapshot", self.last_message()["metadata"])
+		self.assertNotIn("revertSnapshots", self.last_message()["metadata"])
 
 	def test_a_reply_offers_no_revert_to_a_snapshot_a_failed_edit_took_back(self):
 		with patch.object(page_writer, "save_draft_blocks", self.failing_once(page_writer.save_draft_blocks)):
@@ -217,7 +222,7 @@ class TestTurnTransactions(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("Builder Snapshot", {"reference_name": self.page}))
 		reply = self.last_message()["metadata"]
 		self.assertEqual(reply["status"], "complete")
-		self.assertNotIn("revertSnapshot", reply)
+		self.assertNotIn("revertSnapshots", reply)
 
 	def test_an_edit_whose_save_failed_is_neither_saved_later_nor_shown(self):
 		model = ScriptedModel(EDIT, [("edit_page", {"ops": "@txhead {color:red}"})], "Done.")
@@ -234,5 +239,5 @@ class TestTurnTransactions(IntegrationTestCase):
 		[batch] = self.canvas_batches()
 		self.assertNotIn("Hello", json.dumps(batch))
 		# the failed edit's snapshot went with its savepoint: the second edit took it again
-		snapshot = self.last_message()["metadata"]["revertSnapshot"]
+		snapshot = self.last_message()["metadata"]["revertSnapshots"][self.page]
 		self.assertIn("Welcome", frappe.db.get_value("Builder Snapshot", snapshot, "data"))

@@ -42,6 +42,8 @@ const useBuilderStore = defineStore("builderStore", {
 		leftPanelActiveTab: <LeftSidebarTabOption>(
 			(isCloudV2Site || (isMounted && !editorDemo) ? "Chat" : "Layers")
 		),
+		// Bob's panel on the dashboard; in the editor it is the left panel's Chat tab
+		showBob: useStorage("showBob", isCloudV2Site),
 		showRightPanel: <boolean>true,
 		showLeftPanel: <boolean>true,
 		showVersionHistory: <boolean>false,

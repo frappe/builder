@@ -175,6 +175,7 @@ const TOOL_ICONS: Record<string, string> = {
 	edit_page: "lucide-file-pen-line",
 	edit_other_page: "lucide-file-pen-line",
 	create_page: "lucide-file-plus",
+	open_workspace: "lucide-folder-open",
 };
 
 const toolIcon = (tool?: string) => TOOL_ICONS[tool || ""] || "lucide-wrench";

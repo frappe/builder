@@ -10,6 +10,7 @@ from builder.ai.agent.loop import AgentRunner, CancelledError
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.registry import build_default_registry
 from builder.ai.api import get_ai_session
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.test_page_changes import ScriptedModel, heading, make_page
 
@@ -23,7 +24,7 @@ class TestTurnEvents(UnitTestCase):
 
 	def test_every_event_carries_the_workspace_tags(self):
 		tags = {"page_id": "page-open", "build_page": {"page_id": "page-built"}}
-		events = TurnEvents("Administrator", None, "page-open", tags)
+		events = TurnEvents("Administrator", None, tags)
 		with self.record():
 			events.emit("progress", message="Building")
 
@@ -31,25 +32,26 @@ class TestTurnEvents(UnitTestCase):
 		self.assertEqual(self.sent[0]["page_id"], "page-open")
 
 	def test_a_turn_on_the_open_page_names_no_page(self):
-		workspace = PageWorkspace(page_home("page-open"))
-		events = TurnEvents("Administrator", None, workspace.home, workspace.event_tags)
+		workspace = PageWorkspace(ScreenContext(page_home("page-open")))
+		events = TurnEvents("Administrator", None, workspace.event_tags)
 		with self.record():
 			events.emit("progress", message="Thinking")
 
 		self.assertNotIn("build_page", self.sent[0])
 		self.assertEqual(self.sent[0]["page_id"], "page-open")
 
-	def test_a_chat_with_no_page_uses_the_session_channel(self):
-		events = TurnEvents("Administrator", "session-1", None)
+	def test_chat_events_have_no_channel_and_canvas_events_go_to_their_page(self):
+		events = TurnEvents("Administrator", "session-1")
 		with patch("frappe.publish_realtime") as publish:
 			events.emit("progress", message="Thinking")
+			events.emit("tool_batch", channel=page_home("page-x"), operations=[])
 
-		event, message = publish.call_args.args
-		self.assertEqual(event, "ai_chat_progress_session-1")
-		self.assertNotIn("page_id", message)
+		(chat, message), (canvas, _) = (call.args for call in publish.call_args_list)
+		self.assertEqual((chat, canvas), ("ai_chat_progress", "ai_chat_tool_batch_page:page-x"))
+		self.assertEqual(message["session_id"], "session-1")
 
 	def test_a_handler_reports_what_its_call_did(self):
-		events = TurnEvents("Administrator", None, "page-open")
+		events = TurnEvents("Administrator", None)
 		with self.record():
 			entry = events.begin_activity("search_images", "Searching for photos", "Searched for photos")
 			events.set_done_summary("Found 12 photos")
@@ -58,7 +60,7 @@ class TestTurnEvents(UnitTestCase):
 		self.assertEqual([m["summary"] for m in self.sent], ["Searching for photos", "Found 12 photos"])
 
 	def test_a_stopped_turn_leaves_no_step_running(self):
-		events = TurnEvents("Administrator", None, "page-open")
+		events = TurnEvents("Administrator", None)
 		with self.record():
 			events.begin_activity("run_python", "Looking up site data", "Looked up site data")
 			events.finish_running_steps()
@@ -68,7 +70,7 @@ class TestTurnEvents(UnitTestCase):
 		self.assertEqual(events.timeline[0]["summary"], "Looking up site data")
 
 	def test_a_retry_takes_the_streamed_text_off_the_screen(self):
-		events = TurnEvents("Administrator", None, "page-open", None)
+		events = TurnEvents("Administrator", None)
 		with self.record():
 			events.clear_text()
 			events.stream_text("Half an ans")
@@ -90,11 +92,15 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 		self.addCleanup(rollback.stop)
 		tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"te-home-{tag}", [heading("tehead1", "Welcome")])
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 
 	def runner(self) -> AgentRunner:
 		return AgentRunner(
-			"read it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"read it",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 
 	def turn(self, *rounds) -> AgentRunner:
@@ -132,7 +138,7 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 		def complete(*args, **kwargs):
 			# the second model call comes after the read step: the user reloads here
 			if model.rounds == ["Done."]:
-				seen.append(get_ai_session(page_home(self.page), session_id=self.session_id))
+				seen.append(get_ai_session(session_id=self.session_id))
 			return model(*args, **kwargs)
 
 		runner = self.runner()
@@ -145,7 +151,7 @@ class TestTurnEventsInATurn(IntegrationTestCase):
 
 		self.assertTrue(seen[0]["is_running"])
 		self.assertEqual([s.get("summary") for s in seen[0]["live_turn"]["steps"]], ["Read block: <h1>"])
-		self.assertEqual(get_ai_session(page_home(self.page), session_id=self.session_id)["live_turn"], {})
+		self.assertEqual(get_ai_session(session_id=self.session_id)["live_turn"], {})
 		self.assertEqual(AISession.live_turn(self.session_id), {})
 
 
@@ -163,7 +169,7 @@ class TestLiveTurn(UnitTestCase):
 		publish = patch("frappe.publish_realtime", lambda event, message, **kw: self.sent.append(message))
 		publish.start()
 		self.addCleanup(publish.stop)
-		self.events = TurnEvents("Administrator", self.session_id, "page-open")
+		self.events = TurnEvents("Administrator", self.session_id)
 
 	def saved(self) -> dict:
 		return AISession.live_turn(self.session_id)

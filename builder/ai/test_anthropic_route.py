@@ -16,6 +16,7 @@ from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.models import GatewayListing, ModelRegistry, current_claude_models
 from builder.ai.presets import ADOPTED_DEFAULT_KEY, sync_site_provider
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 from builder.ai.site_key import ANTHROPIC_API, REDACTED, Charge, SiteAIKey, Usage
 from builder.ai.test_page_changes import chunk, heading, make_page, texts, tool_call
@@ -212,14 +213,18 @@ class TestRefusal(IntegrationTestCase):
 		self.addCleanup(commit.stop)
 		self.tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"refusal-{self.tag}", [heading("head1", "Welcome")])
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 
 	def test_a_refused_round_applies_nothing_and_says_why(self):
 		half_call = tool_call("edit_page", {"ops": '@head1 "Changed"'})
 		refused = iter([chunk(content="Sure, ", tool_calls=[half_call], finish_reason=llm.REFUSED)])
 		events = []
 		runner = AgentRunner(
-			"change it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"change it",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete_with_tools", return_value=refused),
@@ -237,7 +242,11 @@ class TestRefusal(IntegrationTestCase):
 		from builder.ai.agent.artifact import generate_page_markup
 
 		runner = AgentRunner(
-			"build it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"build it",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		partial = iter([chunk(content="section\n  h1 Pri", finish_reason=llm.REFUSED)])
 		with (
@@ -266,14 +275,18 @@ class TestPageGenerationThinking(IntegrationTestCase):
 		self.addCleanup(commit.stop)
 		self.tag = frappe.generate_hash(length=6)
 		self.page = make_page("Home", f"thinking-{self.tag}", [heading("head1", "Welcome")])
-		self.session_id = AISession.create({"home": page_home(self.page)}).name
+		self.session_id = AISession.create().name
 
 	def generate(self, stream):
 		from builder.ai.agent.artifact import generate_page_markup
 
 		events = []
 		runner = AgentRunner(
-			"build it", "m", "k", workspace=PageWorkspace(page_home(self.page)), session_id=self.session_id
+			"build it",
+			"m",
+			"k",
+			workspace=PageWorkspace(ScreenContext(page_home(self.page))),
+			session_id=self.session_id,
 		)
 		with (
 			patch.object(llm, "complete", return_value=iter(stream)),

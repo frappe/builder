@@ -66,6 +66,8 @@ class ToolContext:
 	stop_requested: Callable[[], Exception | None]
 	interruptible_sleep: Callable[[float], None]
 	checkpoint: Callable[[], None]
+	# open_workspace(name, target): open a workspace for the rest of the turn.
+	open_workspace: Callable[[str, str | None], str]
 	# Tools that can't work for this user or model: left out of the schemas.
 	unavailable_tools: frozenset[str] = frozenset()
 	# Tools the model still sees but may not run now, with why. Kept in the schemas, which
@@ -102,9 +104,12 @@ class Tool:
 	# and returns the canonical client op(s) to apply. None = ordinary tool.
 	artifact: str | None = None
 	generator: Callable | None = None
-	# A skill-bound tool is offered only once its skill is in the model's context:
-	# rarely used schemas stay off the rounds that never need them.
+	# A skill-bound tool is refused until its skill is in the model's context. Its schema is
+	# offered all along: one that joined mid-turn would miss the provider's prompt cache.
 	skill: str | None = None
+	# The workspace the tool works in. The runner refuses the tool while the turn's workspace is
+	# not this one, or is not open (AgentWorkspace.is_open). None: the tool works without one.
+	require_workspace: type["AgentWorkspace"] | None = None
 	# The step's line in the chat, (while running, once done). The fallback, the tool's name,
 	# speaks the tool API ("Get doctype schema"), not the user's words.
 	label: tuple[str, str] | None = None
@@ -163,12 +168,8 @@ class ToolRegistry:
 	def get(self, name: str) -> Tool | None:
 		return self._tools.get(name)
 
-	def schemas(self, skills: set[str] | None = None, hidden: frozenset[str] = frozenset()) -> list[dict]:
-		return [
-			tool.schema()
-			for tool in self._tools.values()
-			if tool.name not in hidden and (not tool.skill or tool.skill in (skills or ()))
-		]
+	def schemas(self, hidden: frozenset[str] = frozenset()) -> list[dict]:
+		return [tool.schema() for tool in self._tools.values() if tool.name not in hidden]
 
 	def unavailable(self, ctx: "ToolContext") -> frozenset[str]:
 		return frozenset(
@@ -192,6 +193,7 @@ TOOL_MODULES = (
 	"query",
 	"scripts",
 	"conversation",
+	"screen",
 	"memory",
 	"data",
 	"python",

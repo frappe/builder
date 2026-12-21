@@ -79,6 +79,17 @@ class TestQueryRecords(IntegrationTestCase):
 		self.assertIn(f"read_page('{page.name}')", rows[0]["draft_blocks"])
 		self.assertLessEqual(len(rows[0]["meta_description"]), FIELD_CAP + 1)
 
+	def test_names_an_unknown_field_and_the_fields_to_use_instead(self):
+		page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Field Probe"}).insert()
+		request = {"doctype": "Builder Page", "filters": {"name": page.name}}
+
+		refused = json.loads(query_records(None, {**request, "fields": ["name", "title"]}))
+		rows = json.loads(query_records(None, {**request, "fields": ["name", "page_title"]}))
+
+		self.assertIn("no field 'title' on Builder Page", refused["error"])
+		self.assertIn("page_title", refused["error"])
+		self.assertEqual(rows, [{"name": page.name, "page_title": "Field Probe"}])
+
 
 class TestQueryRecordsPaging(IntegrationTestCase):
 	def query(self, **args):

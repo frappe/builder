@@ -80,7 +80,11 @@ class TestContentAHostingAppRefuses(IntegrationTestCase):
 	def test_a_refused_page_data_script_is_neither_run_nor_saved(self):
 		"""Bob's data script is test-run before it saves; the hosting app is asked before that run"""
 		ctx = SimpleNamespace(
-			workspace=SimpleNamespace(page_id=self.page.name, ensure_revert_snapshot=lambda: None)
+			workspace=SimpleNamespace(
+				page_id=self.page.name,
+				ensure_revert_snapshot=lambda: None,
+				get_route_variables=lambda page_id: {},
+			)
 		)
 		with hosting_hooks(builder_content_problems=[refuse_template_syntax]):
 			with (

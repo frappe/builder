@@ -10,6 +10,7 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.tools.preview import attach_block_images, render_page_image, run_preview_page
+from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
 from builder.builder.doctype.builder_page.builder_page import BuilderPage
@@ -200,11 +201,11 @@ class TestPreviewOffTheWeb(IntegrationTestCase):
 	def test_bobs_screenshot_fetches_nothing_from_outside_off_the_web(self):
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools, preview_tools]):
 			kept_off = AgentRunner(
-				"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page_id))
+				"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home(self.page_id)))
 			)
 		with hosting_hooks(builder_allowed_agent_tools=[]):
 			anywhere = AgentRunner(
-				"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page_id))
+				"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home(self.page_id)))
 			)
 
 		self.assertTrue(self.blocking(kept_off))
@@ -216,7 +217,10 @@ class TestPreviewOffTheWeb(IntegrationTestCase):
 		def rubric(*hooks) -> str:
 			with hosting_hooks(builder_allowed_agent_tools=list(hooks)):
 				runner = AgentRunner(
-					"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page_id))
+					"hi",
+					model="m",
+					api_key="k",
+					workspace=PageWorkspace(ScreenContext(page_home(self.page_id))),
 				)
 			with (
 				patch("builder.html_preview_image.render_full_page", return_value=b"webp"),
@@ -234,7 +238,7 @@ class TestPreviewOffTheWeb(IntegrationTestCase):
 	def test_a_web_image_is_not_fetched_for_bob_to_view_off_the_web(self):
 		with hosting_hooks(builder_allowed_agent_tools=[page_tools]):
 			runner = AgentRunner(
-				"hi", model="m", api_key="k", workspace=PageWorkspace(page_home(self.page_id))
+				"hi", model="m", api_key="k", workspace=PageWorkspace(ScreenContext(page_home(self.page_id)))
 			)
 		block = {"element": "img", "attributes": {"src": "https://images.example.com/hero.png"}}
 
@@ -278,7 +282,11 @@ class TestPreviewPageErrors(IntegrationTestCase):
 		page.db_set(
 			"page_data_script", "rows = [1]\ndef count():\n    return len(rows)\ndata.total = count()"
 		)
-		ctx = Mock(workspace=SimpleNamespace(page_id=page.name, preview_count=0))
+		ctx = Mock(
+			workspace=SimpleNamespace(
+				page_id=page.name, preview_count=0, get_route_variables=lambda page_id: {}
+			)
+		)
 
 		out = run_preview_page(ctx, {})
 

@@ -69,10 +69,13 @@ def set_page_settings(ctx: "ToolContext", args: dict) -> str:
 
 
 def settings_page(ctx: "ToolContext", args: dict) -> tuple[str | None, str]:
-	"""The page a settings or data script tool changes: the working page, or another page it names."""
+	"""The page a settings or data script tool changes: the working page, or another page it names.
+	A named page the turn has open becomes the working page, so it changes now, not on the card."""
 	if not (ref := str(args.get("page") or "").strip()):
 		return ctx.workspace.page_id, "" if ctx.workspace.page_id else "No page in context."
 	page_id, why = resolve_page_reference(ref)
+	if page := ctx.workspace.pages.get(page_id):
+		ctx.workspace.page = page
 	return page_id, "" if page_id else f"FAILED: {why}. Nothing was changed."
 
 
@@ -127,12 +130,15 @@ def emit_refetch(ctx: "ToolContext", *resources: str) -> None:
 	canvas loads these once at editor start and would otherwise show stale state
 	until a manual refresh."""
 	# None when a card's Apply runs the tool, with no turn
-	if events := getattr(ctx, "events", None):
-		# after_commit: the client re-READS these rows, so the emit must not outrun
-		# the round's commit (AgentRunner.checkpoint).
-		events.emit("refetch", resources=list(resources), after_commit=True)
-		if getattr(ctx.workspace, "off_screen", False):
-			ctx.workspace.emit_to_canvas(ctx, "refetch", resources=list(resources), after_commit=True)
+	if not (events := getattr(ctx, "events", None)):
+		return
+	# after_commit: the client re-READS these rows, so the emit must not outrun
+	# the round's commit (AgentRunner.checkpoint).
+	if "variables" in resources:
+		# the site's tokens: every chat panel of the user reloads them
+		events.emit("refetch", resources=["variables"], after_commit=True)
+	if page_resources := [resource for resource in resources if resource != "variables"]:
+		ctx.workspace.emit_to_canvas(ctx, "refetch", resources=page_resources, after_commit=True)
 
 
 def clean_variable_id(raw: str) -> str:
@@ -216,8 +222,7 @@ def request_set_home_page(ctx: "ToolContext", args: dict) -> PendingAction:
 def publish_pages(ctx: "ToolContext", args: dict) -> str:
 	staged = getattr(ctx.workspace, "page_changes", None)
 	held = {edit.page["page_id"] for edit in staged.staged()} if staged else set()
-	lock = ctx.workspace.lock if ctx.workspace else None
-	own_locks = {lock[0]} if lock else set()
+	own_locks = {page.lock[0] for page in ctx.workspace.pages.values() if page.lock}
 	results = [
 		publish_one(ref, held, own_locks) for ref in args.get("pages") or [ctx.workspace.page_id or ""]
 	]

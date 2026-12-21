@@ -129,6 +129,7 @@ import {
 } from "@/data/plugins";
 import { isDevPlugin, showDevPluginDialog, stopDevPlugin } from "@/plugins/devPlugin";
 import { canRunFrom } from "@/plugins/loader";
+import { useBobPanel } from "@/components/ai/bobPanel";
 import useBuilderStore from "@/stores/builderStore";
 import { Badge, Button, LoadingIndicator, Tooltip } from "frappe-ui";
 import { computed, ref } from "vue";
@@ -138,13 +139,14 @@ const emit = defineEmits<{ select: [plugin: string] }>();
 const open = (plugin: string) => emit("select", plugin);
 
 const builderStore = useBuilderStore();
+const { open: openBob } = useBobPanel();
 
 /** Off for now. Set it to true to show "Build one with Bob" again. */
 const isBuildWithBobShown = false;
 
 /** Opens Bob with the sentence started, so the user only says what the tool does. */
 const buildWithBob = () => {
-	builderStore.leftPanelActiveTab = "Chat";
+	openBob();
 	builderStore.aiPromptDraft = "Build an editor plugin that ";
 };
 

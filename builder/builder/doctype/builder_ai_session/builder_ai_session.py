@@ -16,7 +16,6 @@ class BuilderAISession(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		home: DF.Data
 		last_interaction_on: DF.Datetime | None
 		last_task_type: DF.Data | None
 		selected_model: DF.Data | None

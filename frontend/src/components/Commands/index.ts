@@ -188,6 +188,7 @@ commands.register({
 	description: __("View"),
 	group: "View",
 	condition: isBuilderRoute,
+	keys: { combo: "Mod+Alt+Backslash", description: __("Toggle Right Panel") },
 	action: () => (builderStore.showRightPanel = !builderStore.showRightPanel),
 });
 

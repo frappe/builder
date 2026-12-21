@@ -14,6 +14,7 @@ from builder.ai.agent.tools import forms
 from builder.ai.agent.tools.data import request_create_doctype, request_seed_sample_data
 from builder.ai.agent.tools.python import run_python
 from builder.ai.agent.workspace import AgentWorkspace
+from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
 
 
@@ -43,9 +44,7 @@ def drop_doctype(doctype: str) -> None:
 
 class TestRequestConfirmation(IntegrationTestCase):
 	def test_persists_the_turns_steps_and_trace_on_the_card(self):
-		session = frappe.get_doc(
-			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": "Administrator"}
-		).insert()
+		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": "Administrator"}).insert()
 		ctx = SimpleNamespace(
 			session_id=session.name,
 			events=SimpleNamespace(
@@ -151,7 +150,7 @@ class TestProposals(IntegrationTestCase):
 class TestChatPrivacy(IntegrationTestCase):
 	def chat(self, user, page):
 		with self.set_user(user):
-			session = AISession.create({"home": page_home(page)})
+			session = AISession.create()
 			return session.name, session.append_message("user", "hi")
 
 	def test_a_website_manager_sees_only_their_own_chats(self):
@@ -170,7 +169,7 @@ class TestChatPrivacy(IntegrationTestCase):
 				"Builder AI Message", filters={"name": ["in", [mine, theirs]]}, pluck="name"
 			)
 			through_bob = run_python(
-				SimpleNamespace(workspace=PageWorkspace(page_home(page))), {"script": script}
+				SimpleNamespace(workspace=PageWorkspace(ScreenContext(page_home(page)))), {"script": script}
 			)
 
 		self.assertEqual(listed, [mine])
@@ -178,9 +177,7 @@ class TestChatPrivacy(IntegrationTestCase):
 
 	def test_a_website_manager_cannot_write_into_a_chat(self):
 		user = user_with_role("Website Manager")
-		session = frappe.get_doc(
-			{"doctype": "Builder AI Session", "home": "dashboard", "session_user": user}
-		).insert()
+		session = frappe.get_doc({"doctype": "Builder AI Session", "session_user": user}).insert()
 		message = {
 			"doctype": "Builder AI Message",
 			"session": session.name,
@@ -191,7 +188,7 @@ class TestChatPrivacy(IntegrationTestCase):
 		with self.set_user(user), self.assertRaises(frappe.PermissionError):
 			frappe.get_doc(message).insert()
 
-	def test_deleting_a_page_removes_every_chat_on_it(self):
+	def test_deleting_a_page_keeps_the_chats_that_worked_on_it(self):
 		manager = user_with_role("Website Manager")
 		with self.set_user(manager):
 			page = frappe.get_doc({"doctype": "Builder Page", "page_title": "Shared chat page"}).insert().name
@@ -200,7 +197,8 @@ class TestChatPrivacy(IntegrationTestCase):
 		with self.set_user(manager):
 			frappe.delete_doc("Builder Page", page)
 
-		self.assertFalse(frappe.db.exists("Builder AI Session", session))
+		# a chat goes on from anywhere, so it outlives the pages it worked on
+		self.assertTrue(frappe.db.exists("Builder AI Session", session))
 
 
 CALLS = []
@@ -232,7 +230,7 @@ class TestToolsThatNeedApproval(UnitTestCase):
 		registry = ToolRegistry()
 		registry.register(tool)
 		self.turn = SimpleNamespace(
-			tools=registry, workspace=AgentWorkspace("test"), skill_missing=lambda tool: None
+			tools=registry, workspace=AgentWorkspace(ScreenContext("test")), skill_missing=lambda tool: None
 		)
 		self.turn.tool_context = self.turn
 		patcher = patch.object(pending, "build_default_registry", return_value=registry)
