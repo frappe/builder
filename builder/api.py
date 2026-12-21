@@ -893,17 +893,3 @@ def get_component_data(
 	)
 
 	return _get_component_data(component_name, props, script)
-
-
-@frappe.whitelist()
-@has_page_read("You do not have permission to submit the survey.")
-def identify_persona(role: str | None = None, use_case: str | None = None, source: str | None = None) -> None:
-	"""Attach the onboarding answers to the site's Pulse profile so every Builder
-	metric can be split by persona without joining events."""
-	if not any((role, use_case, source)):
-		return
-	try:
-		from frappe.utils.telemetry.pulse.client import identify
-	except ImportError:  # pulse identify shipped with frappe v16
-		return
-	identify({"builder_role": role, "builder_use_case": use_case, "builder_source": source})
