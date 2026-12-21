@@ -1,12 +1,13 @@
 # Host modules
 
-A trusted plugin imports `builder`, `vue`, `pinia`, `frappe-ui`, `frappe-ui/editor` and `frappe-ui/list` by their bare names. The editor page's import map resolves each name to one of these modules, so a plugin shares the editor's own instances.
+A trusted plugin imports `builder`, `vue`, `pinia`, `vue-router`, `frappe-ui`, `frappe-ui/editor` and `frappe-ui/list` by their bare names. The editor page's import map resolves each name to one of these modules, so a plugin shares the editor's own instances.
 
 | File                                           | Bare name          | What it gives                                                                                                        |
 | ---------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | [`builder.ts`](./builder.ts)                   | `builder`          | The editor API: the surface registries, the stores, `blockController`, `Block`, `lucideIcon` and the block inserters |
 | [`vue.ts`](./vue.ts)                           | `vue`              | The editor's Vue                                                                                                     |
 | [`pinia.ts`](./pinia.ts)                       | `pinia`            | The editor's pinia                                                                                                   |
+| [`vue-router.ts`](./vue-router.ts)             | `vue-router`       | The editor's vue-router, so `useRouter()` in a plugin gives the editor's router                                      |
 | [`frappe-ui.ts`](./frappe-ui.ts)               | `frappe-ui`        | The editor's frappe-ui                                                                                               |
 | [`frappe-ui-editor.ts`](./frappe-ui-editor.ts) | `frappe-ui/editor` | The editor's frappe-ui text editor, built on TipTap                                                                  |
 | [`frappe-ui-list.ts`](./frappe-ui-list.ts)     | `frappe-ui/list`   | The editor's frappe-ui list: the table Frappe's own list views use                                                   |

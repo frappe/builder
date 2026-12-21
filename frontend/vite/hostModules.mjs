@@ -13,6 +13,7 @@ export const HOST_MODULES = {
 	builder: "src/host/builder.ts",
 	vue: "src/host/vue.ts",
 	pinia: "src/host/pinia.ts",
+	"vue-router": "src/host/vue-router.ts",
 	"frappe-ui": "src/host/frappe-ui.ts",
 	"frappe-ui/editor": "src/host/frappe-ui-editor.ts",
 	"frappe-ui/list": "src/host/frappe-ui-list.ts",
