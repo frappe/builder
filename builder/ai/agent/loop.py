@@ -65,6 +65,10 @@ OUT_OF_ROOM_NUDGE = (
 	"Your last step ran out of output room while thinking, before it called a tool. "
 	"Act now: keep the planning short and make the change in smaller edits, a section at a time."
 )
+CUT_OFF_CALL = (
+	"FAILED: your reply hit the output limit and this call didn't have valid arguments. "
+	"Nothing from this call was applied. Retry in smaller edits."
+)
 
 # A fact, so the model does not take it as a new request.
 SCREEN_MOVED = (
@@ -581,7 +585,12 @@ class AgentRunner:
 				repaired,
 				truncated_args,
 			)
-			tool_operations.append({"tool_name": entry["name"], "args": args})
+			op = {"tool_name": entry["name"], "args": args}
+			if finish_reason == "length" and (repaired or not isinstance(parsed, dict)):
+				op["cut_off"] = True
+				# the next request sends this call back, and a provider may refuse JSON that stops mid-string
+				raw_arguments = json.dumps(args)
+			tool_operations.append(op)
 			raw_tool_calls.append(
 				{
 					"id": entry["id"],
@@ -609,7 +618,10 @@ class AgentRunner:
 	def op_kind(self, op: dict) -> str:
 		"""How the loop must handle one tool call: "artifact" (streamed generation),
 		"terminal" (ends the turn), or "server" (run the handler now). "unavailable": a
-		tool this user or model can't use, "unknown": no tool of that name."""
+		tool this user or model can't use, "unknown": no tool of that name. "cut_off": a
+		call the output limit stopped before its arguments ended."""
+		if op.get("cut_off"):
+			return "cut_off"
 		if op["tool_name"] in self.tool_context.unavailable_tools:
 			return "unavailable"
 		tool = self.tools.get(op["tool_name"])
@@ -661,6 +673,9 @@ class AgentRunner:
 		"""Produce one tool call's result string. Returns None when a terminal tool ended
 		the turn (its handler emitted the card and persisted it)."""
 		kind = self.op_kind(op)
+		if kind == "cut_off":
+			self.tool_context.tool_failures.append(f"{op['tool_name']}: cut off at the output limit")
+			return CUT_OFF_CALL
 		if kind == "unknown":
 			return f"FAILED: there is no tool named {op['tool_name']}. Use the tools you were given."
 		if kind == "unavailable":

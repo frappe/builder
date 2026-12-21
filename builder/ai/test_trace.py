@@ -1,10 +1,13 @@
 import json
+from unittest.mock import patch
 
 from frappe.tests import UnitTestCase
 
-from builder.ai.agent.loop import AgentRunner
+from builder.ai import llm
+from builder.ai.agent.loop import CUT_OFF_CALL, AgentRunner
 from builder.ai.agent.workspace import AgentWorkspace
 from builder.ai.screen import ScreenContext
+from builder.ai.test_page_changes import chunk, tool_call
 
 
 class TestTraceRedaction(UnitTestCase):
@@ -42,3 +45,21 @@ class TestOutOfRoom(UnitTestCase):
 
 		runner.finish_reasons = ["length"]
 		self.assertFalse(runner.ran_out_of_room("Here is what I changed."))
+
+	def test_runs_only_complete_calls_when_the_round_hits_the_output_limit(self):
+		runner = AgentRunner("hi", model="m", api_key="k", workspace=AgentWorkspace(ScreenContext("test")))
+		cut = tool_call("read_skill", {"name": "page-edit"})
+		cut.function.arguments = cut.function.arguments[:-2]
+		whole = tool_call("read_skill", {"name": "data-scripts"}, index=1)
+		stream = iter([chunk(tool_calls=[cut, whole], finish_reason="length")])
+		with (
+			patch.object(llm, "complete_with_tools", return_value=stream),
+			patch.object(runner.events, "emit"),
+			patch.object(runner, "run_handler", return_value="Read.") as handler,
+		):
+			ops, _, raw_calls = runner.stream_tool_round([])
+			results = runner.run_round(ops)
+
+		handler.assert_called_once()
+		self.assertEqual(results, [CUT_OFF_CALL, "Read."])
+		self.assertEqual(json.loads(raw_calls[0]["function"]["arguments"]), {"name": "page-edit"})
