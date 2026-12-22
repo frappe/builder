@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // the registry calls __() at import time, which reads window
 vi.hoisted(() => vi.stubGlobal("window", {}));
@@ -24,5 +24,26 @@ describe("settings registry", () => {
 		const skipped = settingsItems.all.value.filter((item) => item.preload === false);
 
 		expect(skipped.map((item) => item.name)).toEqual(["page_analytics", "global_analytics"]);
+	});
+});
+
+describe("the AI Agents pane", () => {
+	const isShown = async (fp?: object) => {
+		vi.resetModules();
+		vi.stubGlobal("window", { fp });
+		const { settingsItems } = await import("./index");
+		return settingsItems.visible.value.some((item) => item.name === "global_agents");
+	};
+
+	afterEach(() => void vi.stubGlobal("window", {}));
+
+	it("shows on a site of its own", async () => {
+		expect(await isShown()).toBe(true);
+	});
+
+	it("shows on frappe.page only when the app host has an MCP server", async () => {
+		expect(await isShown({ mount: "/bakery" })).toBe(false);
+		expect(await isShown({ mount: "/bakery", mcp_url: "https://frappe.page/mcp" })).toBe(true);
+		expect(await isShown({ isolate: 1 })).toBe(false);
 	});
 });

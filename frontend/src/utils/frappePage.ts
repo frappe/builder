@@ -13,6 +13,8 @@ export type FrappePageBoot = {
 	/** the app host page that signs the user in to this site, then comes back to `redirect-to` */
 	open_url?: string;
 	site_subdomain?: string;
+	/** the app host's MCP server, which connects an AI app to all of the member's sites */
+	mcp_url?: string;
 	/** who the editor was rendered for: index.html keeps each member's browser storage apart under it */
 	user?: string;
 	/**

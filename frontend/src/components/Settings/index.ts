@@ -2,7 +2,7 @@ import { createRegistry, type RegistryItem } from "@/utils/createRegistry";
 import { defineAsyncComponent, type Component } from "vue";
 import { __ } from "@/translation";
 import { isCloudBillingAvailable } from "@/composables/useCloudBilling";
-import { isHostEditor, isIsolated, isMounted } from "@/utils/frappePage";
+import { fp, isHostEditor, isIsolated, isMounted } from "@/utils/frappePage";
 
 export type SettingsGroup = "Current Page" | "Global";
 
@@ -194,9 +194,13 @@ const panes: SettingsPane[] = [
 		title: __("Connect Your Agent"),
 		icon: "lucide-bot",
 		group: "Global",
-		load: () => import("@/components/Settings/GlobalAgents.vue"),
-		// the agent signs in at the site's own address; an isolated site's live address serves no sign-in or API
-		condition: () => !isIsolated,
+		load: () =>
+			isMounted
+				? import("@/components/Settings/FrappePageAgents.vue")
+				: import("@/components/Settings/GlobalAgents.vue"),
+		// elsewhere the agent signs in at the site's own address; an isolated site's live address serves no
+		// sign-in or API, so there it needs the app host's MCP server
+		condition: () => !isIsolated || Boolean(fp.mcp_url),
 	},
 	{
 		name: "global_plugins",
