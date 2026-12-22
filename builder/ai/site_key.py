@@ -21,6 +21,13 @@ not metered. An allowance has:
 - `status() -> dict`: what is used and left, for the AI panel.
 A reservation has `settle(usage: Usage)`, called once when the call's usage is known.
 
+A host that counts in credits of its own can also give (each optional; Builder asks with getattr):
+- on a reservation, `held_credits`: what the hold is in credits; and `settle()` may return the credits
+  the call used. A turn adds them up while it runs and tells the chat (TurnCredits).
+- in `status()`, `"credits": {"left", "total"}`, which the AI panel shows as it is.
+- `rate(model: str) -> float | None`: what a token of `model` (the name a call goes out with) costs in
+  the host's terms, next to its reference model; the model picker shows it.
+
 A host can also cap how hard a turn paid with the key may think (site config
 `builder_ai_site_key_max_effort`, see max_effort()).
 """
@@ -28,7 +35,11 @@ A host can also cap how hard a turn paid with the key may think (site config
 import hmac
 import json
 import math
+import threading
 import traceback
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -331,6 +342,95 @@ def allowance_status() -> dict | None:
 	return meter.status() if meter else None
 
 
+def credit_rate(model: str, meter=None) -> float | None:
+	"""What a token of `model` (the name a call goes out with) costs in the host's terms (its allowance's
+	`rate`), or None when the host gives no rates."""
+	meter = meter if meter is not None else allowance()
+	rate = getattr(meter, "rate", None) if meter else None
+	if not callable(rate):
+		return None
+	try:
+		found = rate(model)
+	except Exception:
+		frappe.logger("builder.ai.site_key").warning(
+			f"the allowance has no rate for {model}: {redacted_traceback()}"
+		)
+		return None
+	return float(found) if is_number(found) else None
+
+
+# the turn whose calls on the site keys are being counted (counting_credits), while the agent loop runs one
+_turn_credits: ContextVar["TurnCredits | None"] = ContextVar("builder_ai_turn_credits", default=None)
+
+
+class TurnCredits:
+	"""What one turn's calls on the site keys cost in the host's credits, while it runs: `used` by the calls
+	that ended, `held` by those still running (the most each can cost; what one doesn't use comes back when it
+	ends). Only a host whose reservations carry `held_credits` is counted, and `reported` says a call settled
+	with the credits it used. Each change goes to `notify` as {used, held, left, total}, `left` and `total`
+	being the host's own (status()["credits"]) when it gives them, else None."""
+
+	def __init__(self, notify: Callable[[dict], None] | None = None):
+		self.notify = notify
+		self.used = 0.0
+		self.held = 0.0
+		self.reported = False
+		self.lock = threading.Lock()
+
+	@property
+	def used_credits(self) -> float | None:
+		"""What the turn used, to 2 places, once a call reported it; else None."""
+		return round(self.used, 2) if self.reported else None
+
+	def hold(self, credits: float, meter) -> None:
+		with self.lock:
+			self.held += credits
+		self.tell(meter)
+
+	def settle(self, held: float, used, meter) -> None:
+		with self.lock:
+			self.held = max(self.held - held, 0.0)
+			if is_number(used):
+				self.used += used
+				self.reported = True
+		self.tell(meter)
+
+	def tell(self, meter) -> None:
+		if not self.notify:
+			return
+		update = {"used": round(self.used, 2), "held": round(self.held, 2), "left": None, "total": None}
+		try:
+			credits = (meter.status() or {}).get("credits") if meter else None
+			if isinstance(credits, dict):
+				update["left"], update["total"] = credits.get("left"), credits.get("total")
+		except Exception:
+			frappe.logger("builder.ai.site_key").warning(
+				f"could not read the allowance: {redacted_traceback()}"
+			)
+		try:
+			self.notify(update)
+		except Exception:
+			frappe.logger("builder.ai.site_key").warning(
+				f"could not tell the turn's credits: {redacted_traceback()}"
+			)
+
+
+@contextmanager
+def counting_credits(notify: Callable[[dict], None] | None = None):
+	"""Count what the calls made inside cost (TurnCredits), for one turn of the agent loop. Calls made outside
+	any turn (a chat's title, a key check, a page generation job) are charged as before and counted nowhere."""
+	tally = TurnCredits(notify)
+	token = _turn_credits.set(tally)
+	try:
+		yield tally
+	finally:
+		_turn_credits.reset(token)
+
+
+def is_number(value) -> bool:
+	return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def max_effort(api_key: str | None) -> str | None:
 	"""The deepest effort a turn paid with the site key may think at (site config
 	`builder_ai_site_key_max_effort`), or None for no cap. The deepest levels hold a worker for up to an
@@ -371,7 +471,9 @@ class Charge:
 			return None
 		text, images = prompt_size([messages, tools or []])
 		hold = text + images * IMAGE_TOKENS + int(params.get("max_tokens") or DEFAULT_COMPLETION_TOKENS)
-		return cls(meter.reserve(hold, model=model), text + images * ESTIMATED_IMAGE_TOKENS)
+		charge = cls(meter.reserve(hold, model=model), text + images * ESTIMATED_IMAGE_TOKENS)
+		charge.count_in_turn(meter)
+		return charge
 
 	def __init__(self, reservation, prompt_estimate: int):
 		self.reservation = reservation
@@ -380,6 +482,18 @@ class Charge:
 		self.answered = False
 		self.reported = None
 		self.settled = False
+		self.tally = None
+		self.held_credits = None
+		self.meter = None
+
+	def count_in_turn(self, meter) -> None:
+		"""Add the hold to the running turn's credits, when a turn runs and the host counts in credits."""
+		tally = _turn_credits.get()
+		held = getattr(self.reservation, "held_credits", None)
+		if tally is None or not is_number(held):
+			return
+		self.tally, self.held_credits, self.meter = tally, held, meter
+		tally.hold(held, meter)
 
 	def observe(self, chunk) -> None:
 		"""Note a streamed chunk: its usage, when it is the final one, and the text it carried."""
@@ -402,7 +516,9 @@ class Charge:
 		if self.settled:
 			return
 		self.settled = True
-		self.reservation.settle(self.used(usage or self.reported))
+		used = self.reservation.settle(self.used(usage or self.reported))
+		if self.tally:
+			self.tally.settle(self.held_credits, used, self.meter)
 
 	def used(self, reported) -> Usage:
 		# a gateway that reports nothing can still get an empty usage object from litellm

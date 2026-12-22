@@ -43,7 +43,7 @@ from builder.ai.host_policy import with_rules
 from builder.ai.models import ModelRegistry
 from builder.ai.prompts import Prompts
 from builder.ai.session import AISession
-from builder.ai.site_key import cache_write_tokens, redacted_traceback
+from builder.ai.site_key import TurnCredits, cache_write_tokens, counting_credits, redacted_traceback
 from builder.ai.skills import Skills
 from builder.ai.turns import TurnQueue
 
@@ -232,6 +232,8 @@ class AgentRunner:
 		self.moved_to: str | None = None
 		# Redis run-lock token for this session's turn (see AISession.start_run).
 		self.run_token: str | None = None
+		# what the turn's calls on the site keys cost in the host's credits (site_key.TurnCredits), while it runs
+		self.credits: TurnCredits | None = None
 		# Per-turn token tally, summed across every LLM call this turn (the loop's
 		# tool-calling rounds + the generation stream). Surfaced in debug metadata and
 		# logged so the selector/tiered-context changes can be measured against baseline.
@@ -853,6 +855,16 @@ class AgentRunner:
 
 	# --- orchestration ----------------------------------------------------
 
+	def emit_credits(self, update: dict) -> None:
+		"""Tell the chat what the turn has cost so far: credits `used` by the calls that ended, `held` by the
+		one running, and the host's `left` and `total` (site_key.TurnCredits)."""
+		self.events.emit("credits", **update)
+
+	def credits_metadata(self) -> dict:
+		"""`credits_used` for the turn's last message, when the host counts the site keys in credits."""
+		used = self.credits.used_credits if self.credits else None
+		return {} if used is None else {"credits_used": used}
+
 	def emit_cancelled(self) -> None:
 		msg, metadata, card = self.reply_from_workspaces("Cancelled.", "cancelled")
 		self.events.finish_running_steps()
@@ -861,7 +873,12 @@ class AgentRunner:
 			"assistant",
 			msg,
 			message_type="status",
-			metadata={"status": "cancelled", **metadata, **self.events.timeline_metadata},
+			metadata={
+				"status": "cancelled",
+				**metadata,
+				**self.credits_metadata(),
+				**self.events.timeline_metadata,
+			},
 		)
 		self.post_card(card)
 		self.events.emit("complete", message=msg, after_commit=True)
@@ -877,7 +894,12 @@ class AgentRunner:
 				"assistant",
 				message,
 				message_type="status",
-				metadata={"status": "error", **metadata, **self.events.timeline_metadata},
+				metadata={
+					"status": "error",
+					**metadata,
+					**self.credits_metadata(),
+					**self.events.timeline_metadata,
+				},
 			)
 			self.post_card(card)
 		except Exception:
@@ -910,7 +932,8 @@ class AgentRunner:
 				return
 
 		try:
-			self.run_turn(started)
+			with counting_credits(self.emit_credits) as self.credits:
+				self.run_turn(started)
 		finally:
 			self.clear_cancel_flag()
 			# Unread ones go back to the chat, which sends them as the next turn.
@@ -1122,6 +1145,7 @@ class AgentRunner:
 		final_metadata = {
 			"status": "complete",
 			"model": self.model,
+			**self.credits_metadata(),
 			**reply_metadata,
 			# Trace for the agent debugger: why the turn ended + what the model did each
 			# round. Explains cases like "only 2 blocks updated" at a glance.

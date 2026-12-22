@@ -581,6 +581,7 @@ class ModelRegistry:
 
 		fallback = bool(settings_api_key())
 		default = get_configured_default()
+		rates = CreditRates()
 		grouped: dict[str, list] = {}
 		for m in cls.catalog():
 			if not cls.still_served(m):
@@ -592,6 +593,7 @@ class ModelRegistry:
 					**public_model(m),
 					"ready": True,
 					"default": m["name"] == default,
+					"credit_rate": rates.of(m),
 				}
 			)
 		return [{"provider": provider, "models": models} for provider, models in grouped.items()]
@@ -651,6 +653,31 @@ class ModelRegistry:
 	@classmethod
 	def is_known_model(cls, model: str) -> bool:
 		return cls.find(model) is not None
+
+
+class CreditRates:
+	"""What a token of each model paid with a site config key costs in the host's terms (site_key.credit_rate),
+	for the picker. Models on a member's own key cost the host nothing: None. The host's allowance is asked
+	for once, and only when a site config model needs a rate."""
+
+	def __init__(self):
+		self.meter = None
+		self.asked = False
+
+	def of(self, m: dict) -> float | None:
+		if not m.get("from_site_config"):
+			return None
+		from builder.ai.llm import litellm_model
+		from builder.ai.site_key import allowance, credit_rate
+
+		if not self.asked:
+			self.meter, self.asked = allowance(), True
+		if not self.meter:
+			return None
+		overrides = {"api_base": m["api_base"]} if m.get("api_base") else {}
+		return credit_rate(
+			litellm_model(m.get("litellm_provider") or "", model_id_of(m), overrides), self.meter
+		)
 
 
 def public_model(m: dict) -> dict:

@@ -1,7 +1,7 @@
 """Several site config keys at once: Anthropic's for Claude and OpenAI's for GPT, both under the one Frappe
 provider, each model listed by and called with its own key, each key sent only to its own API."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 import requests
@@ -54,6 +54,22 @@ def by_address(openai=OPENAI_LISTED):
 		raise AssertionError(f"a listing went to {url}")
 
 	return get
+
+
+class CreditMeter:
+	"""An allowance that counts in credits and gives each model's rate."""
+
+	def reserve(self, tokens, model=None):
+		return MagicMock(held_credits=tokens / 1000)
+
+	def check(self):
+		pass
+
+	def status(self):
+		return {"percent_left": 80, "credits": {"left": 400, "total": 500}}
+
+	def rate(self, model):
+		return 0.5 if "gpt-6.1-sol" in model else 1.0
 
 
 class TestSiteAIKeys(UnitTestCase):
@@ -246,3 +262,17 @@ class TestAnthropicAndOpenAIKeys(IntegrationTestCase):
 		self.assertNotIn("text-embedding-3-large", offered)
 		self.assertNotIn("gpt-6.1-sol-mini", offered)  # a tier the policy leaves out
 		self.assertNotIn("davinci-002", offered)  # litellm does not know it calls tools
+
+	def test_the_picker_gives_each_operator_model_its_rate(self):
+		self.sync()
+		with site_config(TWO_KEYS), patch("builder.ai.site_key.allowance", return_value=CreditMeter()):
+			rates = {m["name"]: m["credit_rate"] for g in ModelRegistry.available() for m in g["models"]}
+		self.assertEqual(rates["frappe/claude-opus-5-5"], 1.0)
+		self.assertEqual(rates["frappe/gpt-6.1-sol"], 0.5)
+
+	def test_a_host_without_rates_gives_none(self):
+		self.sync()
+		meter = MagicMock(spec=["reserve", "check", "status"])
+		with site_config(TWO_KEYS), patch("builder.ai.site_key.allowance", return_value=meter):
+			rates = {m["credit_rate"] for g in ModelRegistry.available() for m in g["models"]}
+		self.assertEqual(rates, {None})
