@@ -10,6 +10,8 @@ import {
 } from "@/components/ai/realtime";
 import { type AffectedItems, type PageCanvas, ToolDispatcher } from "@/components/ai/toolDispatch";
 import { type Credits, creditsFor } from "@/components/ai/commands/shared";
+import { ChatCredits } from "@/components/ai/chatCredits";
+import type { CreditsEvent } from "@/components/ai/credits";
 import { shortModelLabels } from "@/components/ai/modelLabel";
 import { type AttachedImage, ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
@@ -206,6 +208,21 @@ export class AIChatController {
 		const found = provider ? (await creditsFor([provider]))[provider] : null;
 		if (provider === this.selectedGateway.value) this.credits.value = found;
 	};
+	/** The site's own credits, when its host counts them (frappe.page): the composer's ring. */
+	readonly siteCredits = new ChatCredits();
+	// only the AI that comes with the site is metered, so a site without it asks nothing
+	private readonly hasIncludedModels = computed(() =>
+		this.currentProviderModels.value.some((m) => m.from_site_config),
+	);
+	refreshSiteCredits = () => {
+		if (this.hasIncludedModels.value) this.siteCredits.refresh();
+	};
+	/** The picked model spends the site's credits and none are left today: the host would refuse the turn. */
+	readonly outOfCredits = computed(
+		() =>
+			this.siteCredits.spent.value &&
+			!!this.currentProviderModels.value.find((m) => m.name === this.selectedModel.value)?.from_site_config,
+	);
 	readonly isVisionModel = computed(
 		() => this.currentProviderModels.value.find((m) => m.name === this.selectedModel.value)?.vision ?? false,
 	);
@@ -226,7 +243,8 @@ export class AIChatController {
 			!this.attachments.reading.value &&
 			this.isEditingPage.value &&
 			!!this.selectedModel.value &&
-			!this.selectedModelUnusable.value,
+			!this.selectedModelUnusable.value &&
+			!this.outOfCredits.value,
 	);
 
 	/** A turn could start now on the open page as if typed in: the page and its chat have loaded,
@@ -259,6 +277,12 @@ export class AIChatController {
 		watch(this.selectedGateway, this.refreshCredits, { immediate: true });
 		// a finished turn has spent some of the balance
 		watch(this.isSubmitting, (submitting) => submitting || this.refreshCredits());
+		watch(this.isSubmitting, (submitting) => {
+			if (submitting) return;
+			this.siteCredits.turnEnded();
+			this.refreshSiteCredits();
+		});
+		watch(this.hasIncludedModels, this.refreshSiteCredits);
 
 		// the chat stays as it is: only the canvas listens on the newly open page
 		watch(this.pageChannel, async (channel, oldChannel) => {
@@ -300,6 +324,7 @@ export class AIChatController {
 			onRefetch: this.onRefetch,
 			onNote: this.onNote,
 			onShowScreen: this.onShowScreen,
+			onCredits: this.onCredits,
 		};
 	}
 
@@ -538,6 +563,12 @@ export class AIChatController {
 		const base = this.router.options.history.base;
 		if (data.path.startsWith(`${base}/`)) this.router.push(data.path.slice(base.length));
 		else window.location.assign(data.path);
+	};
+
+	/** What the turn's calls have used and hold. Any chat's event also carries the day's credits. */
+	onCredits = (data: CreditsEvent) => {
+		if (this.holdUntilSessionKnown(data, () => this.onCredits(data))) return;
+		this.siteCredits.onEvent(data, !this.isForeignSession(data));
 	};
 
 	/** Open a page from the chat. The chat goes on there. */
@@ -885,6 +916,7 @@ export class AIChatController {
 		this.summaryContent.value = text;
 		this.liveSteps.value = [...steps];
 		this.dispatcher.reset();
+		this.siteCredits.turnStarted();
 		this.isSubmitting.value = true;
 		this.scroll.follow();
 	};
@@ -1043,6 +1075,7 @@ export class AIChatController {
 		this.summaryContent.value = "";
 		this.liveSteps.value = [];
 		this.dispatcher.reset();
+		this.siteCredits.turnStarted();
 		this.isSubmitting.value = true;
 
 		try {

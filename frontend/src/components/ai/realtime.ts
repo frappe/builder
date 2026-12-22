@@ -21,6 +21,8 @@ export interface AIChatHandlers {
 	onNote?: Handler;
 	/** Bob opened a Builder screen or a Desk form on the user's screen (show_screen). */
 	onShowScreen?: Handler;
+	/** The turn's credits moved: {used, held} of the turn, and the day's {left, total} when the host counts credits. */
+	onCredits?: Handler;
 }
 
 interface Realtime {
@@ -41,6 +43,7 @@ function listenerMap(h: AIChatHandlers): Record<string, Handler> {
 	if (h.onRefetch) map.ai_chat_refetch = h.onRefetch;
 	if (h.onNote) map.ai_chat_note = h.onNote;
 	if (h.onShowScreen) map.ai_chat_show_screen = h.onShowScreen;
+	if (h.onCredits) map.ai_chat_credits = h.onCredits;
 	return map;
 }
 

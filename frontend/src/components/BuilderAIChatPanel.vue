@@ -4,8 +4,11 @@
 		<div class="flex h-12 shrink-0 items-center justify-between border-b border-outline-gray-1 px-3">
 			<div class="flex min-w-0 flex-col gap-0.5">
 				<div class="text-sm font-semibold text-ink-gray-9">Bob AI</div>
-				<div v-if="isSubmitting || currentSessionTitle" class="truncate text-p-xs leading-4 text-ink-gray-5">
-					{{ isSubmitting ? currentActivity : currentSessionTitle }}
+				<div
+					v-if="isSubmitting || currentSessionTitle"
+					class="flex min-w-0 gap-1 text-p-xs leading-4 text-ink-gray-5">
+					<span class="truncate">{{ isSubmitting ? currentActivity : currentSessionTitle }}</span>
+					<span v-if="turnCreditsSoFar" class="shrink-0 tabular-nums">· {{ turnCreditsSoFar }}</span>
 				</div>
 			</div>
 			<div class="flex shrink-0 items-center gap-1">
@@ -189,6 +192,7 @@
 									message.metadata?.affectedScripts?.length ||
 									canRevert(message) ||
 									message.metadata?.autoPublished ||
+									creditsUsed(message) !== null ||
 									message.metadata?.debug)
 							"
 							class="mb-2 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-gray-4">
@@ -219,6 +223,9 @@
 									<span class="lucide-rotate-ccw size-3" />
 									Revert
 								</button>
+							</Tooltip>
+							<Tooltip v-if="creditsUsed(message) !== null" text="What this turn cost">
+								<span class="tabular-nums">{{ creditsCount(creditsUsed(message)!) }}</span>
 							</Tooltip>
 							<!-- Time taken + debugger trigger (full breakdown lives in the debug panel) -->
 							<template v-if="message.metadata?.debug">
@@ -448,6 +455,17 @@
 				</button>
 			</div>
 			<div
+				v-else-if="outOfCredits"
+				class="mb-2 flex items-center gap-2 rounded-5 bg-surface-amber-1 px-2.5 py-1.5 text-p-xs text-ink-amber-7">
+				<span class="lucide-gauge size-3.5 shrink-0" />
+				<span class="flex-1">No credits left today. They renew at {{ creditsRenewal() }}.</span>
+				<button
+					class="shrink-0 font-medium underline underline-offset-2"
+					@click="menu.open(providersLevel(bob))">
+					Use your own
+				</button>
+			</div>
+			<div
 				v-else-if="!isEditingPage"
 				class="mb-2 flex items-center gap-2 rounded-5 bg-surface-gray-2 px-2.5 py-1.5 text-p-xs text-ink-gray-6">
 				<span class="lucide-box size-3.5 shrink-0" />
@@ -522,6 +540,12 @@
 						:tooltip="builderStore.aiAutoPublish ? 'Auto-publish on' : 'Auto-publish off'"
 						class="shrink-0"
 						@click="toggleAutoPublish" />
+					<AICreditsRing
+						v-if="creditsState"
+						:credits="creditsState"
+						:running="isSubmitting"
+						:allowance="creditsAllowance"
+						:rates="creditRates" />
 					<Tooltip v-if="credits" :text="credits.spent === null ? '' : `${money(credits.spent)} spent`">
 						<Badge variant="subtle" :theme="creditsTheme(credits)" :label="creditsLabel(credits)" />
 					</Tooltip>
@@ -579,6 +603,7 @@ import AIPageBuild from "@/components/ai/AIPageBuild.vue";
 import AIPageCard from "@/components/ai/AIPageCard.vue";
 import AIPluginCard from "@/components/ai/AIPluginCard.vue";
 import AICommandMenu from "@/components/ai/AICommandMenu.vue";
+import AICreditsRing from "@/components/ai/AICreditsRing.vue";
 import AITurnTimeline from "@/components/ai/AITurnTimeline.vue";
 import {
 	ATTACHABLE_FILES,
@@ -589,6 +614,7 @@ import {
 	sentAttachmentChips,
 } from "@/components/ai/attachments";
 import { registerBobCommands } from "@/components/ai/bobCommands";
+import { creditsCount, renewsIn } from "@/components/ai/credits";
 import { commandToken } from "@/components/ai/slashCommands";
 import { useCommandMenu } from "@/components/ai/commandMenu";
 import { connectLevel } from "@/components/ai/commands/connect";
@@ -643,7 +669,8 @@ const { onPage } = chat;
 const { prompt, isSubmitting, isCancelling, messages, modelLabel, canSubmit, credits } = chat;
 const { selectedEffort, queuedNotes, sentPrompts } = chat;
 const { isEditingPage } = chat;
-const { selectedModelUnusable } = chat;
+const { selectedModelUnusable, outOfCredits } = chat;
+const { state: creditsState, allowance: creditsAllowance } = chat.siteCredits;
 const { revertTurn, selectOption } = chat;
 const { progressMessage } = chat;
 const currentActivity = computed(() => progressMessage.value || "Thinking…");
@@ -757,6 +784,30 @@ function stillWorking(message: ChatMessage): boolean {
 function turnRunning(message: ChatMessage): boolean {
 	return isSubmitting.value && message.id === lastMessageId.value && message.metadata?.status === "running";
 }
+
+/** What a finished turn cost in the site's credits; null where the host doesn't count them. */
+function creditsUsed(message: ChatMessage): number | null {
+	const used = message.metadata?.credits_used;
+	return typeof used === "number" ? used : null;
+}
+
+/** The running turn's cost so far, beside its status. */
+const turnCreditsSoFar = computed(() => {
+	const used = creditsState.value?.used ?? 0;
+	return isSubmitting.value && used > 0 ? `${creditsCount(used)} so far` : "";
+});
+
+/** "midnight UTC, in 5 h": a function, as the clock moves on between renders. */
+const creditsRenewal = () => ["midnight UTC", renewsIn(creditsAllowance.value)].filter(Boolean).join(", ");
+
+/** The models that spend the site's credits, for the ring's popover. */
+const creditRates = computed(() =>
+	chat.currentProviderModels.value.flatMap((m) =>
+		typeof m.credit_rate === "number"
+			? [{ label: chat.modelLabels.value.get(m.name) ?? m.label, rate: m.credit_rate }]
+			: [],
+	),
+);
 
 /** A turn's snapshots restore onto their own pages, on the canvas or on the server. */
 function canRevert(message: ChatMessage): boolean {
@@ -1109,6 +1160,12 @@ useAIStatePoll(isOpen, builderStore);
 watch(
 	() => props.isOpen,
 	(shown) => shown && chat.scroll.flushPending(),
+);
+// every chat of the site spends the same credits, so the ring asks again each time the panel shows
+watch(
+	() => props.isOpen,
+	(shown) => shown && chat.refreshSiteCredits(),
+	{ immediate: true },
 );
 // a move between the dashboard and the editor's left panel resets the scroll to the top
 watch(onPage, chat.scroll.restore, { flush: "post" });

@@ -13,6 +13,9 @@ export interface AIModel {
 	default?: boolean;
 	/** Its provider comes with the site (site config): the host lists every model it serves. */
 	from_site_config?: boolean;
+	/** What a token of it costs in the host's credits next to Opus 5.5 (0.5: credits go twice as far);
+	 * null where the host doesn't count credits. */
+	credit_rate?: number | null;
 }
 
 export interface AIProvider {
