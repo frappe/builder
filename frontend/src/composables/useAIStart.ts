@@ -1,4 +1,5 @@
 import type { AttachedImage } from "@/components/ai/attachments";
+import { type SiteAllowance, creditsTone } from "@/components/ai/credits";
 import type { AISetupState, AITurnRequest } from "@/components/ai/types";
 import router from "@/router";
 import useBuilderStore from "@/stores/builderStore";
@@ -10,9 +11,6 @@ import { ref } from "vue";
 /** Whether onboarding offers "Describe your website": not at all, ready, or with today's AI allowance spent. */
 export type AIStartOffer = { state: "hidden" } | { state: "ready" } | { state: "spent"; resetsIn: string };
 
-/** Today's allowance of the AI a frappe.page site comes with (builder.ai.api.get_site_ai_allowance). */
-type Allowance = { percent_left: number; resets_in: string };
-
 /** The longest description the chat can show as the user's own words (run's display_text). */
 export const DESCRIPTION_MAX_LENGTH = 300;
 
@@ -23,11 +21,17 @@ export async function loadAIStartOffer(): Promise<AIStartOffer> {
 	if (!isMounted) return HIDDEN;
 	const [setup, allowance] = await Promise.all([
 		call<AISetupState>("builder.ai.api.ai_setup_state").catch(() => null),
-		call<Allowance | null>("builder.ai.api.get_site_ai_allowance").catch(() => null),
+		call<SiteAllowance | null>("builder.ai.api.get_site_ai_allowance").catch(() => null),
 	]);
 	if (!setup?.configured) return HIDDEN;
-	if (allowance && allowance.percent_left <= 0) return { state: "spent", resetsIn: allowance.resets_in };
+	if (allowance && isSpent(allowance)) return { state: "spent", resetsIn: allowance.resets_in };
 	return { state: "ready" };
+}
+
+/** Nothing left of today's allowance: in credits where the host counts them, else as a share of the day. */
+function isSpent(allowance: SiteAllowance): boolean {
+	if (allowance.credits) return creditsTone(allowance.credits) === "out";
+	return allowance.percent_left <= 0;
 }
 
 /** What Bob gets for a description, and the line the chat shows for it: the user's own words. A short

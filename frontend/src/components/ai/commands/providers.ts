@@ -8,16 +8,14 @@ import {
 	withCredits,
 	type BobContext,
 } from "@/components/ai/commands/shared";
+import { type SiteAllowance, formatCredits } from "@/components/ai/credits";
 import type { AISetupState } from "@/components/ai/types";
 import { aiModels, aiProviders, reloadAIRegistry } from "@/data/aiModels";
 import type { BuilderAIModel, BuilderAIProvider } from "@/types/doctypes";
 import { call, toast } from "frappe-ui";
 
-/** How much of today's AI allowance a site has left, when its host meters the AI that comes with it. */
-type Allowance = { percent_left: number; resets_in: string };
-
 export function providersLevel(ctx: BobContext): MenuLevel {
-	let allowance: Allowance | null = null;
+	let allowance: SiteAllowance | null = null;
 	return {
 		title: "Providers",
 		items: withCredits(
@@ -125,12 +123,20 @@ export function providerLevel(ctx: BobContext, name: string): MenuLevel {
 	};
 }
 
-async function loadAllowance(): Promise<Allowance | null> {
-	return api<Allowance | null>("builder.ai.api.get_site_ai_allowance").catch(() => null);
+/** How much of today's AI allowance a site has left, when its host meters the AI that comes with it. */
+async function loadAllowance(): Promise<SiteAllowance | null> {
+	return api<SiteAllowance | null>("builder.ai.api.get_site_ai_allowance").catch(() => null);
 }
 
-function allowanceLabel(allowance: Allowance | null): string | undefined {
-	return allowance ? `${allowance.percent_left}% left today` : undefined;
+/** In credits where the host counts them, else as a share of the day. */
+function allowanceLeft({ credits, percent_left }: SiteAllowance, withTotal = false): string {
+	if (!credits) return `${percent_left}% left`;
+	const total = withTotal ? ` of ${formatCredits(credits.total)}` : "";
+	return `${formatCredits(credits.left)}${total} credits left`;
+}
+
+function allowanceLabel(allowance: SiteAllowance | null): string | undefined {
+	return allowance ? `${allowanceLeft(allowance)} today` : undefined;
 }
 
 async function allowanceItem(): Promise<MenuItem | null> {
@@ -138,8 +144,8 @@ async function allowanceItem(): Promise<MenuItem | null> {
 	if (!allowance) return null;
 	return {
 		key: "allowance",
-		label: "Today's allowance",
-		description: `${allowance.percent_left}% left · renews at midnight UTC, ${allowance.resets_in}`,
+		label: allowance.credits ? "Today's credits" : "Today's allowance",
+		description: `${allowanceLeft(allowance, true)} · renews at midnight UTC, ${allowance.resets_in}`,
 		icon: "lucide-gauge",
 		run: () => "stay",
 	};

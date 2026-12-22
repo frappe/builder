@@ -2,6 +2,7 @@ import type { MenuItem, MenuLevel } from "@/components/ai/commandMenu";
 import { addModelItem } from "@/components/ai/commands/addModel";
 import { effortLabel, effortLevel } from "@/components/ai/commands/effort";
 import { api, creditsLabel, withCredits, type BobContext } from "@/components/ai/commands/shared";
+import { formatRate } from "@/components/ai/credits";
 import type { AIProvider } from "@/components/ai/types";
 
 export function modelLevel(ctx: BobContext, query = ""): MenuLevel {
@@ -29,6 +30,8 @@ export function modelLevel(ctx: BobContext, query = ""): MenuLevel {
 						key: model.name,
 						label: ctx.chat.modelLabels.value.get(model.name) ?? model.label,
 						description: model.ready === false ? "No API key" : undefined,
+						// what it costs in the site's credits, next to Opus 5.5
+						hint: formatRate(model.credit_rate),
 						group: [group.provider, creditsLabel(credits[group.provider])].filter(Boolean).join(" · "),
 						selected: model.name === ctx.chat.selectedModel.value,
 						run: () => {
