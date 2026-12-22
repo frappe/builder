@@ -106,6 +106,7 @@ declare module 'vue' {
     FontInputActions: typeof import('./src/components/Controls/FontInputActions.vue')['default']
     FontUploader: typeof import('./src/components/Controls/FontUploader.vue')['default']
     FrappePageAddress: typeof import('./src/components/Settings/FrappePageAddress.vue')['default']
+    FrappePageAgents: typeof import('./src/components/Settings/FrappePageAgents.vue')['default']
     FrappePageDomains: typeof import('./src/components/Settings/FrappePageDomains.vue')['default']
     FrappePageMembers: typeof import('./src/components/Settings/FrappePageMembers.vue')['default']
     FrappePagePane: typeof import('./src/components/Settings/FrappePagePane.vue')['default']
