@@ -11,8 +11,8 @@ from typing import ClassVar
 import frappe
 from frappe import _
 
-from builder.ai.models import ModelRegistry
-from builder.ai.site_key import Charge, UsageLimitError, scrub_exception
+from builder.ai.models import ModelRegistry, model_id_of
+from builder.ai.site_key import OPENAI_API, Charge, UsageLimitError, scrub_exception
 
 # Sent for a provider with no key of its own (as presets.verify_key does): a
 # keyless gateway (Ollama, vLLM) ignores it, anything else rejects it.
@@ -353,8 +353,9 @@ OPENAI_RESPONSES = "openai/responses/"
 
 def litellm_model(provider: str, model_id: str, overrides: dict) -> str:
 	"""OpenAI's own models take function tools with reasoning only on the Responses API,
-	and litellm moves a call there only for the model names it already knows."""
-	if provider == "openai" and not overrides.get("api_base"):
+	and litellm moves a call there only for the model names it already knows. A site config
+	OpenAI key is OpenAI's own too: its calls keep OpenAI's address, so the key goes nowhere else."""
+	if provider == "openai" and overrides.get("api_base") in (None, "", OPENAI_API):
 		return f"{OPENAI_RESPONSES}{model_id}"
 	return f"{provider}/{model_id}"
 
@@ -372,10 +373,16 @@ def codex_route(model: str) -> tuple[str, str] | None:
 
 
 def provider_api_key(info: dict) -> str | None:
-	"""The provider's own key, when it has one."""
+	"""The provider's own key, when it has one. A model of the Frappe provider is called with the site
+	config key that serves it (SiteAIKeys.for_model), one of several."""
 	provider = info.get("provider")
 	if not provider:
 		return None
+	if info.get("from_site_config"):
+		from builder.ai.site_key import model_entry
+
+		entry = model_entry(model_id_of(info))
+		return entry.api_key if entry else None
 	try:
 		return frappe.get_cached_doc("Builder AI Provider", provider).resolved_key()
 	except Exception:

@@ -70,8 +70,9 @@ class BuilderAIProvider(Document):
 		)
 
 	def resolved_key(self) -> str | None:
-		"""This provider's key, or None when it has none. Site config owns the Frappe provider's key.
-		A cached config can miss a key that a fresh read just connected, so a miss reads the files."""
+		"""This provider's key, or None when it has none. Site config owns the Frappe provider's keys: this
+		is the primary one, and each model is called with its own (llm.provider_api_key). A cached config can
+		miss a key that a fresh read just connected, so a miss reads the files."""
 		if self.from_site_config:
 			from builder.ai.site_key import site_key
 
@@ -89,7 +90,7 @@ class BuilderAIProvider(Document):
 
 	@property
 	def credits_url(self) -> str | None:
-		"""Where the gateway reports its balance, if anywhere: Anthropic reports none."""
+		"""Where the gateway reports its balance, if anywhere: Anthropic and OpenAI report none."""
 		if self.from_site_config:
 			from builder.ai.site_key import site_entry
 

@@ -348,7 +348,11 @@ class TestAnthropicSiteKey(IntegrationTestCase):
 			SiteAIKey.from_entry({"gateway_url": "https://grove.test", "api_key": "k"}),
 			SiteAIKey("gateway", "k", "https://grove.test"),
 		)
-		for broken in ({"provider": "anthropic"}, {"provider": "openai", "api_key": "k"}, {"api_key": "k"}):
+		self.assertEqual(
+			SiteAIKey.from_entry({"provider": "openai", "api_key": "k", "models": ["GPT-6.1-Sol", ""]}),
+			SiteAIKey("openai", "k", models=("gpt-6.1-sol",)),
+		)
+		for broken in ({"provider": "anthropic"}, {"provider": "mistral", "api_key": "k"}, {"api_key": "k"}):
 			with self.subTest(broken=broken):
 				self.assertIsNone(SiteAIKey.from_entry(broken))
 

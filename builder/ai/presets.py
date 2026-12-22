@@ -21,7 +21,7 @@ from builder.ai.models import (
 	ModelRegistry,
 	get_configured_default,
 )
-from builder.ai.site_key import SiteAIKey
+from builder.ai.site_key import SiteAIKey, SiteAIKeys
 
 PRESETS = [
 	{
@@ -95,6 +95,9 @@ SITE_PROVIDER = {"provider_name": "Frappe", "route_prefix": "frappe"}
 DEFAULT_MODEL_HOOK = "builder_ai_default_model"
 # the default this sync chose last, so a default the site picked itself is told apart and kept
 ADOPTED_DEFAULT_KEY = "builder_ai_adopted_default_model"
+# the APIs of the site config keys the Frappe provider's models were last listed for, so a key added or
+# taken away is listed for at once, not when the cached listing next runs out
+LISTED_KEYS_KEY = "builder_ai_site_keys_listed"
 
 logger = frappe.logger("builder.ai.presets")
 
@@ -119,13 +122,17 @@ def may_change_site_provider() -> bool:
 	return frappe.session.user == "Administrator" and not frappe.flags.in_safe_exec
 
 
-def get_site_ai_key(fresh: bool = False) -> SiteAIKey | None:
-	"""The first `ai_keys` entry site config holds (see SiteAIKey for its shapes). A request sees config
-	cached for up to 60 seconds, and Frappe Cloud can add the key inside that window: `fresh` reads the
-	config files instead."""
+def get_site_ai_keys(fresh: bool = False) -> SiteAIKeys:
+	"""The keys the `ai_keys` entries of site config give (see SiteAIKey for their shapes, SiteAIKeys for which
+	are used). A request sees config cached for up to 60 seconds, and Frappe Cloud can add the key inside that
+	window: `fresh` reads the config files instead."""
 	conf = frappe.get_site_config() if fresh else frappe.conf
-	entries = conf.get("ai_keys") or []
-	return SiteAIKey.from_entry(entries[0]) if entries else None
+	return SiteAIKeys.from_entries(conf.get("ai_keys") or [])
+
+
+def get_site_ai_key(fresh: bool = False) -> SiteAIKey | None:
+	"""The primary site config key: the first entry's."""
+	return get_site_ai_keys(fresh).primary
 
 
 def sync_site_provider() -> None:
@@ -136,7 +143,8 @@ def sync_site_provider() -> None:
 	models and sets the default model. Frappe Cloud can add the key after install, so
 	without the provider the config files are read past the request cache."""
 	doc = get_site_provider()
-	entry = get_site_ai_key(fresh=not doc)
+	keys = get_site_ai_keys(fresh=not doc)
+	entry = keys.primary
 	if not doc and entry:
 		doc = new_site_provider(entry)
 	if not doc:
@@ -158,8 +166,15 @@ def sync_site_provider() -> None:
 			doc.save(ignore_permissions=True)
 	if switched_api:
 		forget_models(doc)
-	if is_registering or switched_api:
+	# a key added for another API (OpenAI's beside Anthropic's), or taken away, changes what is on offer
+	keys_changed = bool(entry) and listed_keys() != ",".join(keys.providers)
+	if is_registering or switched_api or keys_changed:
 		list_models(doc)
+
+
+def listed_keys() -> str | None:
+	"""The APIs of the keys the Frappe provider's models were last listed for (GatewayListing.apply_outcomes)."""
+	return frappe.db.get_default(LISTED_KEYS_KEY)
 
 
 def forget_models(provider) -> None:
@@ -231,7 +246,8 @@ def match_model(wanted: str, ids: list[str]) -> str | None:
 
 
 def site_gateway_base() -> str | None:
-	"""Where the site config key may go (SiteAIKey.api_base), or None with no key."""
+	"""Where the primary site config key may go (SiteAIKey.api_base), or None with no key. Each model goes
+	to its own key's (models.route_site_config_models)."""
 	entry = get_site_ai_key() or get_site_ai_key(fresh=True)
 	return entry.api_base if entry else None
 

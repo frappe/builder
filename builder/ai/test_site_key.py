@@ -13,6 +13,7 @@ from builder.ai.site_key import (
 	REDACTED_GATEWAY,
 	Charge,
 	SiteAIKey,
+	SiteAIKeys,
 	Usage,
 	UsageLimitError,
 	ensure_allowance_left,
@@ -70,7 +71,7 @@ class SiteKeyTestCase(IntegrationTestCase):
 	def setUp(self):
 		self.meter = Meter()
 		for target, value in (
-			("builder.ai.site_key.site_entry", SiteAIKey("gateway", KEY, GATEWAY)),
+			("builder.ai.site_key.site_entries", SiteAIKeys((SiteAIKey("gateway", KEY, GATEWAY),))),
 			("builder.ai.llm.codex_route", None),
 			(
 				"builder.ai.llm.route",

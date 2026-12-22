@@ -1,10 +1,11 @@
-"""The AI key that site config gives a site, and what calls with it cost.
+"""The AI keys that site config gives a site, and what calls with them cost.
 
 Frappe Cloud writes `ai_keys` into a site's config (frappe.page writes it into the bench's common
-config, for every site), and the Frappe provider (builder/ai/presets.py) calls models with it: through
-the host's OpenAI-compatible gateway, or Anthropic's own API (SiteAIKey says which). The key belongs to
-whoever hosts the site, not to the site: it is sent to that one API and nowhere else, it and a gateway's
-address are kept out of every text a user can read, and a host app can hold what a site spends with it
+config, for every site), and the Frappe provider (builder/ai/presets.py) calls models with them: through
+the host's OpenAI-compatible gateway, or Anthropic's or OpenAI's own API (SiteAIKey says which). Several
+keys can serve at once, one of each API (SiteAIKeys), each model on the key that lists it. A key belongs
+to whoever hosts the site, not to the site: it is sent to its one API and nowhere else, it and a gateway's
+address are kept out of every text a user can read, and a host app can hold what a site spends with them
 to an allowance by implementing the hook `builder_ai_site_key_allowance`.
 
 The hook names a callable that returns the allowance for the current site, or None when that site is
@@ -36,10 +37,13 @@ import frappe
 ALLOWANCE_HOOK = "builder_ai_site_key_allowance"
 MAX_EFFORT_CONFIG = "builder_ai_site_key_max_effort"
 ANTHROPIC = "anthropic"
+OPENAI = "openai"
 GATEWAY = "gateway"
 # the only address an Anthropic site key is sent to, whatever else the entry or a row says
 ANTHROPIC_API = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"
+# the only address an OpenAI site key is sent to
+OPENAI_API = "https://api.openai.com/v1"
 # a gateway's OpenAI-compatible API, under the host site config names
 GATEWAY_BASE_PATH = "/openai/v1"
 REDACTED = "[the site's AI key]"
@@ -81,17 +85,22 @@ class Usage:
 
 @dataclass(frozen=True)
 class SiteAIKey:
-	"""The first `ai_keys` entry in site config: the key, and the one API it may be sent to.
+	"""One `ai_keys` entry in site config: the key, and the one API it may be sent to.
 
 	- {"provider": "anthropic", "api_key": ...}: Anthropic's own API, called natively. The key goes to
 	  ANTHROPIC_API and nowhere else; an address in the entry is ignored.
+	- {"provider": "openai", "api_key": ...}: OpenAI's own API, on its Responses route as a member's own
+	  OpenAI key is. The key goes to OPENAI_API and nowhere else.
 	- {"gateway_url": ..., "api_key": ...}, Frappe Cloud's shape ("provider" absent or "gateway"): an
 	  OpenAI-compatible gateway at <gateway_url>/openai/v1, which may report the key's balance.
+
+	Any of them may name `models`, a list of model ids: then the key offers those it lists and no other.
 	"""
 
 	provider: str
 	api_key: str = field(repr=False)  # kept out of any repr of the entry
 	gateway_url: str | None = None
+	models: tuple[str, ...] = ()
 
 	@classmethod
 	def from_entry(cls, entry) -> "SiteAIKey | None":
@@ -99,12 +108,15 @@ class SiteAIKey:
 		entry = entry if isinstance(entry, dict) else {}
 		provider = (entry.get("provider") or GATEWAY).strip().lower()
 		api_key = (entry.get("api_key") or "").strip()
-		if provider == ANTHROPIC and api_key:
-			return cls(ANTHROPIC, api_key)
+		models = tuple(
+			m.strip().lower() for m in entry.get("models") or () if isinstance(m, str) and m.strip()
+		)
+		if provider in (ANTHROPIC, OPENAI) and api_key:
+			return cls(provider, api_key, models=models)
 		if provider == GATEWAY and api_key and entry.get("gateway_url"):
-			return cls(GATEWAY, api_key, entry["gateway_url"])
+			return cls(GATEWAY, api_key, entry["gateway_url"], models)
 		frappe.logger("builder.ai.site_key").error(
-			'site config ai_keys[0] needs {"provider": "anthropic", "api_key"} or {"gateway_url", "api_key"}'
+			'a site config ai_keys entry needs {"provider": "anthropic" or "openai", "api_key"} or {"gateway_url", "api_key"}'
 		)
 		return None
 
@@ -113,8 +125,16 @@ class SiteAIKey:
 		return self.provider == ANTHROPIC
 
 	@property
+	def is_openai(self) -> bool:
+		return self.provider == OPENAI
+
+	@property
+	def is_gateway(self) -> bool:
+		return self.provider == GATEWAY
+
+	@property
 	def litellm_provider(self) -> str:
-		"""How litellm calls it: Anthropic's own route, or the OpenAI API a gateway speaks."""
+		"""How litellm calls it: Anthropic's own route, or the OpenAI API (OpenAI's own, or a gateway's)."""
 		return "anthropic" if self.is_anthropic else "openai"
 
 	@property
@@ -122,6 +142,8 @@ class SiteAIKey:
 		"""Where calls go. litellm adds /v1/messages to Anthropic's."""
 		if self.is_anthropic:
 			return ANTHROPIC_API
+		if self.is_openai:
+			return OPENAI_API
 		parts = urlsplit(self.gateway_url)
 		return f"{parts.scheme}://{parts.netloc}{GATEWAY_BASE_PATH}"
 
@@ -134,47 +156,115 @@ class SiteAIKey:
 
 	@property
 	def credits_url(self) -> str | None:
-		"""Frappe's gateway reports the key's balance at its host's /v1/key/balance; Anthropic reports none."""
-		if self.is_anthropic:
+		"""Frappe's gateway reports the key's balance at its host's /v1/key/balance; Anthropic and OpenAI
+		report none."""
+		if not self.is_gateway:
 			return None
 		parts = urlsplit(self.gateway_url)
 		return f"{parts.scheme}://{parts.netloc}/v1/key/balance"
 
 	def hidden(self) -> list[tuple[str, str]]:
 		"""What no user may read, each with what stands in for it, longest first: the key, and a gateway's
-		address, which is the host's (errors name its host without the scheme). Anthropic's is public."""
+		address, which is the host's (errors name its host without the scheme). Anthropic's and OpenAI's
+		are public."""
 		found = [(self.api_key, REDACTED)]
-		if not self.is_anthropic:
+		if self.is_gateway:
 			parts = urlsplit(self.gateway_url)
 			hosts = {a for a in (parts.netloc, parts.hostname) if a and "." in a}
 			addresses = {f"{parts.scheme}://{parts.netloc}", *hosts}
 			found += [(a, REDACTED_GATEWAY) for a in addresses]
 		return sorted(found, key=lambda pair: len(pair[0]), reverse=True)
 
+	def offers(self, model_id: str) -> bool:
+		"""Whether `models`, when the entry names some, has this id."""
+		return not self.models or model_id.lower() in self.models
+
+
+@dataclass(frozen=True)
+class SiteAIKeys:
+	"""Every key site config gives the site: the first valid `ai_keys` entry of each API, in config order,
+	so a spare key of the same API further down stays unused. A gateway serves alone, and only as the first
+	entry: it lists other labs' models under its own ids, which no other key could be told apart from.
+	The first key is the primary one: the Frappe provider row records its API, and a gateway's balance is
+	its."""
+
+	entries: tuple[SiteAIKey, ...] = ()
+
+	@classmethod
+	def from_entries(cls, raw_entries) -> "SiteAIKeys":
+		found: list[SiteAIKey] = []
+		for raw in raw_entries if isinstance(raw_entries, list | tuple) else []:
+			entry = SiteAIKey.from_entry(raw)
+			if not entry or any(e.provider == entry.provider for e in found):
+				continue
+			if entry.is_gateway and found:
+				continue
+			found.append(entry)
+			if entry.is_gateway:
+				break
+		return cls(tuple(found))
+
+	def __bool__(self) -> bool:
+		return bool(self.entries)
+
+	@property
+	def primary(self) -> SiteAIKey | None:
+		return self.entries[0] if self.entries else None
+
+	@property
+	def providers(self) -> tuple[str, ...]:
+		return tuple(e.provider for e in self.entries)
+
+	def for_model(self, model_id: str) -> SiteAIKey | None:
+		"""The key a model is called with: the one whose `models` names it, else Anthropic's for a Claude
+		model and OpenAI's for any other, else the primary (a gateway, or the only key there is)."""
+		model_id = (model_id or "").lower()
+		if named := [e for e in self.entries if e.models and model_id in e.models]:
+			return named[0]
+		wanted = ANTHROPIC if model_id.startswith("claude") else OPENAI
+		return next((e for e in self.entries if e.provider == wanted), self.primary)
+
+	def owns(self, api_key: str | None) -> bool:
+		"""Whether `api_key` is one of these keys."""
+		if not api_key:
+			return False
+		return any(hmac.compare_digest(api_key.encode(), e.api_key.encode()) for e in self.entries)
+
+	def hidden(self) -> list[tuple[str, str]]:
+		found = {pair for entry in self.entries for pair in entry.hidden()}
+		return sorted(found, key=lambda pair: len(pair[0]), reverse=True)
+
 
 def site_key() -> str | None:
-	"""The key itself."""
+	"""The primary key itself."""
 	entry = site_entry()
 	return entry.api_key if entry else None
 
 
-def site_entry() -> SiteAIKey | None:
-	"""The site config key. Site config cached by the request can miss a key that was just added."""
-	from builder.ai.presets import get_site_ai_key
+def site_entries() -> SiteAIKeys:
+	"""The site config keys. Site config cached by the request can miss a key that was just added."""
+	from builder.ai.presets import get_site_ai_keys
 
-	return get_site_ai_key() or get_site_ai_key(fresh=True)
+	return get_site_ai_keys() or get_site_ai_keys(fresh=True)
+
+
+def site_entry() -> SiteAIKey | None:
+	"""The primary site config key."""
+	return site_entries().primary
+
+
+def model_entry(model_id: str) -> SiteAIKey | None:
+	"""The site config key a model of the Frappe provider is called with (`model_id` without the prefix)."""
+	return site_entries().for_model(model_id)
 
 
 def is_site_key(api_key: str | None) -> bool:
-	"""Whether a call made with `api_key` is paid with the site config key, whichever row or model led to it."""
-	if not api_key:
-		return False
-	key = site_key()
-	return bool(key) and hmac.compare_digest(api_key.encode(), key.encode())
+	"""Whether a call made with `api_key` is paid with a site config key, whichever row or model led to it."""
+	return site_entries().owns(api_key)
 
 
 def redact(text: str) -> str:
-	"""`text` without the site key or its gateway's address, for anything a user or a log reader may see."""
+	"""`text` without the site keys or a gateway's address, for anything a user or a log reader may see."""
 	if not isinstance(text, str):
 		return text
 	for secret, stand_in in hidden():
@@ -214,9 +304,8 @@ def scrub_exception(exc: BaseException) -> BaseException:
 
 
 def hidden() -> list[tuple[str, str]]:
-	"""What site config holds that no user may read (SiteAIKey.hidden), or nothing without a key."""
-	entry = site_entry()
-	return entry.hidden() if entry else []
+	"""What site config holds that no user may read (SiteAIKey.hidden, of every key), or nothing without a key."""
+	return site_entries().hidden()
 
 
 def allowance():
