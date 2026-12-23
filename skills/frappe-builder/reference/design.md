@@ -10,7 +10,8 @@ Settle these, and tell the human in a few lines before you build:
 - **Concept**: the page's idea in a phrase, from the brief's specifics (a bakery's week on a chalkboard, a radio you
   can tune), never the category ("a modern bakery website").
 - **Layout system**: one from section 3.
-- **Type**: two Google Fonts, a display face with character at 700-900 and a quiet body face at 400. Not a face
+- **Type**: two Google Fonts, a display face with character at 700-900 and a quiet body face at 400, each a Font
+  token (a Font token in `font-family` loads its font). Not a face
   models reach for by reflex: Fraunces, Instrument Serif or Sans, DM Serif or Sans, Playfair Display, Cormorant,
   Lora, Crimson, Newsreader, Space Grotesk or Mono, IBM Plex, Syne, Outfit, Plus Jakarta Sans, Inter, Poppins,
   Montserrat, Roboto, Open Sans, Raleway, Merriweather.
@@ -76,6 +77,9 @@ echoed huge behind itself at opacity .06.
   upload as a `File`, or from a public URL you know is real: import it with `builder.api.import_remote_assets` so the
   site serves its own copy. Never guess a URL; a broken image is worse than none. With no photo, stage the subject
   with type and colour (a colour-blocked panel, the product name as the visual), not a drawing.
+- **Uploading**: an image's bytes go to the URL an MCP server's upload tool gives (on frappe.page,
+  `create_upload_url`). An SVG you write is a `File` created with its text as `content`:
+  `{"file_name": "tiger.svg", "content": "<svg …>", "is_private": 0}`. Either way, use the `file_url` it returns.
 - **A photo is never a plain cover-fit rectangle**: give every one the same treatment (full-bleed with scrim, a
   brand-colour wash with `mix-blend-mode:multiply`, an offset colour panel behind, an extreme crop), `object-fit:cover`,
   explicit size or `aspect-ratio`, and real alt text. The hero's picture runs edge to edge or bleeds off its section.
