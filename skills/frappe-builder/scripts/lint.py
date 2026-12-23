@@ -122,7 +122,8 @@ class Palette:
 
 	def read(self, text: str, where: str):
 		self.uses_tokens = self.uses_tokens or "var(--" in text
-		for colour in map(normal_hex, HEX.findall(text)):
+		for found in HEX.findall(text):
+			colour = normal_hex(found)
 			self.hard_coded.add(colour)
 			if colour in self.token_of:
 				self.held.setdefault(colour, []).append(where)
