@@ -6,6 +6,7 @@ from frappe.tests import IntegrationTestCase
 from builder.ai import api
 from builder.ai.screen import MAX_SCREEN_CONTEXT_CHARS, SCREEN_KEY, get_shared_screen, share_screen
 from builder.ai.session import AISession, page_home
+from builder.ai.test_turns import TurnsTestCase
 from builder.builder.tests.plugin_fixtures import make_installation
 from builder.utils import Block
 
@@ -55,7 +56,7 @@ class TestLazySessions(IntegrationTestCase):
 		self.assertEqual([(m["role"], m["content"]) for m in messages], [("user", "make it blue")])
 
 
-class TestGlobalChats(IntegrationTestCase):
+class TestGlobalChats(TurnsTestCase):
 	"""A chat has no home: it goes on from wherever the user is, and each turn runs at the home
 	the user sent it from: a page, the dashboard, or a plugin's home."""
 

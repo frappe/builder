@@ -8,12 +8,14 @@ import {
 	withCredits,
 	type BobContext,
 } from "@/components/ai/commands/shared";
+import { type SiteAllowance, formatCredits } from "@/components/ai/credits";
 import type { AISetupState } from "@/components/ai/types";
 import { aiModels, aiProviders, reloadAIRegistry } from "@/data/aiModels";
 import type { BuilderAIModel, BuilderAIProvider } from "@/types/doctypes";
 import { call, toast } from "frappe-ui";
 
 export function providersLevel(ctx: BobContext): MenuLevel {
+	let allowance: SiteAllowance | null = null;
 	return {
 		title: "Providers",
 		items: withCredits(
@@ -22,15 +24,22 @@ export function providersLevel(ctx: BobContext): MenuLevel {
 				// picks up what the gateways added or retired since the picker last asked
 				await call("builder.ai.api.sync_ai_models").catch(() => null);
 				await reloadAIRegistry();
+				allowance = await loadAllowance();
 				return aiProviders.data || [];
 			},
-			(providers) => providers.filter((p) => p.api_base).map((p) => p.name),
+			// the provider that comes with the site keeps its gateway's address on the server
+			(providers) => providers.filter((p) => p.api_base || p.from_site_config).map((p) => p.name),
 			(providers, credits) => [
 				...providers.map((p): MenuItem => ({
 					key: p.name,
 					label: p.provider_name,
 					description: p.enabled
-						? [modelCount(p.name), creditsLabel(credits[p.name])].filter(Boolean).join(" · ")
+						? (p.from_site_config
+								? ["Included with this site", allowanceLabel(allowance) || modelCount(p.name)]
+								: [modelCount(p.name), creditsLabel(credits[p.name])]
+							)
+								.filter(Boolean)
+								.join(" · ")
 						: "Off",
 					group: "Connected",
 					submenu: true,
@@ -49,11 +58,16 @@ export function providersLevel(ctx: BobContext): MenuLevel {
 }
 
 export function providerLevel(ctx: BobContext, name: string): MenuLevel {
+	const included = !!providerDoc(name)?.from_site_config;
 	return {
 		title: name,
+		// the server refuses to change it too: this only keeps the menu from offering what can't be done
+		note: included
+			? "Comes with this site, so it stays on and can't be removed. You can connect providers of your own alongside it."
+			: undefined,
 		items: async () => {
 			await reloadAIRegistry();
-			return [
+			const models: MenuItem[] = [
 				// a model discovery retired is gone, not switched off: only the ones someone chose stay listed
 				...modelsOf(name)
 					.filter((m) => m.enabled || !m.discovered)
@@ -81,6 +95,10 @@ export function providerLevel(ctx: BobContext, name: string): MenuLevel {
 					icon: "lucide-refresh-cw",
 					run: () => refreshModels(ctx, name),
 				},
+			];
+			if (included) return [...models, await allowanceItem()].filter((item): item is MenuItem => !!item);
+			return [
+				...models,
 				{
 					key: "enabled",
 					label: "Use this provider",
@@ -102,6 +120,34 @@ export function providerLevel(ctx: BobContext, name: string): MenuLevel {
 				},
 			];
 		},
+	};
+}
+
+/** How much of today's AI allowance a site has left, when its host meters the AI that comes with it. */
+async function loadAllowance(): Promise<SiteAllowance | null> {
+	return api<SiteAllowance | null>("builder.ai.api.get_site_ai_allowance").catch(() => null);
+}
+
+/** In credits where the host counts them, else as a share of the day. */
+function allowanceLeft({ credits, percent_left }: SiteAllowance, withTotal = false): string {
+	if (!credits) return `${percent_left}% left`;
+	const total = withTotal ? ` of ${formatCredits(credits.total)}` : "";
+	return `${formatCredits(credits.left)}${total} credits left`;
+}
+
+function allowanceLabel(allowance: SiteAllowance | null): string | undefined {
+	return allowance ? `${allowanceLeft(allowance)} today` : undefined;
+}
+
+async function allowanceItem(): Promise<MenuItem | null> {
+	const allowance = await loadAllowance();
+	if (!allowance) return null;
+	return {
+		key: "allowance",
+		label: allowance.credits ? "Today's credits" : "Today's allowance",
+		description: `${allowanceLeft(allowance, true)} · renews at midnight UTC, ${allowance.resets_in}`,
+		icon: "lucide-gauge",
+		run: () => "stay",
 	};
 }
 

@@ -1,21 +1,34 @@
 import type { AIProvider } from "@/components/ai/types";
 
 /** Each model's name as the composer and model menu show it, by model. The provider heads its group, so a
- * first word every model of a provider shares (all of Anthropic's start "Claude") is dropped. */
+ * first word that two or more of its models share (Anthropic's all start "Claude") is dropped from those
+ * models. A group can mix labs (the Frappe provider serves Claude and GPT), so the rest keep their names. */
 export function shortModelLabels(groups: AIProvider[]): Map<string, string> {
 	const labels = new Map<string, string>();
 	for (const { models } of groups) {
-		const shared = sharedFirstWord(models.map((m) => m.label));
+		const shared = sharedFirstWords(models.map((m) => m.label));
 		for (const model of models) {
-			labels.set(model.name, shared ? model.label.trim().slice(shared.length).trimStart() : model.label);
+			const first = firstWord(model.label);
+			labels.set(
+				model.name,
+				shared.has(first) ? model.label.trim().slice(first.length).trimStart() : model.label,
+			);
 		}
 	}
 	return labels;
 }
 
-/** The first word of every label, when there are two or more and each has more words after it. */
-function sharedFirstWord(labels: string[]): string {
-	const words = labels.map((label) => label.trim().split(/\s+/));
-	const first = words[0]?.[0] ?? "";
-	return labels.length > 1 && words.every((w) => w.length > 1 && w[0] === first) ? first : "";
+/** First words that two or more labels start with, each of them followed by more words. */
+function sharedFirstWords(labels: string[]): Set<string> {
+	const counts = new Map<string, number>();
+	for (const label of labels) {
+		const words = label.trim().split(/\s+/);
+		if (words.length > 1) counts.set(words[0], (counts.get(words[0]) ?? 0) + 1);
+	}
+	return new Set([...counts].filter(([, n]) => n > 1).map(([word]) => word));
+}
+
+function firstWord(label: string): string {
+	const words = label.trim().split(/\s+/);
+	return words.length > 1 ? words[0] : "";
 }

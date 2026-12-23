@@ -233,7 +233,9 @@ class PageWorkspace(AgentWorkspace):
 		for page in self.pages.values():
 			page.close()
 		if self.is_complete and self.next_builds and not self.page_changes:
-			queue_page_build(turn.session_id, self.next_builds, turn.user)
+			# the next build takes over this turn's slot, so a busy site can't break the chain
+			if queue_page_build(turn.session_id, self.next_builds, turn.user, turn.turn_ticket):
+				turn.turn_ticket = None
 
 	def ensure_revert_snapshot(self) -> None:
 		self.page.ensure_revert_snapshot()
@@ -274,8 +276,9 @@ class PageWorkspace(AgentWorkspace):
 		self.is_complete = True
 		if self.build_page:
 			metadata["buildPage"] = {**self.build_page, "built": bool(self.applied_operations)}
-		if where := self.publish_finished_edits(turn):
-			metadata["autoPublished"] = where
+		if published := self.publish_finished_edits(turn):
+			metadata["autoPublished"] = next(reversed(published.values()))
+			metadata["autoPublishedPages"] = list(published)
 		if self.publish_failures:
 			text = "\n\n".join([text, *self.publish_failures]).strip()
 		if self.page_changes:
@@ -292,7 +295,7 @@ class PageWorkspace(AgentWorkspace):
 		changes = describe_changes(self.applied_operations) if self.applied_operations else ""
 		return text or changes, metadata, None
 
-	def publish_finished_edits(self, turn: "AgentRunner") -> str | None:
+	def publish_finished_edits(self, turn: "AgentRunner") -> dict[str, str]:
 		"""With the user's auto-publish on, a finished turn puts each page it changed where it is
 		served, live or staging. A turn cut short stays a draft until one finishes."""
 		from builder.ai import auto_publish
@@ -301,14 +304,15 @@ class PageWorkspace(AgentWorkspace):
 
 		changed = [page for page in self.pages.values() if page.is_changed]
 		if not changed or turn.stop_reason in UNFINISHED_NOTES or not auto_publish.is_on(turn.user):
-			return None
-		published = None
+			return {}
+		published = {}
 		for page in changed:
 			where, error = auto_publish.try_publish(page.page_id)
 			if error:
 				name = f"'{page_row(page.page_id)['title']}' is" if len(changed) > 1 else "It's"
 				self.publish_failures.append(f"{name} saved as a draft: publishing it failed ({error}).")
-			published = where or published
+			if where:
+				published[page.page_id] = where
 		if published:
 			emit_refetch(turn.tool_context, "page")
 		return published

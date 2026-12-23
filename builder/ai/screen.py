@@ -33,10 +33,10 @@ class ScreenContext:
 		self.values = values or {}
 
 	@classmethod
-	def from_dict(cls, data: dict) -> "ScreenContext":
-		if not isinstance(data, dict) or not data.get("home"):
+	def from_dict(cls, data: dict, home: str | None = None) -> "ScreenContext":
+		if not isinstance(data, dict) or not (screen_home := data.get("home") or home):
 			frappe.throw(_("The screen context has no home."))
-		return cls(data["home"], {key: value for key, value in data.items() if key != "home"})
+		return cls(screen_home, {key: value for key, value in data.items() if key != "home"})
 
 	def as_dict(self) -> dict:
 		return {"home": self.home, **self.values}
@@ -88,10 +88,13 @@ class ScreenContext:
 
 
 @frappe.whitelist(methods=["POST"])
-def share_screen(screen_context: dict | str) -> None:
-	ScreenContext.from_dict(frappe.parse_json(screen_context)).save()
+def share_screen(screen_context: dict | str | None = None, home: str | None = None) -> None:
+	ScreenContext.from_dict(frappe.parse_json(screen_context) or {}, home=home).save()
 
 
 def get_shared_screen() -> dict | None:
 	"""The screen the user's tab sent last: screen_context, and the time it came (at)."""
-	return frappe.cache.get_value(SCREEN_KEY.format(user=frappe.session.user))
+	shared = frappe.cache.get_value(SCREEN_KEY.format(user=frappe.session.user))
+	if shared and (home := shared.get("home")):
+		return {"screen_context": {"home": home, **shared["screen_context"]}, "at": shared["at"]}
+	return shared

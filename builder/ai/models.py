@@ -13,6 +13,7 @@ offline fallback, and the only source for every other provider.
 """
 
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import frappe
@@ -74,6 +75,7 @@ def load_models() -> list[dict]:
 					"route_prefix",
 					"litellm_provider",
 					"api_base",
+					"from_site_config",
 				],
 				order_by="creation asc",
 			)
@@ -112,11 +114,40 @@ def load_models() -> list[dict]:
 				"route_prefix": provider.route_prefix,
 				"litellm_provider": provider.litellm_provider,
 				"api_base": provider.api_base or None,
+				"from_site_config": bool(provider.from_site_config),
 				"max_tokens": row.max_tokens or DEFAULT_CONTEXT_WINDOW,
 				"vision": bool(row.supports_vision),
 			}
 		)
 	return models or [dict(FALLBACK_MODEL)]
+
+
+def route_site_config_models(models: list[dict]) -> list[dict]:
+	"""Point each of the Frappe provider's models at the API of the site config key it is called with (a
+	gateway, Anthropic's own or OpenAI's own: SiteAIKeys.for_model), whatever its row says. The row is only
+	a record: one edited by hand, or by a script that skips validation, must never send a site key to another
+	address or another kind of API. With no key in site config the provider is off, so its models go too."""
+	if not any(m.get("from_site_config") for m in models):
+		return models
+	from builder.ai.site_key import site_entries
+
+	keys = site_entries()
+	routed = []
+	for m in models:
+		if m.get("from_site_config"):
+			entry = keys.for_model(model_id_of(m))
+			if not entry:
+				continue
+			m = {**m, "api_base": entry.api_base, "litellm_provider": entry.litellm_provider}
+		routed.append(m)
+	return routed
+
+
+def model_id_of(m: dict) -> str:
+	"""A model's id at its provider: its name without the provider's route prefix."""
+	prefix = m.get("route_prefix") or ""
+	name = m.get("name") or ""
+	return name[len(prefix) + 1 :] if prefix and name.startswith(f"{prefix}/") else name
 
 
 def lookup_metadata(qualified_name: str, model_id: str) -> dict:
@@ -149,12 +180,17 @@ def lookup_metadata(qualified_name: str, model_id: str) -> dict:
 
 
 LISTING_TTL = 5 * 60
+# The site config key is the host's: someone asking for the latest models sends it to the gateway at
+# most this often, however often they ask.
+SITE_KEY_LISTING_INTERVAL = 60
+SITE_KEY_LISTING_KEY = "builder_ai_site_key_listing"
 # Embeddings and rerankers answer /models too, and fail as chat models.
 NON_CHAT_MARKERS = ("embed", "embedding", "rerank", "reranker", "whisper", "tts", "moderation")
 
 
 class GatewayListing:
-	"""The models a gateway with its own api_base serves right now, per its /models.
+	"""The models a gateway with its own api_base serves right now, per its /models; and the models the
+	site config keys may call, each key's from its own API's listing (a gateway's, Anthropic's or OpenAI's).
 
 	Gateways add and retire models without telling anyone, so newly listed models
 	get rows as they appear, and the cached listing lets the picker hide a model
@@ -167,9 +203,7 @@ class GatewayListing:
 	def refresh_in_background(cls) -> None:
 		"""Queue a sync when any gateway's listing is stale. A slow gateway never holds up the
 		picker this way: it shows what is stored, and what changed on its next load."""
-		names = frappe.get_all(
-			"Builder AI Provider", filters={"enabled": 1, "api_base": ["is", "set"]}, pluck="name"
-		)
+		names = cls.provider_names()
 		if any(frappe.cache.get_value(cls.cache_key(name)) is None for name in names):
 			frappe.enqueue(
 				sync_stale_gateways,
@@ -181,23 +215,37 @@ class GatewayListing:
 
 	@classmethod
 	def sync_all(cls, force: bool = False) -> None:
-		"""Sync every enabled gateway whose listing is stale (or all, when forced)."""
-		names = frappe.get_all(
-			"Builder AI Provider", filters={"enabled": 1, "api_base": ["is", "set"]}, pluck="name"
-		)
-		listings = [cls(frappe.get_doc("Builder AI Provider", name)) for name in names]
-		stale = [listing for listing in listings if force or not listing.is_fresh()]
-		if not stale:
+		"""Sync every enabled gateway whose listing is stale (or all that may be asked, when forced)."""
+		listings = [cls(frappe.get_doc("Builder AI Provider", name)) for name in cls.provider_names()]
+		stale = [listing for listing in listings if not listing.is_fresh() or (force and listing.may_ask())]
+		jobs = [(listing, key, request) for listing in stale for key, request in listing.requests()]
+		if not jobs:
 			return
 		# side by side, so one unreachable gateway can't stall the picker for the rest
-		with ThreadPoolExecutor(max_workers=len(stale)) as pool:
-			outcomes = list(pool.map(fetch_listing, [listing.request() for listing in stale]))
-		for listing, outcome in zip(stale, outcomes, strict=True):
-			if isinstance(outcome, Exception):
-				logger.warning(f"model listing failed for {listing.provider.name}: {outcome}")
-				listing.remember(None)
-			else:
-				listing.apply(outcome)
+		with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+			outcomes = list(pool.map(fetch_listing, [request for _, _, request in jobs]))
+		for listing in stale:
+			mine = [
+				(key, outcome)
+				for (owner, key, _), outcome in zip(jobs, outcomes, strict=True)
+				if owner is listing
+			]
+			try:
+				listing.apply_outcomes(mine)
+			except Exception as e:
+				from builder.ai.site_key import redact
+
+				logger.warning(f"model listing failed for {listing.provider.name}: {redact(str(e))}")
+
+	@staticmethod
+	def provider_names() -> list[str]:
+		"""Enabled providers that list their models at a gateway: their own api_base, or site config's."""
+		return frappe.get_all(
+			"Builder AI Provider",
+			filters={"enabled": 1},
+			or_filters={"api_base": ["is", "set"], "from_site_config": 1},
+			pluck="name",
+		)
 
 	@classmethod
 	def served_ids(cls, provider_name: str) -> set[str] | None:
@@ -213,20 +261,113 @@ class GatewayListing:
 	def is_fresh(self) -> bool:
 		return frappe.cache.get_value(self.cache_key(self.provider.name)) is not None
 
+	def refresh(self) -> dict:
+		"""sync(), for someone asking for the latest. Within SITE_KEY_LISTING_INTERVAL of the last time
+		the site config key listed its gateway, what that listing found stands."""
+		if not self.may_ask():
+			return {"added": [], "skipped": [], "found": len(self.served_ids(self.provider.name) or [])}
+		return self.sync()
+
+	def may_ask(self) -> bool:
+		if not self.provider.from_site_config:
+			return True
+		cache = frappe.cache
+		key = cache.make_key(SITE_KEY_LISTING_KEY)
+		return bool(cache.set(key, 1, nx=True, ex=SITE_KEY_LISTING_INTERVAL))
+
 	def sync(self) -> dict:
 		"""Add a row for every listed chat model that has none. Existing rows are
 		left alone, so a model someone switched off stays off."""
-		outcome = fetch_listing(self.request())
-		if isinstance(outcome, Exception):
-			self.remember(None)
-			raise outcome
-		return self.apply(outcome)
+		return self.apply_outcomes([(key, fetch_listing(request)) for key, request in self.requests()])
 
-	def apply(self, listed: list[str]) -> dict:
-		chat = [i for i in listed if not any(m in i.lower() for m in NON_CHAT_MARKERS)]
-		self.remember(chat)
-		added = [model_id for model_id in chat if self.add_row(model_id)]
-		return {"added": added, "skipped": sorted(set(listed) - set(chat)), "found": len(listed)}
+	def apply_outcomes(self, outcomes: list[tuple]) -> dict:
+		"""What each listing answered, as (the site config key it was for, or None; the entries or the
+		error). The Frappe provider lists once per site config key: one key that fails leaves the others'
+		models offered, and only all of them failing is an error."""
+		failed = [outcome for _, outcome in outcomes if isinstance(outcome, Exception)]
+		if self.provider.from_site_config:
+			from builder.ai.presets import LISTED_KEYS_KEY
+
+			# what was asked, answered or not, so a key that is down is retried in the background, not on
+			# every sync (presets.sync_site_provider)
+			asked = ",".join(key.provider for key, _ in outcomes if key)
+			if frappe.db.get_default(LISTED_KEYS_KEY) != asked:
+				frappe.db.set_default(LISTED_KEYS_KEY, asked)
+		if failed and len(failed) == len(outcomes):
+			from builder.ai.site_key import scrub_exception
+
+			self.remember(None)
+			# the error, and the traceback a member may be shown, name the gateway
+			raise scrub_exception(failed[0])
+		for key, outcome in outcomes:
+			if isinstance(outcome, Exception):
+				from builder.ai.site_key import redact
+
+				name = key.provider if key else self.provider.name
+				logger.warning(f"model listing failed for {name}: {redact(str(outcome))}")
+		return self.apply_listed(
+			[(key, outcome) for key, outcome in outcomes if not isinstance(outcome, Exception)],
+			complete=not failed,
+		)
+
+	def apply(self, listed: list) -> dict:
+		"""`listed` is what /models answered: entries with an id, or bare ids."""
+		return self.apply_listed([(self.site_key(), listed)])
+
+	def apply_listed(self, listings: list[tuple], complete: bool = True) -> dict:
+		"""Rows for what the listings offer, in listing order. `complete` is False when a listing failed:
+		then what is served stays unknown rather than missing that listing's models."""
+		chosen, all_ids, found = [], set(), 0
+		for key, listed in listings:
+			entries = [entry if isinstance(entry, dict) else {"id": entry} for entry in listed]
+			chosen += [e for e in self.offered(entries, key) if e["id"] not in {c["id"] for c in chosen}]
+			all_ids |= {entry["id"] for entry in entries}
+			found += len(entries)
+		ids = [entry["id"] for entry in chosen]
+		self.remember(ids if complete else None)
+		added = [entry["id"] for rank, entry in enumerate(chosen, start=1) if self.add_row(entry, rank)]
+		if self.provider.from_site_config:
+			from builder.ai.presets import adopt_default_model
+
+			adopt_default_model(self.provider, ids)
+		return {"added": added, "skipped": sorted(all_ids - set(ids)), "found": found}
+
+	def offered(self, entries: list[dict], key=None) -> list[dict]:
+		"""The listed models worth a row: those a key names in its `models`, in that order; else an
+		Anthropic site key's current models, an OpenAI site key's that Builder's frontier policy admits,
+		or every chat model a gateway lists."""
+		if key and key.is_openai:
+			# OpenAI's listing names no model for people: "gpt-6.1-sol" is shown as "GPT-6.1 Sol"
+			entries = [{"display_name": openai_label(e["id"]), **e} for e in entries]
+		if key and key.models:
+			by_id = {e["id"].lower(): e for e in entries}
+			return [by_id[m] for m in key.models if m in by_id]
+		if key and key.is_anthropic:
+			from builder.ai.presets import match_model, preferred_model
+
+			keep = match_model(preferred_model(), [e["id"] for e in entries])
+			return current_claude_models(entries, keep)
+		chat = [e for e in entries if not any(m in e["id"].lower() for m in NON_CHAT_MARKERS)]
+		if key and key.is_openai:
+			return current_openai_models(chat)
+		return chat
+
+	def site_key(self):
+		"""The primary site config key, when this lists for the site config keys."""
+		if not self.provider.from_site_config:
+			return None
+		from builder.ai.site_key import site_entry
+
+		return site_entry()
+
+	def requests(self) -> list[tuple]:
+		"""Each listing to ask, as (the site config key it is for, or None; its URL and headers): one per site
+		config key for the Frappe provider, else the provider's own."""
+		if self.provider.from_site_config:
+			from builder.ai.site_key import site_entries
+
+			return [(key, key.listing_request()) for key in site_entries().entries]
+		return [(None, self.request())]
 
 	def credits(self) -> dict | None:
 		"""The balance the gateway reports at its credits_url, or None when it reports none."""
@@ -234,9 +375,16 @@ class GatewayListing:
 		return fetch_credits(self.provider.credits_url, headers)
 
 	def request(self) -> tuple[str, dict]:
-		base = self.provider.api_base.rstrip("/")
+		if self.provider.from_site_config:
+			# the API the primary site config key names and its own way of listing, whatever the row says;
+			# requests() asks every key's
+			entry = self.site_key()
+			return entry.listing_request() if entry else ("", {})
+		base = (self.provider.base_url() or "").rstrip("/")
 		# Never the Builder Settings key: that belongs to OpenRouter, not this api_base.
 		key = self.provider.resolved_key()
+		if not base:
+			return "", {}
 		if self.provider.litellm_provider == "anthropic":
 			# litellm treats an Anthropic api_base as the host root and appends /v1/messages
 			return f"{base}/v1/models", {"x-api-key": key or "", "anthropic-version": "2023-06-01"}
@@ -245,9 +393,18 @@ class GatewayListing:
 	def remember(self, ids: list[str] | None) -> None:
 		frappe.cache.set_value(self.cache_key(self.provider.name), {"ids": ids}, expires_in_sec=LISTING_TTL)
 
-	def add_row(self, model_id: str) -> bool:
-		if frappe.db.exists("Builder AI Model", f"{self.provider.route_prefix}/{model_id}"):
+	def add_row(self, entry: dict, rank: int | None = None) -> bool:
+		"""A row for a listed model that has none. What the listing says about it (Anthropic's names its
+		display name, context window and image input) fills the row; litellm's model map the rest."""
+		model_id = entry["id"]
+		name = f"{self.provider.route_prefix}/{model_id}"
+		if frappe.db.exists("Builder AI Model", name):
+			# where it sits in the picker follows the listing; whether it is on stays the site's
+			if rank and frappe.db.get_value("Builder AI Model", name, "frontier_rank") != rank:
+				frappe.db.set_value("Builder AI Model", name, "frontier_rank", rank, update_modified=False)
+				ModelRegistry.clear_cache()
 			return False
+		capabilities = entry.get("capabilities") or {}
 		try:
 			frappe.get_doc(
 				{
@@ -255,7 +412,10 @@ class GatewayListing:
 					"provider": self.provider.name,
 					"model_id": model_id,
 					# the provider heads its group in the picker, so a vendor prefix is noise
-					"label": model_id.rsplit("/", 1)[-1],
+					"label": entry.get("display_name") or model_id.rsplit("/", 1)[-1],
+					"max_tokens": entry.get("max_input_tokens") or None,
+					"supports_vision": int(supported(capabilities, "image_input")),
+					"frontier_rank": rank,
 					"enabled": 1,
 				}
 			).insert(ignore_permissions=True)
@@ -268,16 +428,106 @@ def sync_stale_gateways() -> None:
 	GatewayListing.sync_all()
 
 
-def fetch_listing(request: tuple[str, dict]) -> list[str] | Exception:
-	"""Model ids at a /models endpoint. Plain HTTP and no frappe calls, so it is safe in a
-	worker thread; it returns the error rather than raising, so one failure can't sink a batch."""
+def fetch_listing(request: tuple[str, dict]) -> list[dict] | Exception:
+	"""The models a /models endpoint lists, each as it describes it (at least an id). Plain HTTP and no
+	frappe calls, so it is safe in a worker thread; it returns the error rather than raising, so one
+	failure can't sink a batch."""
 	url, headers = request
 	try:
 		response = requests.get(url, headers=headers, timeout=FETCH_TIMEOUT)
 		response.raise_for_status()
-		return [entry["id"] for entry in response.json().get("data") or [] if (entry or {}).get("id")]
+		return [entry for entry in response.json().get("data") or [] if (entry or {}).get("id")]
 	except Exception as e:
 		return e
+
+
+def current_claude_models(entries: list[dict], keep: str | None = None) -> list[dict]:
+	"""What an Anthropic key offers of what it lists: the newest model of each line (Opus, Sonnet,
+	Fable...) that Builder's frontier policy admits (builder/ai/frontier.json: it takes images, has the
+	context, and is no tier the policy leaves out, such as Haiku), never a deprecated or retiring one.
+	`keep`, the model the host wants as the default, is offered whenever the key lists it. Best first:
+	`keep`, then the newest."""
+	from builder.ai.discovery import load_policy, qualifies
+
+	policy = load_policy()
+	newest: dict[str, dict] = {}
+	for entry in sorted(entries, key=lambda e: e.get("created_at") or "", reverse=True):
+		described = describe_claude(entry)
+		if described["deprecated"] or not qualifies(described, policy):
+			continue
+		newest.setdefault(entry.get("line") or claude_line(entry["id"]), entry)
+	chosen = list(newest.values())
+	if keep and keep not in {e["id"] for e in chosen}:
+		chosen += [e for e in entries if e["id"] == keep]
+	chosen.sort(key=lambda e: e.get("created_at") or "", reverse=True)
+	return sorted(chosen, key=lambda e: e["id"] != keep)
+
+
+def current_openai_models(entries: list[dict]) -> list[dict]:
+	"""What an OpenAI site key with no `models` offers of what it lists: the models Builder's frontier policy
+	admits (builder/ai/frontier.json: tools, image input, the context, no excluded tier), as litellm's model
+	map describes them; one it does not know is left out. Newest first. A host that wants a few names them in
+	the key's `models` instead."""
+	from builder.ai.discovery import load_policy, qualifies
+
+	policy = load_policy()
+	chosen = [entry for entry in entries if qualifies(describe_openai(entry), policy)]
+	return sorted(chosen, key=lambda e: e.get("created") or 0, reverse=True)
+
+
+def openai_label(model_id: str) -> str:
+	"""An OpenAI model's name as people write it: gpt-6.1-sol is GPT-6.1 Sol. An id of another shape (o3)
+	stays as it is."""
+	found = re.match(r"^gpt-(\d[\d.]*)((?:-[a-z0-9]+)*)$", model_id.lower())
+	if not found:
+		return model_id
+	words = " ".join(word.capitalize() for word in found.group(2).split("-") if word)
+	return f"GPT-{found.group(1)} {words}".strip()
+
+
+def describe_openai(entry: dict) -> dict:
+	"""An OpenAI /v1/models entry in the terms discovery's policy judges by, from litellm's model map."""
+	try:
+		import litellm
+
+		info = litellm.model_cost.get(entry["id"]) or {}
+	except Exception:
+		info = {}
+	return {
+		"id": entry["id"],
+		"tools": bool(info.get("supports_function_calling")),
+		"input": ["text", "image"] if info.get("supports_vision") else ["text"],
+		"output": ["text"],
+		"context": info.get("max_input_tokens") or 0,
+		"deprecated": False,
+	}
+
+
+def describe_claude(entry: dict) -> dict:
+	"""An Anthropic /v1/models entry in the terms discovery's policy judges by."""
+	capabilities = entry.get("capabilities") or {}
+	return {
+		"id": entry["id"],
+		"tools": True,  # every Claude model calls tools
+		"input": ["text", "image"] if supported(capabilities, "image_input") else ["text"],
+		"output": ["text"],
+		"context": entry.get("max_input_tokens") or 0,
+		"deprecated": bool(
+			entry.get("deprecated_at")
+			or entry.get("retires_at")
+			or entry.get("lifecycle") not in (None, "active")
+		),
+	}
+
+
+def claude_line(model_id: str) -> str:
+	"""claude-opus-4-5-20251101 -> claude-opus, for a listing that names no line."""
+	return re.sub(r"-\d.*$", "", model_id)
+
+
+def supported(capabilities: dict, name: str) -> bool:
+	found = capabilities.get(name)
+	return bool(found.get("supported") if isinstance(found, dict) else found)
 
 
 def fetch_credits(url: str, headers: dict) -> dict | None:
@@ -315,7 +565,7 @@ class ModelRegistry:
 			logger.warning(f"OpenRouter catalog fetch failed, using stored values: {e}")
 		return [
 			{**m, **{k: v for k, v in (live.get(m["name"]) or {}).items() if v is not None}}
-			for m in load_models()
+			for m in route_site_config_models(load_models())
 		]
 
 	@classmethod
@@ -331,6 +581,7 @@ class ModelRegistry:
 
 		fallback = bool(settings_api_key())
 		default = get_configured_default()
+		rates = CreditRates()
 		grouped: dict[str, list] = {}
 		for m in cls.catalog():
 			if not cls.still_served(m):
@@ -338,7 +589,12 @@ class ModelRegistry:
 			if not (m.get("api_base") or provider_api_key(m) or (fallback and uses_settings_key(m))):
 				continue
 			grouped.setdefault(m["provider"], []).append(
-				{**m, "ready": True, "default": m["name"] == default}
+				{
+					**public_model(m),
+					"ready": True,
+					"default": m["name"] == default,
+					"credit_rate": rates.of(m),
+				}
 			)
 		return [{"provider": provider, "models": models} for provider, models in grouped.items()]
 
@@ -397,6 +653,38 @@ class ModelRegistry:
 	@classmethod
 	def is_known_model(cls, model: str) -> bool:
 		return cls.find(model) is not None
+
+
+class CreditRates:
+	"""What a token of each model paid with a site config key costs in the host's terms (site_key.credit_rate),
+	for the picker. Models on a member's own key cost the host nothing: None. The host's allowance is asked
+	for once, and only when a site config model needs a rate."""
+
+	def __init__(self):
+		self.meter = None
+		self.asked = False
+
+	def of(self, m: dict) -> float | None:
+		if not m.get("from_site_config"):
+			return None
+		from builder.ai.llm import litellm_model
+		from builder.ai.site_key import allowance, credit_rate
+
+		if not self.asked:
+			self.meter, self.asked = allowance(), True
+		if not self.meter:
+			return None
+		overrides = {"api_base": m["api_base"]} if m.get("api_base") else {}
+		return credit_rate(
+			litellm_model(m.get("litellm_provider") or "", model_id_of(m), overrides), self.meter
+		)
+
+
+def public_model(m: dict) -> dict:
+	"""A model as the browser sees it. Where it is called and how stay on the server: the site config
+	gateway's address is the host's, not the site's. `gateway` says it may report credits."""
+	public = {k: v for k, v in m.items() if k not in ("api_base", "litellm_provider")}
+	return {**public, "gateway": bool(m.get("api_base"))}
 
 
 def get_configured_default() -> str | None:

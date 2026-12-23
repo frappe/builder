@@ -194,8 +194,9 @@ class TestTurnTransactions(IntegrationTestCase):
 			frappe.db.connect()
 
 		self.assertEqual(self.error_events(), [False])
+		# each line goes on with its traceback, with the site key taken out (redacted_traceback)
 		self.assertEqual(
-			self.logged[1:],
+			[line.split(":")[0] for line in self.logged[1:]],
 			[
 				"Rollback failed",
 				"Could not write the Error Log",

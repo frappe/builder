@@ -20,10 +20,8 @@ import frappe
 
 # TTLs sit just above each holder's job timeout so a dead worker's lock expires
 # on its own. A chat turn passes its own (llm.Effort.lock_ttl); these are the
-# defaults for a holder without one. Task locks are a fan-out sub-agent's
-# (timeout 780s).
+# defaults for a holder without one.
 PAGE_LOCK_TTL = 660
-TASK_LOCK_TTL = 840
 SESSION_LOCK_TTL = 660
 
 RELEASE_IF_TOKEN_MATCHES = """
@@ -34,11 +32,6 @@ return 0
 
 def page_key(page_id: str) -> str:
 	return f"builder_ai_page_lock:{page_id}"
-
-
-def task_key(task_id: str) -> str:
-	"""Lock for a page-less fan-out task (page-backed tasks use page_key instead)."""
-	return f"builder_ai_task_lock:{task_id}"
 
 
 def session_key(session_id: str) -> str:

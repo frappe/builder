@@ -10,18 +10,21 @@ the approval.
 """
 
 import re
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import frappe
 
+from builder.ai import locks
 from builder.ai.agent import pending
-from builder.ai.agent.page_changes import page_row
+from builder.ai.agent.page_changes import APPLY_LOCK_TTL, page_row
 from builder.ai.agent.pending import PendingAction
 from builder.ai.agent.registry import Tool
 from builder.ai.agent.tools.query import resolve_page_reference
 from builder.ai.public_files import publish_attachments
 from builder.ai.stock_look import unseen_creams
+from builder.utils import refuse_unsafe_write
 
 if TYPE_CHECKING:
 	from builder.ai.agent.registry import ToolContext
@@ -58,6 +61,7 @@ def set_page_settings(ctx: "ToolContext", args: dict) -> str:
 	if not updates:
 		return "No recognised settings to update."
 	if page_id != ctx.workspace.page_id:
+		refuse_unsafe_write("Builder Page", page_id, updates)
 		return hold_page_fields(ctx, page_id, updates)
 	note = save_page_settings(page_id, updates)
 	emit_refetch(ctx, "page")
@@ -98,6 +102,9 @@ def save_page_settings(page_id: str, updates: dict) -> str:
 		doc.update(updates)
 		doc.save()
 		return dynamic_route_note(doc)
+	# set_value skips validate, so the hosting app is asked first (head/body HTML and the canonical URL
+	# are rendered as Jinja)
+	refuse_unsafe_write("Builder Page", page_id, updates)
 	frappe.db.set_value("Builder Page", page_id, updates)
 	return ""
 
@@ -215,13 +222,16 @@ def request_set_home_page(ctx: "ToolContext", args: dict) -> PendingAction:
 def publish_pages(ctx: "ToolContext", args: dict) -> str:
 	staged = getattr(ctx.workspace, "page_changes", None)
 	held = {edit.page["page_id"] for edit in staged.staged()} if staged else set()
-	results = [publish_one(ref, held) for ref in args.get("pages") or [ctx.workspace.page_id or ""]]
+	own_locks = {page.lock[0] for page in ctx.workspace.pages.values() if page.lock}
+	results = [
+		publish_one(ref, held, own_locks) for ref in args.get("pages") or [ctx.workspace.page_id or ""]
+	]
 	if any(page_id == ctx.workspace.page_id for page_id, _ in results):
 		emit_refetch(ctx, "page")
 	return "\n".join(line for _, line in results)
 
 
-def publish_one(ref: str, held: set[str]) -> tuple[str | None, str]:
+def publish_one(ref: str, held: set[str], own_locks: set[str]) -> tuple[str | None, str]:
 	"""Publish one page as the editor's Publish button does. Returns the page id when
 	it went live, and a result line for the model."""
 	page_id, why = resolve_page_reference(ref)
@@ -236,13 +246,31 @@ def publish_one(ref: str, held: set[str]) -> tuple[str | None, str]:
 			f"NOT PUBLISHED: {name} has changes waiting on the card at the end of this turn. "
 			"Tell the user to publish it once they apply them."
 		)
-	doc = frappe.get_doc("Builder Page", page_id)
-	if not doc.has_permission("write"):
-		return None, f"FAILED: this user can't publish {name}."
-	if doc.published and not doc.draft_blocks:
-		return None, f"ALREADY LIVE: {name} has no unpublished changes."
-	doc.publish()
+	with page_lock(page_id, own_locks) as locked:
+		if not locked:
+			return None, (
+				f"NOT PUBLISHED: {name} is being edited by another AI task right now. "
+				"Tell the user to publish it once that finishes."
+			)
+		doc = frappe.get_doc("Builder Page", page_id)
+		if not doc.has_permission("write"):
+			return None, f"FAILED: this user can't publish {name}."
+		if doc.published and not doc.draft_blocks:
+			return None, f"ALREADY LIVE: {name} has no unpublished changes."
+		doc.publish()
 	return page_id, f"Published {name}."
+
+
+@contextmanager
+def page_lock(page_id: str, own_locks: set[str]):
+	"""Yields whether this turn may put the page's draft live. Another chat's turn saves its draft
+	after every batch, so a page under its lock is half built; this turn's own lock covers its page."""
+	key = locks.page_key(page_id)
+	if key in own_locks:
+		yield True
+		return
+	with locks.guard(key, APPLY_LOCK_TTL) as token:
+		yield bool(token)
 
 
 def pages_sharing(ref: str, page_id: str) -> str:

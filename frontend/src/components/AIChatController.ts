@@ -10,11 +10,13 @@ import {
 } from "@/components/ai/realtime";
 import { type AffectedItems, type PageCanvas, ToolDispatcher } from "@/components/ai/toolDispatch";
 import { type Credits, creditsFor } from "@/components/ai/commands/shared";
+import { ChatCredits } from "@/components/ai/chatCredits";
+import type { CreditsEvent } from "@/components/ai/credits";
 import { shortModelLabels } from "@/components/ai/modelLabel";
-import { ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
+import { type AttachedImage, ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
 import type { BuildPage } from "@/components/ai/pageChanges";
-import type { AILiveTurn, AIProvider, AITurnStep, ChatMessage } from "@/components/ai/types";
+import type { AILiveTurn, AIProvider, AITurnRequest, AITurnStep, ChatMessage } from "@/components/ai/types";
 import { buildLocalMessage } from "@/components/ai/blockFields";
 import useBuilderStore from "@/stores/builderStore";
 import useCanvasStore from "@/stores/canvasStore";
@@ -23,7 +25,7 @@ import { confirm, getErrorMessage } from "@/utils/helpers";
 import { registerCustomFont } from "@/utils/fontManager";
 import { blockLabel, getScreenContext, screenHome } from "@/utils/sharedScreen";
 import { useBuilderToken } from "@/utils/useBuilderToken";
-import { useLocalStorage } from "@vueuse/core";
+import { until, useLocalStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
 import { computed, inject, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -54,6 +56,7 @@ export class AIChatController {
 	readonly sessionId = ref("");
 	readonly messages = ref<ChatMessage[]>([]);
 	readonly isLoadingSession = ref(false);
+	private readonly hasLoadedSession = ref(false);
 	// only the newest load may commit; older responses are stale
 	private loadSessionEpoch = 0;
 	// target of the newest in-flight load; refreshes follow it, not the current session
@@ -145,6 +148,8 @@ export class AIChatController {
 	// the CPU. The final generate_page op re-applies the authoritative tree, so this
 	// preview can render at a coarse cadence.
 	private static readonly STREAM_RENDER_MS = 200;
+	// a page, its chat and the model list load in a few seconds; past this the user has moved on
+	private static readonly REQUESTED_TURN_WAIT_MS = 60000;
 	private streamRenderTimer: ReturnType<typeof setTimeout> | null = null;
 	private lastStreamRenderAt = 0;
 
@@ -194,7 +199,7 @@ export class AIChatController {
 	readonly selectedGateway = computed(
 		() =>
 			this.availableModels.value.find((group) =>
-				group.models.some((m) => m.name === this.selectedModel.value && m.api_base),
+				group.models.some((m) => m.name === this.selectedModel.value && m.gateway),
 			)?.provider,
 	);
 	readonly credits = ref<Credits | null>(null);
@@ -203,6 +208,21 @@ export class AIChatController {
 		const found = provider ? (await creditsFor([provider]))[provider] : null;
 		if (provider === this.selectedGateway.value) this.credits.value = found;
 	};
+	/** The site's own credits, when its host counts them (frappe.page): the composer's ring. */
+	readonly siteCredits = new ChatCredits();
+	// only the AI that comes with the site is metered, so a site without it asks nothing
+	private readonly hasIncludedModels = computed(() =>
+		this.currentProviderModels.value.some((m) => m.from_site_config),
+	);
+	refreshSiteCredits = () => {
+		if (this.hasIncludedModels.value) this.siteCredits.refresh();
+	};
+	/** The picked model spends the site's credits and none are left today: the host would refuse the turn. */
+	readonly outOfCredits = computed(
+		() =>
+			this.siteCredits.spent.value &&
+			!!this.currentProviderModels.value.find((m) => m.name === this.selectedModel.value)?.from_site_config,
+	);
 	readonly isVisionModel = computed(
 		() => this.currentProviderModels.value.find((m) => m.name === this.selectedModel.value)?.vision ?? false,
 	);
@@ -223,7 +243,22 @@ export class AIChatController {
 			!this.attachments.reading.value &&
 			this.isEditingPage.value &&
 			!!this.selectedModel.value &&
-			!this.selectedModelUnusable.value,
+			!this.selectedModelUnusable.value &&
+			!this.outOfCredits.value,
+	);
+
+	/** A turn could start now on the open page as if typed in: the page and its chat have loaded,
+	 * and the picked model is on offer with a key behind it. */
+	private readonly canStartTurn = computed(
+		() =>
+			!this.isUnsavedPage.value &&
+			this.pageStore.activePage?.name === this.pageId.value &&
+			!this.pageStore.settingPage &&
+			this.hasLoadedSession.value &&
+			!this.isLoadingSession.value &&
+			!this.isSubmitting.value &&
+			this.isEditingPage.value &&
+			this.currentProviderModels.value.some((m) => m.name === this.selectedModel.value && m.ready !== false),
 	);
 
 	constructor() {
@@ -242,6 +277,12 @@ export class AIChatController {
 		watch(this.selectedGateway, this.refreshCredits, { immediate: true });
 		// a finished turn has spent some of the balance
 		watch(this.isSubmitting, (submitting) => submitting || this.refreshCredits());
+		watch(this.isSubmitting, (submitting) => {
+			if (submitting) return;
+			this.siteCredits.turnEnded();
+			this.refreshSiteCredits();
+		});
+		watch(this.hasIncludedModels, this.refreshSiteCredits);
 
 		// the chat stays as it is: only the canvas listens on the newly open page
 		watch(this.pageChannel, async (channel, oldChannel) => {
@@ -283,6 +324,7 @@ export class AIChatController {
 			onRefetch: this.onRefetch,
 			onNote: this.onNote,
 			onShowScreen: this.onShowScreen,
+			onCredits: this.onCredits,
 		};
 	}
 
@@ -377,6 +419,7 @@ export class AIChatController {
 			// a chat being opened starts at its latest; a refresh keeps the reader's place
 			const opened = session.session_id !== this.sessionId.value;
 			this.sessionId.value = session.session_id;
+			this.hasLoadedSession.value = true;
 			this.messages.value = (session.messages || []).map(
 				(m) => ({ ...m, role: m.role === "user" ? "user" : "assistant" }) as ChatMessage,
 			);
@@ -520,6 +563,12 @@ export class AIChatController {
 		const base = this.router.options.history.base;
 		if (data.path.startsWith(`${base}/`)) this.router.push(data.path.slice(base.length));
 		else window.location.assign(data.path);
+	};
+
+	/** What the turn's calls have used and hold. Any chat's event also carries the day's credits. */
+	onCredits = (data: CreditsEvent) => {
+		if (this.holdUntilSessionKnown(data, () => this.onCredits(data))) return;
+		this.siteCredits.onEvent(data, !this.isForeignSession(data));
 	};
 
 	/** Open a page from the chat. The chat goes on there. */
@@ -807,12 +856,33 @@ export class AIChatController {
 	/** Submit a reply composed by an agent UI card (option tap, action button,
 	 * collected form values) as the user's next ordinary message. `display` is
 	 * the compact line the chat shows instead of the full relay — the model
-	 * still receives the full reply. */
+	 * still receives the full reply. Resolves with whether Bob accepted the turn. */
 	selectOption = (option: string, display?: string) => {
 		this.prompt.value = option;
 		this.pendingDisplayText = display?.trim() || null;
-		this.submitPrompt();
+		return this.submitPrompt();
 	};
+
+	/** Start the turn another screen asked for, once its page and chat have loaded here. A page
+	 * that never gets there (left, or no usable model) gets what the user wrote in its composer.
+	 * The screen that asked hears whether Bob accepted it. */
+	startRequestedTurn = async (request: AITurnRequest) => {
+		const opened = () => this.pageId.value === request.pageId;
+		const ready = await until(() => opened() && this.canStartTurn.value).toBe(true, {
+			timeout: AIChatController.REQUESTED_TURN_WAIT_MS,
+		});
+		if (!ready && opened() && !this.prompt.value.trim())
+			this.prompt.value = request.display || request.prompt;
+		if (opened() && request.images?.length) this.attachRequestedImages(request.images);
+		const accepted = ready && (await this.selectOption(request.prompt, request.display));
+		request.settled?.(accepted);
+	};
+
+	/** A requested turn's images join the composer's attachments; a model that can't see starts without them. */
+	private attachRequestedImages(images: AttachedImage[]) {
+		if (this.isVisionModel.value) return this.attachments.addImages(images);
+		toast.warning(`${this.modelLabel.value} can't read images, so Bob starts from the description alone`);
+	}
 
 	/** Apply or skip a sensitive action the agent proposed (create doctype, seed data,
 	 * global settings). The privileged write happens server-side in the endpoint;
@@ -846,6 +916,7 @@ export class AIChatController {
 		this.summaryContent.value = text;
 		this.liveSteps.value = [...steps];
 		this.dispatcher.reset();
+		this.siteCredits.turnStarted();
 		this.isSubmitting.value = true;
 		this.scroll.follow();
 	};
@@ -867,7 +938,15 @@ export class AIChatController {
 		if (text) this.queuedNotes.value.push(text);
 		const res: { status?: string } | null = await createResource({ url: "builder.ai.api.steer" })
 			.submit({ session_id: this.sessionId.value, prompt: text, now })
-			.catch(() => null);
+			.catch((error) => {
+				// refused (a host's content policy, say): the note never reached the turn, so hand it back
+				if (!text) return null;
+				const at = this.queuedNotes.value.indexOf(text);
+				if (at !== -1) this.queuedNotes.value.splice(at, 1);
+				if (!this.prompt.value.trim()) this.prompt.value = text;
+				toast.error(getErrorMessage(error, "Could not send the message"));
+				return null;
+			});
 		// the turn ended before the note landed, so it goes out as the next turn
 		if (res?.status === "not_running" && !this.isSubmitting.value) this.releaseNotes(true);
 	};
@@ -952,8 +1031,9 @@ export class AIChatController {
 		this.cancelWatchdog = setTimeout(resetStuckCancel, 20000);
 	};
 
-	submitPrompt = async () => {
-		if (!this.canSubmit.value || !this.canChat.value) return;
+	/** Send the composer's prompt. Resolves with whether the server accepted the turn. */
+	submitPrompt = async (): Promise<boolean> => {
+		if (!this.canSubmit.value || !this.canChat.value) return false;
 		// submitting pins the current chat over any session choice still in flight
 		this.sessionIntentEpoch++;
 		const home = this.home.value;
@@ -995,6 +1075,7 @@ export class AIChatController {
 		this.summaryContent.value = "";
 		this.liveSteps.value = [];
 		this.dispatcher.reset();
+		this.siteCredits.turnStarted();
 		this.isSubmitting.value = true;
 
 		try {
@@ -1002,7 +1083,7 @@ export class AIChatController {
 			// unsaved canvas changes first so the turn (and its revert snapshot) starts
 			// from exactly what the user sees.
 			if (this.onPage.value) await this.pageStore.savePage();
-			if (!stillOwned()) return;
+			if (!stillOwned()) return false;
 			const result = await createResource({
 				url: "builder.ai.api.run",
 				makeParams: () => ({
@@ -1024,12 +1105,14 @@ export class AIChatController {
 				fonts?: Record<string, string>;
 			};
 			if (response.fonts) loadInstalledFonts(response.fonts);
-			if (!stillOwned()) return;
+			if (!stillOwned()) return true;
 			if (response.session_id) this.sessionId.value = response.session_id;
 			// a blank chat's first send created its session; list it in the switcher
 			if (!sessionId) this.loadSessions();
+			return true;
 		} catch (error) {
-			if (stillOwned()) this.failSend([userMessage.id, assistantMessage.id], userText, error);
+			if (stillOwned()) this.failSend([userMessage.id, assistantMessage.id], displayText || userText, error);
+			return false;
 		} finally {
 			if (this.liveSend === turn) {
 				this.liveSend = 0;
@@ -1039,7 +1122,8 @@ export class AIChatController {
 	};
 
 	/** The send failed before any turn started, so nothing reached the chat: take
-	 * the optimistic bubbles back out and hand the prompt back to the composer. */
+	 * the optimistic bubbles back out and hand the prompt back to the composer, as the
+	 * user wrote it (a requested turn's words, not what was added to them for Bob). */
 	private failSend(messageIds: string[], userText: string, error: unknown) {
 		this.messages.value = this.messages.value.filter((m) => !messageIds.includes(m.id));
 		this.pendingAssistantId.value = null;
@@ -1060,10 +1144,11 @@ export class AIChatController {
 		if (!this.isEditingPage.value) return;
 		// an edit auto-publish put out goes back out the same way
 		const live = Boolean(message.metadata?.autoPublished);
+		const publishedPages = message.metadata?.autoPublishedPages as string[] | undefined;
 		const confirmed = await confirm(
 			live
 				? "The pages and the chat go back to before this message, and so do your live pages."
-				: "The pages and the chat go back to before this message.",
+				: "The pages and the chat go back to before this message. Blocks go live when you publish, scripts at once. If an edit is already published, only its draft goes back.",
 			"Revert this edit?",
 		);
 		if (!confirmed) return;
@@ -1076,8 +1161,9 @@ export class AIChatController {
 		// canvas reloads through the store, which refreshes activePageScripts too. A page
 		// with no canvas here restores on the server.
 		for (const [pageId, snapshot] of Object.entries(snapshots)) {
-			if (pageId === this.pageId.value) await this.pageStore.restoreSnapshot(snapshot, "none", live);
-			else await webPages.runDocMethod.submit({ name: pageId, method: "restore_snapshot", snapshot, live });
+			const restoreLive = publishedPages?.includes(pageId) ?? live;
+			if (pageId === this.pageId.value) await this.pageStore.restoreSnapshot(snapshot, "none", restoreLive);
+			else await webPages.runDocMethod.submit({ name: pageId, method: "restore_snapshot", snapshot, live: restoreLive });
 		}
 		// 3. Reload the (now truncated) chat — restoreSnapshot doesn't touch the session.
 		await this.loadSession();

@@ -1,12 +1,18 @@
 import { isCloudBillingAvailable, useCloudBilling } from "@/composables/useCloudBilling";
+import { isHostEditor, isIsolated, isMounted } from "@/utils/frappePage";
 import { call } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 
+/** The clone service's view of a clone (builder.clone_onboarding.clone_status). */
 export type SiteClone = {
+	name?: string;
 	status: string;
 	source_url: string;
 	events?: { text: string; kind: string }[];
-	error?: string;
+	/** why a Failed clone failed */
+	error?: string | null;
+	/** the look it was started with, on clones started since this site kept it */
+	look?: string;
 };
 
 export type CloneLook = "clean_up" | "as_is" | "redesign";
@@ -35,8 +41,32 @@ async function refresh() {
 }
 
 async function start(url: string, look: CloneLook) {
-	clone.value = await call<SiteClone>("builder.clone_onboarding.start_clone", { url, look });
-	timer = setTimeout(refresh, POLL_MS);
+	clearTimeout(timer);
+	adopt(await call<SiteClone>("builder.clone_onboarding.start_clone", { url, look }));
+}
+
+/** Follows `view`, a clone that another call started or found (take_clone, clone_status), until it finishes. */
+function adopt(view: SiteClone | null) {
+	clearTimeout(timer);
+	clone.value = view;
+	if (running.value) timer = setTimeout(refresh, POLL_MS);
+}
+
+/**
+ * After a start whose answer was lost (a 504 while the server goes on): follows the clone it made once clone_status
+ * shows one other than `previous`, checking for up to `ms`. Whether one showed.
+ */
+async function followNewClone(previous: string | undefined, ms: number): Promise<boolean> {
+	const until = Date.now() + ms;
+	for (;;) {
+		const view = await call<SiteClone | null>("builder.clone_onboarding.clone_status").catch(() => null);
+		if (view && view.name !== previous) {
+			adopt(view);
+			return true;
+		}
+		if (Date.now() >= until) return false;
+		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+	}
 }
 
 /** The server's own reason, which frappe-ui's call() attaches to the error it rejects with. */
@@ -46,15 +76,19 @@ export function serverMessage(error: unknown, fallback: string): string {
 	return fallback;
 }
 
-/** Frappe Cloud v2 sites only: elsewhere `available` stays false and nothing is fetched. */
+// frappe.page sites clone through the same service; they have no Cloud billing to ask.
+// The app host's own editor holds only its landing page, so it clones nothing
+const available = computed(() => !isHostEditor && (isMounted || isCloudBillingAvailable.value));
+
+/** Frappe Cloud v2 and frappe.page sites only: elsewhere `available` stays false and nothing is fetched. */
 export function useSiteClone() {
-	useCloudBilling();
+	if (!isIsolated) useCloudBilling();
 	if (!watching) {
 		watching = true;
-		watch(isCloudBillingAvailable, (available) => available && refresh(), { immediate: true });
+		watch(available, (canClone) => canClone && refresh(), { immediate: true });
 	}
 	return {
-		available: isCloudBillingAvailable,
+		available,
 		clone,
 		done,
 		failed,
@@ -63,6 +97,8 @@ export function useSiteClone() {
 		progress,
 		latestStep,
 		start,
+		adopt,
+		followNewClone,
 		refresh,
 	};
 }

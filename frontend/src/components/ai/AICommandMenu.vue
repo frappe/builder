@@ -73,7 +73,10 @@
 							{{ item.description }}
 						</div>
 					</div>
-					<template v-if="item.switchValue !== undefined || item.selected || item.submenu" #suffix>
+					<template
+						v-if="item.hint || item.switchValue !== undefined || item.selected || item.submenu"
+						#suffix>
+						<span v-if="item.hint" class="text-p-sm tabular-nums text-ink-gray-5">{{ item.hint }}</span>
 						<!-- the row toggles it, so the switch only shows the state -->
 						<Switch
 							v-if="item.switchValue !== undefined"
@@ -81,7 +84,9 @@
 							tabindex="-1"
 							:modelValue="item.switchValue" />
 						<span v-else-if="item.selected" class="lucide-check ml-1 size-4 text-ink-gray-6" />
-						<span v-else class="lucide-chevron-right size-4 shrink-0 text-ink-gray-6" />
+						<span v-else-if="item.submenu" class="lucide-chevron-right size-4 shrink-0 text-ink-gray-6" />
+						<!-- the tick's room, so the hints line up down the list -->
+						<span v-else class="ml-1 size-4" aria-hidden="true" />
 					</template>
 				</ItemListRow>
 			</div>

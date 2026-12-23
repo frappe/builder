@@ -26,10 +26,17 @@
 						: 'border-outline-gray-2 hover:border-outline-gray-3 hover:bg-surface-gray-2'
 				"
 				@click="emit('pick', j)">
+				<!-- a direction's mockup, screenshotted: its first screen, whole width -->
+				<img
+					v-if="option.screenshot && safeSrc(option.screenshot)"
+					:src="siteFileURL(option.screenshot)"
+					class="aspect-[16/10] w-full rounded-4 border border-black/10 object-cover object-top"
+					loading="lazy"
+					alt="" />
 				<!-- photo option (search_images thumb): the picture IS the choice -->
 				<img
-					v-if="option.image && safeSrc(option.image)"
-					:src="option.image"
+					v-else-if="option.image && safeSrc(option.image)"
+					:src="siteFileURL(option.image)"
 					class="h-24 w-full rounded-4 border border-black/10 object-cover"
 					loading="lazy"
 					alt="" />
@@ -65,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import { siteFileURL } from "@/utils/frappePage";
 import { useId } from "vue";
 import type { UIElement } from "./cardAnswers";
 import { multiHint, type ChoiceMode } from "./cardForm";

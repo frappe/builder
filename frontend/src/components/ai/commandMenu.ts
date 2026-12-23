@@ -11,6 +11,8 @@ export type MenuItem = {
 	icon?: string;
 	/** the current choice, like the model in use */
 	selected?: boolean;
+	/** a quiet word at the row's end, like what a model costs in credits ("0.5×") */
+	hint?: string;
 	/** an on/off row; choosing it flips the value */
 	switchValue?: boolean;
 	/** choosing it opens another level */

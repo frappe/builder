@@ -16,9 +16,11 @@ from builder.ai.file_kinds import attachable
 from builder.ai.models import ModelRegistry
 from builder.ai.screen import ScreenContext
 from builder.ai.session import AISession, page_home
+from builder.ai.site_key import CHARS_PER_TOKEN, DEFAULT_COMPLETION_TOKENS, IMAGE_TOKENS
 from builder.ai.test_agent_jobs import chat_session
 from builder.ai.test_attached_images import DATA_URL
 from builder.ai.test_llm import OPENROUTER_MODEL as MODEL
+from builder.ai.test_turns import RoomMeter, TurnsTestCase
 
 MENU = "Fresh bread and pastries baked every morning"
 
@@ -386,7 +388,7 @@ class TestDocumentReplay(IntegrationTestCase):
 		self.assertIn(MENU, sent["content"][1]["text"])
 
 
-class TestSendingDocuments(IntegrationTestCase):
+class TestSendingDocuments(TurnsTestCase):
 	def setUp(self):
 		super().setUp()
 		self.page, self.session = chat_session()
@@ -415,6 +417,23 @@ class TestSendingDocuments(IntegrationTestCase):
 	def test_a_turn_without_documents_queues_none(self):
 		api.run("hi", {"home": page_home(self.page)}, model=MODEL["name"])
 		self.assertNotIn("documents", self.enqueue.call_args.kwargs)
+
+	def test_the_allowance_must_have_room_for_the_documents_text(self):
+		text = "a" * 30_000
+		meter = RoomMeter(left=10**6)
+		with (
+			patch("builder.ai.site_key.is_site_key", return_value=True),
+			patch("builder.ai.site_key.allowance", return_value=meter),
+		):
+			api.run(
+				"read this",
+				{"home": page_home(self.page)},
+				model=MODEL["name"],
+				documents=[request("a.txt", text.encode())],
+			)
+		held = api.text_as_images(len(text))
+		self.assertGreaterEqual(held * IMAGE_TOKENS, len(text) / CHARS_PER_TOKEN)
+		self.assertEqual(meter.holds, [held * IMAGE_TOKENS + DEFAULT_COMPLETION_TOKENS])
 
 	def test_a_font_comes_back_for_the_editor_to_load_and_rides_to_the_turn(self):
 		family = f"Brand Serif {frappe.generate_hash(length=6)}"

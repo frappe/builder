@@ -1,6 +1,9 @@
 <template>
+	<div v-if="step === 'checking'" class="flex h-screen items-center justify-center">
+		<LoadingIndicator class="size-4 text-ink-gray-6" />
+	</div>
 	<!-- template picker: full page, reached from the start step -->
-	<div v-if="step === 'templates'" class="flex h-screen flex-col bg-surface-base">
+	<div v-else-if="step === 'templates'" class="flex h-screen flex-col bg-surface-base">
 		<div class="mx-auto w-full max-w-3xl px-8 pt-16">
 			<div class="relative">
 				<Button variant="ghost" class="absolute -left-11 top-0.5" :label="__('Back')" @click="goBack">
@@ -77,33 +80,81 @@
 					size="md"
 					class="w-full"
 					:label="__('Next')"
-					:disabled="!answers[activeQuestion.key]"
+					:disabled="!answers[activeQuestion.key] || submitting"
 					@click="goNext" />
 			</template>
 			<PasswordStep v-else-if="step === 'password'" @done="finishPassword" />
-			<StartChoice v-else-if="step === 'start'" :can-clone="canClone" @choose="choose" />
+			<!-- a site created from a description: Bob gets it at once -->
+			<template v-else-if="step === 'starting'">
+				<StartDescriptionCard :description="siteDescription" />
+				<div class="flex items-center gap-2.5 text-p-sm text-ink-gray-7">
+					<LoadingIndicator class="size-4 text-ink-gray-6" />
+					{{ __("Opening a page for Bob") }}
+				</div>
+			</template>
+			<!-- a site created to copy a website: the copy starts at once -->
+			<div
+				v-else-if="step === 'clone-taking' || step === 'clone-waiting'"
+				class="flex items-center gap-2.5 text-p-sm text-ink-gray-7">
+				<LoadingIndicator class="size-4 text-ink-gray-6" />
+				{{
+					step === "clone-taking"
+						? __("Starting the copy")
+						: __("This site's copy is starting in another tab.")
+				}}
+			</div>
+			<template v-else-if="step === 'start'">
+				<StartDescriptionCard
+					v-if="promptStart.pending"
+					:description="siteDescription"
+					:notice="startNotice"
+					copyable />
+				<StartChoice :can-clone="canClone" :ai-start="startChoiceOffer" @choose="choose" />
+			</template>
+			<template v-else-if="step === 'describe'">
+				<DescribeSiteStep
+					v-model="siteDescription"
+					:use-case="answers.use_case"
+					:starting="describeStarting"
+					:error="describeError"
+					@start="startDescribing" />
+				<Button
+					v-if="!canGoBack"
+					variant="ghost"
+					:disabled="describeStarting"
+					:label="__('Start another way')"
+					@click="goTo('start')" />
+			</template>
 			<CloneAddressStep
 				v-else-if="step === 'clone-address'"
 				v-model="cloneAddress"
 				@next="goTo('clone-look')" />
-			<CloneLookStep
-				v-else-if="step === 'clone-look'"
-				v-model="cloneLook"
-				:starting="cloneStarting"
-				:error="cloneError"
-				@start="startCloning" />
-			<CloneProgressStep
-				v-else-if="step === 'clone-progress'"
-				@open="router.push({ name: 'home' })"
-				@retry="retryClone" />
+			<!-- also the site's own copy whose start failed: the same look again, or another way -->
+			<template v-else-if="step === 'clone-look'">
+				<CloneLookStep
+					v-model="cloneLook"
+					:starting="cloneStarting"
+					:error="cloneError"
+					:fixed="failedStart"
+					:action="failedStart ? __('Try again') : undefined"
+					@start="failedStart ? retryStart() : startCloning()" />
+				<Button
+					v-if="failedStart"
+					variant="ghost"
+					:disabled="cloneStarting"
+					:label="__('Start another way')"
+					@click="startAnotherWay" />
+			</template>
+			<CloneProgressStep v-else-if="step === 'clone-progress'" @open="leaveProgress" @retry="retryClone" />
 		</div>
 
 		<Button
 			v-if="activeQuestion"
+			:disabled="submitting"
 			variant="ghost"
 			:label="__('Skip for now')"
 			class="fixed bottom-8"
-			@click="skip" />
+			@click="finishQuestions(true)" />
 	</div>
 </template>
 
@@ -112,17 +163,32 @@ import { __ } from "@/translation";
 import CloneAddressStep from "@/components/Onboarding/CloneAddressStep.vue";
 import CloneLookStep from "@/components/Onboarding/CloneLookStep.vue";
 import CloneProgressStep from "@/components/Onboarding/CloneProgressStep.vue";
+import DescribeSiteStep from "@/components/Onboarding/DescribeSiteStep.vue";
+import type { AttachedImage } from "@/components/ai/attachments";
 import PasswordStep from "@/components/Onboarding/PasswordStep.vue";
 import StartChoice from "@/components/Onboarding/StartChoice.vue";
+import StartDescriptionCard from "@/components/Onboarding/StartDescriptionCard.vue";
 import TemplateGallery from "@/components/Templates/TemplateGallery.vue";
+import { type AIStartOffer, useAIStart } from "@/composables/useAIStart";
 import { useDashboardState } from "@/composables/useDashboardState";
-import { type CloneLook, serverMessage, useSiteClone } from "@/composables/useSiteClone";
+import { completeAccountPersona } from "@/data/frappePageSite";
+import { type CloneLook, type SiteClone, serverMessage, useSiteClone } from "@/composables/useSiteClone";
 import router, { sessionUser } from "@/router";
+import useBuilderStore from "@/stores/builderStore";
 import { getUserInfo } from "@/usersInfo";
-import { markPersonaSurveyDone, submitPersonaSurvey } from "@/utils/personaSurvey";
-import { Button, Textarea } from "frappe-ui";
+import { isMounted } from "@/utils/frappePage";
+import { asLook, type CloneNext, forgetsStart, takeClone, type TakeClone } from "@/utils/cloneStart";
+import { accountSurveyStep, markPersonaSurveyDone, submitPersonaSurvey } from "@/utils/personaSurvey";
+import {
+	forgetStart,
+	pendingStartClone,
+	PromptStart,
+	type PromptStartOutcome,
+	type StartNotice,
+} from "@/utils/promptStart";
+import { Button, call, LoadingIndicator, Textarea, toast } from "frappe-ui";
 import { useTelemetry } from "@framework/ui/telemetry";
-import { computed, nextTick, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref } from "vue";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 
 // Every event carries the (anonymized, stable) user id, so this single event can
@@ -169,21 +235,6 @@ const questions: {
 			{ value: "other", label: __("Other") },
 		],
 	},
-	{
-		key: "use_case",
-		heading: __("What do you want to build first?"),
-		subtitle: __("We'll point you to the right starting templates"),
-		otherPlaceholder: __("A booking site for my clinic"),
-		options: [
-			{ value: "marketing_site", label: __("Marketing / landing site") },
-			{ value: "ecommerce", label: __("Online store / E-commerce") },
-			{ value: "portfolio", label: __("Portfolio / personal site") },
-			{ value: "web_app_ui", label: __("Web app UI") },
-			{ value: "internal_tool", label: __("Internal tool / dashboard") },
-			{ value: "exploring", label: __("Just exploring") },
-			{ value: "other", label: __("Other") },
-		],
-	},
 ];
 
 const answers = reactive<Record<QuestionKey, string | undefined>>({
@@ -197,10 +248,27 @@ const otherText = reactive<Record<QuestionKey, string>>({
 	source: "",
 });
 
+type CloneStep = "clone-taking" | "clone-waiting" | "clone-address" | "clone-look" | "clone-progress";
 type Step =
-	QuestionKey | "password" | "start" | "clone-address" | "clone-look" | "clone-progress" | "templates";
+	QuestionKey | "checking" | "password" | "starting" | "start" | "describe" | CloneStep | "templates";
 const questionKeys = questions.map((q) => q.key);
-const step = ref<Step>(window.is_password_needed ? "password" : questionKeys[0]);
+// frappe.page: a site created from a description opens with Bob building from it. The questions wait for the user's
+// next visit to the dashboard: they already said what they want, and came here to watch it built.
+const promptStart = new PromptStart();
+// a site created to copy a website opens with the copy starting, and the questions wait the same way
+const pendingClone = pendingStartClone();
+// Frappe Cloud v2: a first user signed in without a password sets one before anything else
+const step = ref<Step>(
+	window.is_password_needed
+		? "password"
+		: promptStart.pending
+			? "starting"
+			: pendingClone
+				? "clone-taking"
+				: isMounted && !devForceShow
+					? "checking"
+					: questionKeys[0],
+);
 const history = ref<Step[]>([]);
 const activeQuestion = computed(() => questions.find((q) => q.key === step.value));
 const isOtherSelected = computed(
@@ -216,11 +284,32 @@ const {
 	failed: cloneFailed,
 	host: cloneHost,
 	start,
+	adopt,
 } = useSiteClone();
-const cloneAddress = ref("");
-const cloneLook = ref<CloneLook>("clean_up");
+const cloneAddress = ref(pendingClone?.url ?? "");
+const cloneLook = ref<CloneLook>(asLook(pendingClone?.look));
 const cloneStarting = ref(false);
 const cloneError = ref("");
+// the clone-look step offers the site's own copy again, after its start failed
+const failedStart = ref(false);
+const addressHost = computed(() => {
+	try {
+		return new URL(cloneAddress.value).host;
+	} catch {
+		return cloneAddress.value;
+	}
+});
+
+// asked on the first question, so the start step knows by the time it shows
+const { offer: aiStartOffer, loaded: aiStartLoaded, start: startAI } = useAIStart();
+const siteDescription = ref(promptStart.description);
+const startNotice = ref<StartNotice | null>(null);
+// the notice above the choices already says the allowance is spent: no second, disabled Describe saying it again
+const startChoiceOffer = computed<AIStartOffer>(() =>
+	startNotice.value && aiStartOffer.value.state === "spent" ? { state: "hidden" } : aiStartOffer.value,
+);
+const describeStarting = ref(false);
+const describeError = ref("");
 
 const otherInput = ref<InstanceType<typeof Textarea>>();
 
@@ -245,6 +334,28 @@ const screen = computed(() => {
 		return {
 			heading: __("How would you like to start?"),
 			subtitle: __("You're all set{0}. You can add pages any of these ways later too.", [greetingName.value]),
+		};
+	if (step.value === "starting")
+		return {
+			heading: __("Starting your site"),
+			subtitle: __("Bob, Builder's AI, builds your first page from your description while you watch."),
+		};
+	if (step.value === "describe")
+		return {
+			heading: __("What would you like Bob to build?"),
+			subtitle: __(
+				"A sentence or two is enough. Bob, Builder's AI, builds your first page from it while you watch.",
+			),
+		};
+	if (step.value === "clone-taking" || step.value === "clone-waiting")
+		return {
+			heading: __("Starting your site"),
+			subtitle: __("We copy the pages, text and images of {0} into Builder.", [addressHost.value]),
+		};
+	if (step.value === "clone-look" && failedStart.value)
+		return {
+			heading: __("That didn't work"),
+			subtitle: __("The copy of {0} didn't start.", [addressHost.value]),
 		};
 	if (step.value === "clone-address")
 		return {
@@ -306,7 +417,6 @@ function goNext() {
 	// leaving the questions means they're done: persist + capture now, so any way out
 	// of the start step (clone, template, blank, or closing the tab) won't re-trigger the survey
 	finishQuestions();
-	goTo("start");
 }
 
 function finishPassword() {
@@ -314,13 +424,194 @@ function finishPassword() {
 	step.value = questionKeys[0];
 }
 
-function skip() {
-	finishQuestions(true);
+// On frappe.page the questions can come after the site has pages (Bob built one from its description, then the
+// user opened the dashboard): there is nothing left to start, so they end on the dashboard.
+function hasPages() {
+	return (
+		isMounted &&
+		call<number>("frappe.client.get_count", { doctype: "Builder Page", filters: { is_template: 0 } })
+			.then((count) => count > 0)
+			.catch(() => false)
+	);
+}
+let siteHasPages: boolean | Promise<boolean> = !promptStart.pending && hasPages();
+
+async function openQuestionsOrStart() {
+	step.value = "checking";
+	const next = devForceShow ? "questions" : await accountSurveyStep(siteHasPages);
+	if (next === "home") return router.replace({ name: "home" });
+	if (next === "questions") step.value = questionKeys[0];
+	else await openNewSiteStart();
+}
+
+async function openNewSiteStart() {
+	step.value = "checking";
+	step.value =
+		isMounted && !devForceShow && !promptStart.pending && (await aiStartLoaded).state === "ready"
+			? "describe"
+			: "start";
+}
+
+const WAIT_POLL_MS = 5000;
+// the other tab's hold on the start runs out by then (frappe_page's lease), and take_clone decides
+const WAIT_MS = 6 * 60 * 1000;
+let left = false;
+onBeforeUnmount(() => (left = true));
+
+if (step.value === "checking" || step.value === "clone-taking") openFirstStep();
+
+// A clone this site already runs (this tab's before a reload, or another's) shows its progress before any question.
+// Then the site's own website to copy starts, or the user is asked what they owe and how to start.
+async function openFirstStep() {
+	if (isMounted && !devForceShow && (await showRunningClone())) return;
+	if (pendingClone) return takeStart();
+	openQuestionsOrStart();
+}
+
+async function showRunningClone() {
+	const view = await call<SiteClone | null>("builder.clone_onboarding.clone_status").catch(() => null);
+	// the questions then end on the dashboard, with the copy's pages
+	if (view?.status === "Done") siteHasPages = true;
+	if (!view || ["Done", "Failed", "Expired"].includes(view.status)) return false;
+	showProgress(view);
+	return true;
+}
+
+// this tab follows the copy now: the home route stops sending the user here for the site's own one, as the copy
+// may have started in another tab or before a reload
+function showProgress(view: SiteClone) {
+	forgetStart();
+	adopt(view);
+	history.value = [];
+	step.value = "clone-progress";
+}
+
+/** Starts the site's own copy (take_clone), unless another tab of the user's is starting it. */
+async function takeStart(retry = 0) {
+	const next = await takeClone(() => call<TakeClone>("frappe_page.tenant.start.take_clone", { retry }), {
+		url: cloneAddress.value,
+		look: cloneLook.value,
+	});
+	// the home route stops sending the user here; a failed start stays the site's until they pick what next
+	if (forgetsStart(next)) forgetStart();
+	follow(next);
+}
+
+function follow(next: CloneNext) {
+	failedStart.value = next.step === "clone-look";
+	history.value = [];
+	if (next.step === "clone-progress") return showProgress(next.clone);
+	if (next.step === "clone-waiting") return waitForStart();
+	if (next.step === "survey") return openQuestionsOrStart();
+	cloneAddress.value = next.url;
+	cloneLook.value = next.look;
+	cloneError.value = next.error || __("Couldn't start cloning. Try again in a moment.");
+	step.value = "clone-look";
+}
+
+/** Another tab is starting the copy, or a start's answer was lost on the way: its progress shows once it has any. */
+async function waitForStart() {
+	step.value = "clone-waiting";
+	const until = Date.now() + WAIT_MS;
+	while (Date.now() < until) {
+		await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
+		const view = await call<SiteClone | null>("builder.clone_onboarding.clone_status").catch(() => null);
+		if (left) return;
+		if (view) return showProgress(view);
+	}
+	step.value = "clone-taking";
+	takeStart();
+}
+
+async function retryStart() {
+	cloneStarting.value = true;
+	cloneError.value = "";
+	await takeStart(1);
+	cloneStarting.value = false;
+}
+
+/** The user starts another way: the site forgets the website it was to copy. */
+async function startAnotherWay() {
+	cloneStarting.value = true;
+	await call("frappe_page.tenant.start.drop_clone").catch(() => {});
+	forgetStart();
+	failedStart.value = false;
+	cloneStarting.value = false;
 	history.value = [];
 	step.value = "start";
 }
 
-function choose(path: "clone" | "template" | "blank") {
+// Home, through the questions the user still owes: a site that opened on its copy has asked none yet, and home would
+// only send the user back here.
+function leaveProgress() {
+	siteHasPages = true;
+	history.value = [];
+	openQuestionsOrStart();
+}
+
+if (promptStart.pending) startFromDescription();
+
+async function startFromDescription() {
+	settle(await promptStart.begin(await aiStartLoaded, describe));
+}
+
+async function describe(
+	description: string,
+	settled?: (accepted: boolean) => void,
+	images?: AttachedImage[],
+) {
+	await startAI(description, settled, images);
+	telemetry.capture("builder_describe_started", { source: promptStart.pending ? "prompt" : "onboarding" });
+}
+
+// Bob builds, or another tab of the user's does; otherwise the start step says why not, under the description
+function settle(outcome: PromptStartOutcome) {
+	if (outcome.kind === "started") return;
+	// the other tab has Bob; this one asks the questions it owes now (home would only send it back here)
+	if (outcome.kind === "elsewhere") {
+		toast.info(__("Bob is building your site in another tab."));
+		siteHasPages = hasPages();
+		history.value = [];
+		openQuestionsOrStart();
+		return;
+	}
+	startNotice.value = outcome.kind === "failed" ? failedNotice(outcome.error) : unavailableNotice();
+	history.value = [];
+	step.value = "start";
+}
+
+function unavailableNotice(): StartNotice {
+	const offer = aiStartOffer.value;
+	if (offer.state === "spent")
+		return {
+			theme: "amber",
+			title: __("Today's AI allowance is used up"),
+			text: __(
+				"Bob can build your site from your description once it renews at midnight UTC, {0}. Until then, start another way.",
+				[offer.resetsIn],
+			),
+		};
+	return {
+		theme: "amber",
+		title: __("Bob isn't available on this site right now"),
+		text: __("So it can't build your site from your description. Start another way."),
+	};
+}
+
+function failedNotice(error: unknown): StartNotice {
+	return {
+		theme: "red",
+		title: __("Bob couldn't start"),
+		text: serverMessage(
+			error,
+			__("Something went wrong on our side. Try again in a moment, or start another way."),
+		),
+	};
+}
+
+function choose(path: "describe" | "clone" | "template" | "blank") {
+	if (path === "describe") return goTo("describe");
+	if (promptStart.pending) leaveDescription();
 	if (path === "clone") return goTo("clone-address");
 	if (path === "template") return goTo("templates");
 	telemetry.capture("builder_blank_page_selected", { source: "onboarding" });
@@ -342,15 +633,50 @@ async function startCloning() {
 	}
 }
 
+async function startDescribing() {
+	describeStarting.value = true;
+	describeError.value = "";
+	try {
+		if (promptStart.pending)
+			return settleDescribing(await promptStart.startWith(siteDescription.value, describe));
+		await describe(siteDescription.value);
+	} catch (e) {
+		describeError.value = serverMessage(e, __("Couldn't open a new page. Try again in a moment."));
+	} finally {
+		describeStarting.value = false;
+	}
+}
+
+function settleDescribing(outcome: PromptStartOutcome) {
+	if (outcome.kind === "failed")
+		describeError.value = serverMessage(
+			outcome.error,
+			__("Couldn't open a new page. Try again in a moment."),
+		);
+	else settle(outcome);
+}
+
+// The user starts another way, so the site forgets the description. With the AI only spent for today, Bob's
+// composer keeps it for later.
+function leaveDescription() {
+	promptStart.discard();
+	if (aiStartOffer.value.state !== "spent") return;
+	const builderStore = useBuilderStore();
+	builderStore.aiPromptDraft = siteDescription.value;
+	builderStore.leftPanelActiveTab = "Chat";
+}
+
 function retryClone() {
+	cloneAddress.value = clone.value?.source_url ?? cloneAddress.value;
+	cloneLook.value = asLook(clone.value?.look);
 	history.value = ["start"];
 	step.value = "clone-address";
 }
 
-let submitted = false;
-function finishQuestions(skipped = false) {
-	if (submitted) return;
-	submitted = true;
+const submitting = ref(false);
+async function finishQuestions(skipped = false) {
+	if (submitting.value) return;
+	submitting.value = true;
 	const category = answers.use_case && useCaseToCategory[answers.use_case];
 	if (category) templateCategoryFilter.value = category;
 	markPersonaSurveyDone();
@@ -366,5 +692,13 @@ function finishQuestions(skipped = false) {
 	};
 	if (devForceShow) console.log("[persona-survey] capture", props);
 	submitPersonaSurvey(props);
+	if (isMounted && !devForceShow) {
+		await completeAccountPersona().catch(() =>
+			toast.error(__("Couldn't save your survey preference. You may be asked again on another site.")),
+		);
+	}
+	if (await siteHasPages) return router.replace({ name: "home" });
+	history.value = [];
+	await openNewSiteStart();
 }
 </script>
