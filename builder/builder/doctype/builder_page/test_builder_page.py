@@ -2909,3 +2909,19 @@ class TestSiteRoot(IntegrationTestCase):
 			with self.set_user("Guest"):
 				self.assertEqual(get_home_page(), "test-later-home")
 
+	def test_the_home_page_follows_its_new_route(self):
+		with site_without_home_page():
+			page = insert_page("test-old-home", "Home")
+			page.publish()
+			page.route = "test-new-home"
+			page.save()
+			self.assertEqual(home_page_setting(), "test-new-home")
+			self.assertEqual(get_website_user_home_page(), "test-new-home")
+
+	def test_deleting_the_home_page_clears_it(self):
+		with site_without_home_page():
+			page = insert_page("test-deleted-home", "Home")
+			page.publish()
+			page.delete()
+			self.assertFalse(home_page_setting())
+

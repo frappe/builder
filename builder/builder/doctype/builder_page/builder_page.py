@@ -303,6 +303,9 @@ class BuilderPage(WebsiteGenerator):
 		if self.has_value_changed("published") and not self.published and not self.is_new():
 			capture("builder_page_unpublished", "builder", properties={"page": self.name})
 
+		if self.has_value_changed("route") and (before := self.get_doc_before_save()):
+			self.carry_home_page_from(before.route)
+
 		if self.has_value_changed("published") and not self.published:
 			# if this is homepage then clear homepage from builder settings
 			if frappe.get_cached_value("Builder Settings", "Builder Settings", "home_page") == self.route:
@@ -384,6 +387,8 @@ class BuilderPage(WebsiteGenerator):
 
 	def on_trash(self):
 		self.clear_route_cache()
+		if self.is_home_page() and not self.route_shared():
+			frappe.db.set_single_value("Builder Settings", "home_page", None)
 
 		if self.is_template and self.template_group:
 			if frappe.conf.developer_mode:
@@ -891,6 +896,18 @@ class BuilderPage(WebsiteGenerator):
 	def is_home_page(self):
 		"""Check if this page is set as the home page in Builder Settings."""
 		return frappe.get_cached_value("Builder Settings", "Builder Settings", "home_page") == self.route
+
+	def route_shared(self, route: str | None = None) -> bool:
+		"""Whether another page has this route (a live page and its staging copy share one)."""
+		return bool(frappe.db.exists("Builder Page", {"route": route or self.route, "name": ("!=", self.name)}))
+
+	def carry_home_page_from(self, old_route: str | None):
+		"""The home page stays the home page under its new route, so the site's root doesn't lose it."""
+		home_page = frappe.get_cached_value("Builder Settings", "Builder Settings", "home_page")
+		if not old_route or home_page != old_route or self.route_shared(old_route):
+			return
+		dynamic = ":" in self.route or "<" in self.route
+		frappe.db.set_single_value("Builder Settings", "home_page", None if dynamic else self.route)
 
 	def claim_site_root(self):
 		"""Make this live page the site's home page when it is the site's only live page and nothing answers the
