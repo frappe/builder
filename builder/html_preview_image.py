@@ -46,6 +46,7 @@ def render_full_page(
 	max_height: int = 8000,
 	block_external: bool = False,
 	inspect=None,
+	color_scheme: str | None = None,
 ) -> bytes:
 	"""Screenshot the whole document from a real-sized viewport, so vh units keep the
 	size they have in a browser instead of stretching to the capture height. With
@@ -78,7 +79,7 @@ def render_full_page(
 			page = Page(session, context["browserContextId"], "screenshot")
 			page.block_external_requests = block_external
 			page.is_print_designer = False
-			page.set_media_emulation("screen")
+			emulate_media(page, color_scheme)
 			page.set_device_metrics(width, height)
 			page.set_tab_url(get_host_url())
 			page.wait_for_navigate()
@@ -101,6 +102,16 @@ def render_full_page(
 		if proc is not None and proc.poll() is not None:
 			generator._close_browser()
 		raise
+
+
+def emulate_media(page, color_scheme: str | None = None) -> None:
+	"""Screen media, and the visitor's light or dark preference when one is given: a page's own
+	prefers-color-scheme media queries then match the theme its tokens render in."""
+	if not color_scheme:
+		page.set_media_emulation("screen")
+		return
+	feature = {"name": "prefers-color-scheme", "value": color_scheme}
+	page.send("Emulation.setEmulatedMedia", {"media": "screen", "features": [feature]})
 
 
 def site_only(html: str) -> str:

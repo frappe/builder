@@ -1,4 +1,5 @@
 import base64
+import io
 import sys
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
+from PIL import Image
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
@@ -14,13 +16,14 @@ from builder.ai.agent.tools.preview import (
 	contrast_note,
 	render_page_image,
 	run_preview_page,
+	tile_screenshot,
 )
 from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
 from builder.builder.doctype.builder_page.builder_page import BuilderPage
 from builder.builder.tests.hosting_hooks import hosting_hooks, isolate, page_tools, preview_tools
-from builder.html_preview_image import SITE_ONLY_POLICY, render, render_full_page, site_only
+from builder.html_preview_image import SITE_ONLY_POLICY, emulate_media, render, render_full_page, site_only
 
 
 class TestRenderPageImage(UnitTestCase):
@@ -324,3 +327,27 @@ class TestContrastNote(IntegrationTestCase):
 		note = contrast_note([self.row(True, True), self.row(True, False)])
 
 		self.assertIn("changes with the theme, that is the cause", note)
+
+
+class TestCaptureOptions(UnitTestCase):
+	def test_a_dark_capture_matches_the_page_s_dark_media_queries(self):
+		page = Mock()
+
+		emulate_media(page, "dark")
+
+		page.send.assert_called_once_with(
+			"Emulation.setEmulatedMedia",
+			{"media": "screen", "features": [{"name": "prefers-color-scheme", "value": "dark"}]},
+		)
+
+	def test_tiles_can_start_further_down_the_page(self):
+		page = Image.new("RGB", (100, 5000), "white")
+		page.paste((200, 30, 30), (0, 0, 100, 5000))
+		out = io.BytesIO()
+		page.save(out, "WEBP")
+
+		tiles, whole = tile_screenshot(out.getvalue(), first=2)
+
+		self.assertEqual(len(tiles), 1)
+		self.assertEqual(Image.open(io.BytesIO(tiles[0])).height, 1000)
+		self.assertTrue(whole)

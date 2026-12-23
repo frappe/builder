@@ -123,11 +123,16 @@ def render_markup_image(markup: str, viewport: str = "desktop", block_external: 
 
 
 def capture_with_contrast(
-	markup: str, viewport: str, block_external: bool = False
+	markup: str,
+	viewport: str,
+	block_external: bool = False,
+	max_height: int = CAPTURE_HEIGHT,
+	color_scheme: str | None = None,
 ) -> tuple[bytes, list[dict] | None]:
 	"""The screenshot, plus the text it leaves unreadable in light or dark mode; None
 	when that couldn't be measured. `block_external` as in render_markup_image: the
-	server's Chromium fetches nothing from outside for the capture or the check."""
+	server's Chromium fetches nothing from outside for the capture or the check.
+	`color_scheme` is what the page's prefers-color-scheme media queries see."""
 	from builder.html_preview_image import evaluate, render_full_page
 
 	width, height = VIEWPORTS[viewport]
@@ -143,9 +148,10 @@ def capture_with_contrast(
 		markup,
 		width=width,
 		height=height,
-		max_height=CAPTURE_HEIGHT,
+		max_height=max_height,
 		block_external=block_external,
 		inspect=inspect,
+		color_scheme=color_scheme,
 	)
 	return image, found.get("rows")
 
@@ -221,9 +227,9 @@ def content_height(im) -> int:
 	return bbox[3] if bbox else im.height
 
 
-def tile_screenshot(image: bytes) -> tuple[list[bytes], bool]:
-	"""Trim the blank tail, then slice the page into readable screenfuls.
-	Returns (tiles, complete) — complete is False when the page ran past
+def tile_screenshot(image: bytes, first: int = 0) -> tuple[list[bytes], bool]:
+	"""Trim the blank tail, then slice the page into readable screenfuls, from the
+	`first` one on. Returns (tiles, complete) — complete is False when the page ran past
 	MAX_TILES, so the model can be told it hasn't seen the whole thing."""
 	from io import BytesIO
 
@@ -232,13 +238,13 @@ def tile_screenshot(image: bytes) -> tuple[list[bytes], bool]:
 	im = Image.open(BytesIO(image)).convert("RGB")
 	im = im.crop((0, 0, im.width, max(content_height(im), 1)))
 	tiles = []
-	for top in range(0, im.height, TILE_HEIGHT):
+	for top in range(first * TILE_HEIGHT, im.height, TILE_HEIGHT):
 		buffer = BytesIO()
 		im.crop((0, top, im.width, min(top + TILE_HEIGHT, im.height))).save(buffer, "WEBP", quality=80)
 		tiles.append(buffer.getvalue())
 		if len(tiles) == MAX_TILES:
 			break
-	return tiles, len(tiles) * TILE_HEIGHT >= im.height
+	return tiles, (first + len(tiles)) * TILE_HEIGHT >= im.height
 
 
 def refresh_page_thumbnail(page) -> None:
@@ -306,7 +312,9 @@ def run_preview_page(ctx: "ToolContext", args: dict) -> str:
 	ctx.workspace.preview_count += 1
 	web = may_reach_web(ctx)
 	try:
-		image, unreadable = capture_with_contrast(markup, viewport, block_external=not web)
+		image, unreadable = capture_with_contrast(
+			markup, viewport, block_external=not web, color_scheme=color_scheme
+		)
 	except Exception:
 		logger.warning("preview_page: render failed for %s", page_id, exc_info=True)
 		return (
