@@ -251,7 +251,7 @@ export class AIChatController {
 	 * and the picked model is on offer with a key behind it. */
 	private readonly canStartTurn = computed(
 		() =>
-			!this.isUnsavedPage.value &&
+			this.canChat.value &&
 			this.pageStore.activePage?.name === this.pageId.value &&
 			!this.pageStore.settingPage &&
 			this.hasLoadedSession.value &&
@@ -865,17 +865,21 @@ export class AIChatController {
 
 	/** Start the turn another screen asked for, once its page and chat have loaded here. A page
 	 * that never gets there (left, or no usable model) gets what the user wrote in its composer.
-	 * The screen that asked hears whether Bob accepted it. */
+	 * The screen that asked hears whether Bob accepted it, even when this fails: until then it holds what was asked. */
 	startRequestedTurn = async (request: AITurnRequest) => {
-		const opened = () => this.pageId.value === request.pageId;
-		const ready = await until(() => opened() && this.canStartTurn.value).toBe(true, {
-			timeout: AIChatController.REQUESTED_TURN_WAIT_MS,
-		});
-		if (!ready && opened() && !this.prompt.value.trim())
-			this.prompt.value = request.display || request.prompt;
-		if (opened() && request.images?.length) this.attachRequestedImages(request.images);
-		const accepted = ready && (await this.selectOption(request.prompt, request.display));
-		request.settled?.(accepted);
+		let accepted = false;
+		try {
+			const opened = () => this.pageId.value === request.pageId;
+			const ready = await until(() => opened() && this.canStartTurn.value).toBe(true, {
+				timeout: AIChatController.REQUESTED_TURN_WAIT_MS,
+			});
+			if (!ready && opened() && !this.prompt.value.trim())
+				this.prompt.value = request.display || request.prompt;
+			if (opened() && request.images?.length) this.attachRequestedImages(request.images);
+			accepted = ready && (await this.selectOption(request.prompt, request.display));
+		} finally {
+			request.settled?.(accepted);
+		}
 	};
 
 	/** A requested turn's images join the composer's attachments; a model that can't see starts without them. */
