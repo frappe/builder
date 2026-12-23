@@ -230,12 +230,10 @@ Now, you can access the site on vite dev server at `http://builder.localhost:808
 
 ### Links
 
-- [Telegram Public Group](https://t.me/frappebuilder)
+- [X](https://x.com/FrappeBuilder)
 - [Discuss Forum](https://discuss.frappe.io/c/frappe-builder/83)
 - [Documentation](https://docs.frappe.io/builder)
-- [Figma Plugin (Beta)](https://www.figma.com/community/plugin/1417835732014419099/figma-to-frappe-builder)
-- [Frappe Script Editor](https://github.com/frappe/frappe-script-editor)
-- [Translations](https://crowdin.com/project/frappe)
+- [Figma Plugin](https://www.figma.com/community/plugin/1417835732014419099/figma-to-frappe-builder)
 
 <br>
 <br>
