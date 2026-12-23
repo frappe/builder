@@ -291,6 +291,9 @@ class BuilderPage(WebsiteGenerator):
 		if self.has_value_changed("published") and not self.published and not self.is_new():
 			capture("builder_page_unpublished", "builder", properties={"page": self.name})
 
+		if self.has_value_changed("route") and (before := self.get_doc_before_save()):
+			self.carry_home_page_from(before.route)
+
 		if self.has_value_changed("published") and not self.published:
 			# if this is homepage then clear homepage from builder settings
 			if frappe.get_cached_value("Builder Settings", "Builder Settings", "home_page") == self.route:
@@ -318,6 +321,8 @@ class BuilderPage(WebsiteGenerator):
 		get_web_pages_with_dynamic_routes.clear_cache()
 		find_page_with_path.clear_cache()
 		clear_cache(self.route)
+		# the site's root falls back while no page serves the home page's route (get_website_user_home_page)
+		frappe.cache.delete_key("home_page")
 
 	def cleanup_standard_page_exports(self, app: str) -> None:
 		"""Delete this page's exported files, and its orphaned dependencies, from the given app."""
@@ -370,6 +375,8 @@ class BuilderPage(WebsiteGenerator):
 
 	def on_trash(self):
 		self.clear_route_cache()
+		if self.is_home_page() and not self.route_shared():
+			frappe.db.set_single_value("Builder Settings", "home_page", None)
 
 		if self.is_template and self.template_group:
 			if frappe.conf.developer_mode:
@@ -420,6 +427,7 @@ class BuilderPage(WebsiteGenerator):
 		self.published_at = now()
 		self.promote_draft_blocks()
 		self.save()
+		self.claim_site_root()
 		capture(
 			"builder_page_published", "builder", properties=self.publish_event_properties(is_first_publish)
 		)
@@ -848,6 +856,37 @@ class BuilderPage(WebsiteGenerator):
 	def is_home_page(self):
 		"""Check if this page is set as the home page in Builder Settings."""
 		return frappe.get_cached_value("Builder Settings", "Builder Settings", "home_page") == self.route
+
+	def route_shared(self, route: str | None = None) -> bool:
+		"""Whether another page has this route (a live page and its staging copy share one)."""
+		return bool(
+			frappe.db.exists("Builder Page", {"route": route or self.route, "name": ("!=", self.name)})
+		)
+
+	def carry_home_page_from(self, old_route: str | None):
+		"""The home page stays the home page under its new route, so the site's root doesn't lose it."""
+		home_page = frappe.get_cached_value("Builder Settings", "Builder Settings", "home_page")
+		if not old_route or home_page != old_route or self.route_shared(old_route):
+			return
+		dynamic = ":" in self.route or "<" in self.route
+		frappe.db.set_single_value("Builder Settings", "home_page", None if dynamic else self.route)
+
+	def claim_site_root(self):
+		"""Make this live page the site's home page when it is the site's only live page and nothing answers the
+		site's root yet, so visitors at the site's address see it instead of a login page."""
+		from builder.builder.doctype.builder_settings.builder_settings import site_has_home_page
+
+		if self.is_template or self.authenticated_access or not self.route:
+			return
+		if ":" in self.route or "<" in self.route:
+			return
+		if frappe.db.exists("Builder Page", {"published": 1, "is_template": 0, "name": ("!=", self.name)}):
+			return
+		if site_has_home_page():
+			return
+		settings = frappe.get_single("Builder Settings")
+		settings.home_page = self.route
+		settings.save(ignore_permissions=True)
 
 
 def replace_component_in_blocks(blocks, target_component, replace_with) -> list[dict]:
