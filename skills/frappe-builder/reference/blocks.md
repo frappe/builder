@@ -22,7 +22,7 @@
 
 - Values are CSS strings with units: a bare number is emitted as-is (`width: 100` does nothing).
 - Breakpoints: `tabletStyles` apply at 1023px and below, `mobileStyles` at 576px and below. The editor frames are 1400, 800 and 420 wide.
-- States are prefixed keys with one colon: `hover:color`, `focus:borderColor`, `before:content` (quote the value: `"'x'"`). `::before` doesn't work.
+- States are prefixed keys with one colon, for any pseudo-class or pseudo-element: `hover:color`, `active:transform`, `focus-visible:outline`, `before:content` (quote the value: `"'x'"`). `::before` doesn't work.
 - Unbalanced parentheses in a value get escaped and the rule breaks.
 - `fontFamily` is one bare Google Fonts family (`"Fraunces"`); it loads automatically. A stack (`"Inter, sans-serif"`) or `inherit` is mangled into a bad font request.
 - `background` with a `var()` works live but the editor canvas drops it; use `backgroundColor`/`backgroundImage`.
