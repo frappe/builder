@@ -4,8 +4,9 @@
 """Plugins that Bob writes on this site.
 
 A plugin Bob writes is a package like any other: built here from Bob's module, run
-through the same `validate_package` checks as a Hub release, and installed for
-everyone who edits the site. Only a plugin manager can have Bob write one.
+through the same `validate_package` checks as a Hub release. It runs only in the
+editor of the user who had Bob write it, and only that user can change it. Only a
+plugin manager can have Bob write one.
 """
 
 import hashlib

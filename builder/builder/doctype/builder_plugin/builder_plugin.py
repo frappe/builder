@@ -65,6 +65,7 @@ class BuilderPlugin(Document):
 	def validate(self):
 		self.validate_identity()
 		self.validate_source()
+		self.validate_creator()
 		self.validate_checksum()
 		self.validate_icon()
 		self.validate_readme()
@@ -129,6 +130,20 @@ class BuilderPlugin(Document):
 		):
 			return
 		frappe.throw(_("A plugin's source cannot change after it is installed."))
+
+	def validate_creator(self):
+		# a Bob plugin runs only for its owner (installations.is_runnable_for_user), so no one else may change its
+		# release or who owns it. Frappe sets the owner on insert from the session user.
+		if self.source != "Bob" or self.is_new():
+			return
+		creator = self.get_doc_before_save().owner
+		if self.owner != creator or (
+			frappe.session.user != creator
+			and (self.has_value_changed("version") or self.has_value_changed("checksum"))
+		):
+			frappe.throw(
+				_("Only the user who made this plugin with Bob can change it."), frappe.PermissionError
+			)
 
 	def validate_checksum(self):
 		if self.checksum and not CHECKSUM_PATTERN.fullmatch(self.checksum):
