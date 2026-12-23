@@ -155,6 +155,23 @@ class TestBuilderPage(IntegrationTestCase):
 		finally:
 			frappe.local.request = previous
 
+	def test_get_preview_html_links_from_the_host_a_screenshot_serves(self):
+		"""A screenshot serves this site's files only from get_host_url() (Frappe's Chromium
+		interceptor), so the preview's <base> names that host, with or without an outer request."""
+		from frappe.utils.pdf import get_host_url
+		from werkzeug.test import EnvironBuilder
+		from werkzeug.wrappers import Request
+
+		self.assertIn(f'<base href="{get_host_url()}test-page">', self.page.get_preview_html())
+
+		previous = getattr(frappe.local, "request", None)
+		try:
+			outer = EnvironBuilder(base_url="https://pages.example.com/")
+			frappe.local.request = Request(outer.get_environ())
+			self.assertIn('<base href="https://pages.example.com/test-page">', self.page.get_preview_html())
+		finally:
+			frappe.local.request = previous
+
 	def test_get_preview_html_can_force_dark_mode(self):
 		form_dict = frappe.local.form_dict
 

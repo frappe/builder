@@ -6,7 +6,7 @@ import hashlib
 import re
 from contextlib import nullcontext, suppress
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 import bs4 as bs
 import frappe
@@ -14,6 +14,7 @@ import frappe.utils
 from frappe.utils import get_datetime, now, sbool, set_request
 from frappe.utils.caching import redis_cache
 from frappe.utils.jinja import render_template
+from frappe.utils.pdf import get_host_url
 from frappe.utils.telemetry import capture
 from frappe.website.page_renderers.document_page import DocumentPage
 from frappe.website.path_resolver import evaluate_dynamic_routes
@@ -850,8 +851,17 @@ class BuilderPage(WebsiteGenerator):
 		# The render gets its own form_dict: a scheme left behind (even as None) leaks
 		# into the caller's later renders, and dynamic routes quote every value.
 		previous_form_dict = frappe.local.form_dict
+		# The fake request keeps the caller's host and scheme: the page's <base> is built from
+		# them, and a screenshot serves this site's files only from that host (Frappe's
+		# Chromium interceptor). On localhost, every /files image came out broken.
+		host_url = get_host_url()
 		try:
-			set_request(method="GET", path=f"/{self.route or ''}")
+			set_request(
+				method="GET",
+				path=f"/{self.route or ''}",
+				base_url=host_url,
+				headers={"X-Forwarded-Proto": urlsplit(host_url).scheme},
+			)
 			frappe.local.request.for_preview = True
 			frappe.local.no_cache = 1
 			frappe.local.form_dict = frappe._dict({**previous_form_dict, **(route_variables or {})})
