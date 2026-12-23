@@ -9,6 +9,7 @@ reachable — a missing Chromium must never fail the turn."""
 
 import base64
 import html
+import json
 import logging
 from typing import TYPE_CHECKING
 
@@ -40,8 +41,10 @@ MAX_TILES = 3
 
 
 MAX_CONTRAST_LINES = 20
-# light then dark on one render: the root's data-prefers-color-scheme flips light-dark() tokens
-CONTRAST_CHECK = r"""() => {
+# One pass per scheme on one render, the elements kept between passes in window.__builderContrast: the root's
+# data-prefers-color-scheme flips light-dark() tokens, and measure_contrast emulates the scheme for the page's own
+# prefers-color-scheme media queries.
+CONTRAST_MEASURE = r"""(scheme) => {
   const parse = (c) => {
     let m = c.match(/^rgba?\(([^)]+)\)/);
     if (m) { const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat); return {r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1}; }
@@ -64,17 +67,20 @@ CONTRAST_CHECK = r"""() => {
     while (layers.length) out = over(layers.pop(), out);
     return out;
   };
-  const items = [];
-  for (const el of document.body.querySelectorAll('*')) {
-    if (['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
-    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
-    const text = own || (['INPUT', 'TEXTAREA'].includes(el.tagName) ? (el.value || el.placeholder || '').trim() : '');
-    if (!text) continue;
-    const box = el.getBoundingClientRect(); const cs = getComputedStyle(el);
-    if (box.width < 1 || box.height < 1 || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
-    items.push({el, text: text.slice(0, 60), tag: el.tagName.toLowerCase()});
-  }
-  const measure = (dark) => items.map(({el}) => {
+  const collect = () => {
+    const items = [];
+    for (const el of document.body.querySelectorAll('*')) {
+      if (['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
+      const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+      const text = own || (['INPUT', 'TEXTAREA'].includes(el.tagName) ? (el.value || el.placeholder || '').trim() : '');
+      if (!text) continue;
+      const box = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+      if (box.width < 1 || box.height < 1 || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      items.push({el, text: text.slice(0, 60), tag: el.tagName.toLowerCase()});
+    }
+    return items;
+  };
+  const measure = (items, dark) => items.map(({el}) => {
     const cs = getComputedStyle(el); let fg = parse(cs.color); const bg = behind(el, dark);
     if (!fg || !bg || fg.a === 0) return null;
     const own = cs.color;
@@ -83,13 +89,23 @@ CONTRAST_CHECK = r"""() => {
     const size = parseFloat(cs.fontSize); const large = size >= 24 || (parseInt(cs.fontWeight) >= 700 && size >= 18.66);
     return {own, fg: hex(fg), bg: hex(bg), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10, need: large ? 3 : 4.5};
   });
-  // a transition would hand back the old theme's colour for its first frame
-  const still = document.createElement('style');
-  still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
-  document.head.appendChild(still);
-  const root = document.documentElement; const before = root.getAttribute('data-prefers-color-scheme');
-  root.setAttribute('data-prefers-color-scheme', 'light'); const light = measure(false);
-  root.setAttribute('data-prefers-color-scheme', 'dark'); const dark = measure(true);
+  const root = document.documentElement;
+  if (!window.__builderContrast) {
+    // a transition would hand back the old theme's colour for its first frame
+    const still = document.createElement('style');
+    still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.appendChild(still);
+    window.__builderContrast = {items: collect(), still, before: root.getAttribute('data-prefers-color-scheme')};
+  }
+  const state = window.__builderContrast;
+  root.setAttribute('data-prefers-color-scheme', scheme);
+  state[scheme] = measure(state.items, scheme === 'dark');
+}"""
+
+# Pairs the light and dark passes into the unreadable rows, and puts the page back as it was.
+CONTRAST_REPORT = r"""() => {
+  const state = window.__builderContrast; delete window.__builderContrast;
+  const {items, light, dark, before, still} = state; const root = document.documentElement;
   if (before === null) root.removeAttribute('data-prefers-color-scheme'); else root.setAttribute('data-prefers-color-scheme', before);
   still.remove();
   const seen = new Set(); const out = [];
@@ -140,7 +156,7 @@ def capture_with_contrast(
 
 	def inspect(page):
 		try:
-			found["rows"] = evaluate(page, CONTRAST_CHECK)
+			found["rows"] = measure_contrast(page, color_scheme)
 		except Exception:
 			logger.warning("preview_page: contrast check failed", exc_info=True)
 
@@ -154,6 +170,18 @@ def capture_with_contrast(
 		color_scheme=color_scheme,
 	)
 	return image, found.get("rows")
+
+
+def measure_contrast(page, color_scheme: str | None) -> list[dict]:
+	"""The text left unreadable in light or dark mode, each measured with the page's own
+	prefers-color-scheme media queries matching; the page keeps `color_scheme` after."""
+	from builder.html_preview_image import emulate_media, evaluate
+
+	for scheme in COLOR_SCHEMES:
+		emulate_media(page, scheme)
+		evaluate(page, f"() => ({CONTRAST_MEASURE})({json.dumps(scheme)})")
+	emulate_media(page, color_scheme)
+	return evaluate(page, CONTRAST_REPORT)
 
 
 def contrast_note(rows: list[dict] | None) -> str:

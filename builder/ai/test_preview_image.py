@@ -351,3 +351,21 @@ class TestCaptureOptions(UnitTestCase):
 		self.assertEqual(len(tiles), 1)
 		self.assertEqual(Image.open(io.BytesIO(tiles[0])).height, 1000)
 		self.assertTrue(whole)
+
+
+class TestContrastMediaQueries(IntegrationTestCase):
+	PAGE = (
+		"<!doctype html><html><head><style>body{background:#fff;color:#000}"
+		"@media (prefers-color-scheme: dark){body{background:#111}}</style></head>"
+		"<body><p>Fresh bread</p></body></html>"
+	)
+
+	def unreadable(self, color_scheme: str | None) -> list[str]:
+		from builder.ai.agent.tools.preview import capture_with_contrast
+
+		_image, rows = capture_with_contrast(self.PAGE, "mobile", color_scheme=color_scheme)
+		return [row["scheme"] for row in rows]
+
+	def test_each_mode_is_measured_with_its_own_media_queries(self):
+		self.assertEqual(self.unreadable(None), ["dark"])
+		self.assertEqual(self.unreadable("dark"), ["dark"])
