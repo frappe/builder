@@ -82,6 +82,7 @@
 </template>
 
 <script setup lang="ts">
+import { markNewPage } from "@/components/ai/newPage";
 import { __ } from "@/translation";
 import { useDashboardState } from "@/composables/useDashboardState";
 import builderProjectFolder from "@/data/builderProjectFolder";
@@ -211,6 +212,7 @@ const useTemplate = (page: TemplatePageSummary) => {
 				source: page.live_url ? "hub" : "local",
 			});
 			showTemplatesDialog.value = false;
+			markNewPage(newPageName);
 			router.push({ name: "builder", params: { pageId: newPageName }, force: true });
 			pageStore.setPage(newPageName);
 		});

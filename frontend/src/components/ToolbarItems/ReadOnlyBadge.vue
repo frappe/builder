@@ -13,6 +13,7 @@
 	</div>
 </template>
 <script setup lang="ts">
+import { markNewPage } from "@/components/ai/newPage";
 import { __ } from "@/translation";
 import router from "@/router";
 import usePageStore from "@/stores/pageStore";
@@ -27,6 +28,7 @@ const duplicateToEdit = async () => {
 		})
 			.submit({ template_page: pageStore.activePage?.name })
 			.then((newPageName: string) => {
+				markNewPage(newPageName);
 				router.push({ name: "builder", params: { pageId: newPageName }, force: true });
 				pageStore.setPage(newPageName);
 			}),
