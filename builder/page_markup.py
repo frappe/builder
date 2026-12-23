@@ -24,6 +24,14 @@ LOCK_SECONDS = 60
 OUTLINE_LIMIT = 20_000
 EMPTY = "The page has no blocks yet: write_page builds it from markup."
 BUSY = "Bob is working on this page right now. Try again in a minute."
+KEEPS_DATA_SCRIPT = (
+	"the markup lists repeated items inline, which would replace this page's data script. Bind repeat() to a key "
+	"the data script sets, or write the items as blocks."
+)
+SETS_DATA_SCRIPT = (
+	"The repeated items the markup listed inline are now the page's data script, which is live at once, unlike "
+	"the draft's blocks."
+)
 
 
 @frappe.whitelist(methods=["GET"])
@@ -77,24 +85,41 @@ class PageMarkup:
 			report, accepted = EditScript(tree, self.sets(root)).run(ops)
 			if accepted:
 				page_writer.save_draft_blocks(self.page, tree.root)
+				commit()
 		return report + composition_notes(tree.root)
 
 	def write(self, text: str) -> str:
-		with self.locked():
-			snapshot = None
-			if page_writer.load_page_root(self.page) is not None:
-				snapshot = save_page_version(self.page, "Manual", "Before write_page")
-			errors: list = []
-			root, _data_script = page_writer.persist_page(self.page, text, errors)
-		if root is None:
+		errors: list = []
+		blocks, data_script = page_writer.expand_page_markup(text, errors=errors)
+		if not blocks:
 			return "FAILED: no block in the markup parsed, so the draft is unchanged." + dropped(errors)
+		if data_script and (self.doc.page_data_script or "").strip():
+			return f"FAILED: {KEEPS_DATA_SCRIPT}"
+		with self.locked():
+			snapshot = self.snapshot()
+			root, _data_script = page_writer.persist_page(self.page, text, [])
+			commit()
 		frappe.cache.delete_value(self.sets_key())
 		lines = [f"Wrote the draft of {self.label()}."]
 		if snapshot:
 			lines.append(
 				f"The draft before it is snapshot {snapshot}: its restore_snapshot method puts it back."
 			)
+		if data_script:
+			lines.append(SETS_DATA_SCRIPT)
 		return "\n".join(lines) + dropped(errors) + composition_notes(root) + "\n\n" + outline(root)
+
+	def snapshot(self) -> str | None:
+		"""A snapshot of the page as it is, unless it has no blocks: a new one, or the last manual one when nothing
+		changed since."""
+		if page_writer.load_page_root(self.page) is None:
+			return None
+		return save_page_version(self.page, "Manual", "Before write_page") or frappe.db.get_value(
+			"Builder Snapshot",
+			{"reference_doctype": "Builder Page", "reference_name": self.page, "snapshot_type": "Manual"},
+			"name",
+			order_by="creation desc",
+		)
 
 	def label(self) -> str:
 		return f"Page {self.page} '{self.doc.page_title or ''}' (route /{self.doc.route or ''})"
@@ -134,6 +159,11 @@ class PageMarkup:
 		found: dict = {}
 		markup.dump_block(root, refs=markup.short_refs(root), sets=found)
 		return found
+
+
+def commit() -> None:
+	"""Before the page lock goes: whatever takes it next, Bob's turn or another edit, reads this draft."""
+	frappe.db.commit()  # nosemgrep
 
 
 def outline(root: dict) -> str:

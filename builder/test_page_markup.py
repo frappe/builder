@@ -5,7 +5,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from builder.ai import locks
-from builder.page_markup import BUSY, edit_page, read_page, write_page
+from builder.builder.page_versions import save_page_version
+from builder.page_markup import BUSY, KEEPS_DATA_SCRIPT, SETS_DATA_SCRIPT, edit_page, read_page, write_page
 
 CARDS = """section {display:flex;gap:24px;padding:64px 32px} // Menu
   div {padding:24px;border-radius:12px;background:#fff8ee}
@@ -17,6 +18,12 @@ CARDS = """section {display:flex;gap:24px;padding:64px 32px} // Menu
   div {padding:24px;border-radius:12px;background:#fff8ee}
     h3 "Focaccia" {font-size:22px;color:#3b2a1a}
     p "Saturdays" {font-size:15px;color:#6b5440}
+"""
+
+
+INLINE_ITEMS = """section
+  div repeat(breads=[{"name": "Focaccia"}, {"name": "Rye"}])
+    p bind(text=name)
 """
 
 
@@ -95,13 +102,42 @@ class TestPageMarkup(IntegrationTestCase):
 		self.assertTrue(frappe.db.exists("Builder Snapshot", snapshot))
 		self.assertNotIn("Seeded rye", json.dumps(self.draft()))
 
-	def test_markup_that_does_not_parse_leaves_the_draft(self):
+	def test_markup_that_does_not_parse_leaves_the_draft_and_takes_no_snapshot(self):
 		write_page(self.page.name, CARDS)
+		before = self.snapshots()
 
 		reply = write_page(self.page.name, "{{{")
 
 		self.assertIn("FAILED", reply)
 		self.assertIn("Seeded rye", json.dumps(self.draft()))
+		self.assertEqual(self.snapshots(), before)
+
+	def test_a_write_right_after_a_manual_snapshot_names_that_snapshot(self):
+		write_page(self.page.name, CARDS)
+		manual = save_page_version(self.page.name, "Manual", "Mine")
+
+		reply = write_page(self.page.name, 'section\n  h1 "Closed for Diwali"')
+
+		self.assertEqual(re.search(r"snapshot (\S+):", reply).group(1), manual)
+
+	def test_inline_repeat_items_never_replace_a_data_script(self):
+		frappe.db.set_value("Builder Page", self.page.name, "page_data_script", "data.breads = []")
+
+		reply = write_page(self.page.name, INLINE_ITEMS)
+
+		self.assertIn(KEEPS_DATA_SCRIPT, reply)
+		self.assertEqual(
+			frappe.db.get_value("Builder Page", self.page.name, "page_data_script"), "data.breads = []"
+		)
+
+	def test_inline_repeat_items_on_a_page_without_a_data_script_say_they_are_live(self):
+		reply = write_page(self.page.name, INLINE_ITEMS)
+
+		self.assertIn(SETS_DATA_SCRIPT, reply)
+		self.assertIn("Focaccia", frappe.db.get_value("Builder Page", self.page.name, "page_data_script"))
+
+	def snapshots(self) -> int:
+		return frappe.db.count("Builder Snapshot", {"reference_name": self.page.name})
 
 	def test_an_edit_waits_for_bobs_turn(self):
 		write_page(self.page.name, CARDS)

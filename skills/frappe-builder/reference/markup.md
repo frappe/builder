@@ -7,9 +7,12 @@ stored as 60 kB of block JSON reads in about 30 kB of markup, and an edit sends 
 | --- | --- | --- |
 | `builder.page_markup.read_page` with `page`, optional `ref` | `read_page` | The draft as markup: style sets, then each block with its `@ref`. Past 45 kB an outline without styles; `ref` reads one block in full. |
 | `builder.page_markup.edit_page` with `page`, `ops` | `edit_page` | Runs an edit script on the draft. Ops that apply are saved; the reply names each failure and the refs of added blocks. |
-| `builder.page_markup.write_page` with `page`, `markup` | `write_page` | Replaces the whole draft. For a new page (create the `Builder Page` first) or a full redesign. A page that had blocks is snapshotted first; the reply names the snapshot and gives every block's ref. |
+| `builder.page_markup.write_page` with `page`, `markup` | `write_page` | Replaces the whole draft. For a new page (create the `Builder Page` first) or a full redesign. A page that had blocks is snapshotted first; the reply names the snapshot and lists the blocks with their refs. |
 
-All three work on the draft: publish as `SKILL.md` says. `edit_page` and `write_page` refuse while Builder's AI is editing the same page.
+All three work on the draft: publish as `SKILL.md` says. `edit_page` and `write_page` refuse while Builder's AI is
+editing the same page. Two changes reach visitors at once: `repeat(key=[…])` items written inline become the page's
+data script (`write_page` refuses them on a page that has one), and `props(…)` on an instance of a component that
+declares no props declares them on the component, on every page that embeds it.
 
 ## The format
 
