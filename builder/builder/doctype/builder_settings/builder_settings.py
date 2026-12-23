@@ -77,8 +77,39 @@ class BuilderSettings(Document):
 
 
 def get_website_user_home_page(session_user=None):
+	"""The home page set here, unless nothing answers its route (its page was deleted, renamed or never published):
+	the site's root then falls back as if none were set, instead of answering 404."""
 	home_page = frappe.get_cached_value("Builder Settings", None, "home_page")
-	return home_page
+	if home_page and route_is_served(home_page):
+		return home_page
+	return None
+
+
+def route_is_served(route: str) -> bool:
+	from frappe.website.path_resolver import PathResolver
+
+	from builder.builder.doctype.builder_page.builder_page import find_page_with_path
+
+	route = route.strip("/ ")
+	# "index" is the home page itself
+	if route in ("", "index") or find_page_with_path(route):
+		return True
+	try:
+		return PathResolver(route).is_valid_path()
+	except Exception:
+		# a renderer that refuses this request (a protected page) still serves the route
+		return True
+
+
+def site_has_home_page() -> bool:
+	"""Whether anything other than Frappe's login page answers the site's root for a visitor."""
+	return bool(
+		get_website_user_home_page()
+		or frappe.db.get_single_value("Website Settings", "home_page")
+		or frappe.get_hooks("home_page")
+		or frappe.get_hooks("website_user_home_page")
+		or frappe.get_hooks("role_home_page")
+	)
 
 
 @frappe.whitelist()
