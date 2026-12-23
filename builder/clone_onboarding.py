@@ -11,6 +11,7 @@ from frappe.utils import get_email_address
 from frappe.utils.password import remove_encrypted_password
 
 from builder.public_fetch import public_session
+from builder.utils import NOT_RATE_LIMITED
 from builder.www._builder import get_cloud_settings
 
 SERVICE_URL = "https://clone.frappe.page"
@@ -57,7 +58,7 @@ def clone_status() -> dict | None:
 	return view
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"], rate_limit=None)  # nosemgrep
+@frappe.whitelist(allow_guest=True, methods=["GET"], **NOT_RATE_LIMITED)  # nosemgrep
 def confirm_clone_request(nonce: str) -> bool:
 	"""The clone service calls back here: only this site knows the nonce it sent."""
 	key = nonce_key(nonce)

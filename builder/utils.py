@@ -32,6 +32,11 @@ from werkzeug.routing import Rule
 
 from builder.public_fetch import public_session
 
+# Frappe before v15.131.0 / v16.66.0 has no rate_limit argument
+NOT_RATE_LIMITED = (
+	{"rate_limit": None} if "rate_limit" in inspect.signature(frappe.whitelist).parameters else {}
+)
+
 
 def compact_json(obj) -> str:
 	return frappe.as_json(obj, indent=None, separators=(",", ":"))
