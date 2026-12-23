@@ -3,6 +3,7 @@
 
 
 import importlib
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import frappe
@@ -10,14 +11,17 @@ from frappe.desk.form.load import getdoc
 from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request
 from frappe.website.serve import get_response, get_response_content
+from frappe.website.utils import get_home_page
 
 from builder.builder.component_versions import ensure_component_version
 from builder.builder.doctype.builder_page.builder_page import (
 	BuilderPageRenderer,
+	find_page_with_path,
 	get_web_pages_with_dynamic_routes,
 	resolve_editor_path,
 	resolve_path,
 )
+from builder.builder.doctype.builder_settings.builder_settings import get_website_user_home_page
 from builder.builder.tests import hosting_hooks as hooks
 from builder.builder.tests.hosting_hooks import hosting_hooks, no_say, refuse, refuse_every_request
 from builder.utils import Block
@@ -2820,3 +2824,88 @@ def query_a_missing_column(*args):
 
 def dynamic_page_names() -> list[str]:
 	return [page.name for page in get_web_pages_with_dynamic_routes()]
+
+
+@contextmanager
+def site_without_home_page():
+	"""A site with no home page and no live page, as it was afterwards"""
+	frappe.db.savepoint("site_without_home_page")
+	try:
+		frappe.db.set_single_value("Builder Settings", "home_page", "")
+		frappe.db.set_single_value("Website Settings", "home_page", "")
+		frappe.db.set_value("Builder Page", {"published": 1}, "published", 0)
+		yield
+	finally:
+		frappe.db.rollback(save_point="site_without_home_page")
+		frappe.clear_document_cache("Builder Settings", "Builder Settings")
+		frappe.cache.delete_key("home_page")
+		find_page_with_path.clear_cache()
+
+
+def home_page_setting() -> str | None:
+	return frappe.db.get_single_value("Builder Settings", "home_page")
+
+
+class TestSiteRoot(IntegrationTestCase):
+	def test_the_only_live_page_becomes_the_home_page(self):
+		with site_without_home_page():
+			page = insert_page("test-first-home", "First Home")
+			page.publish()
+			self.assertEqual(home_page_setting(), "test-first-home")
+			with self.set_user("Guest"):
+				self.assertIn("First Home", get_response_content("/"))
+
+	def test_a_second_live_page_leaves_the_home_page_alone(self):
+		with site_without_home_page():
+			insert_page("test-first-home", "First Home").publish()
+			insert_page("test-second-page", "Second Page").publish()
+			self.assertEqual(home_page_setting(), "test-first-home")
+
+	def test_a_site_with_other_live_pages_gets_no_home_page(self):
+		with site_without_home_page():
+			insert_page("test-live-one", "Live One").publish()
+			frappe.db.set_single_value("Builder Settings", "home_page", "")
+			insert_page("test-live-two", "Live Two").publish()
+			self.assertFalse(home_page_setting())
+
+	def test_website_settings_home_page_keeps_the_root(self):
+		with site_without_home_page():
+			frappe.db.set_single_value("Website Settings", "home_page", "about")
+			insert_page("test-first-home", "First Home").publish()
+			self.assertFalse(home_page_setting())
+
+	def test_dynamic_and_protected_pages_never_become_the_home_page(self):
+		with site_without_home_page():
+			insert_page("test-posts/:slug", "Post").publish()
+			protected = insert_page("test-members", "Members")
+			protected.authenticated_access = 1
+			protected.publish()
+			self.assertFalse(home_page_setting())
+
+	def test_staging_a_page_does_not_make_it_the_home_page(self):
+		with site_without_home_page():
+			insert_page("test-staged-home", "Staged").publish_to_staging()
+			self.assertFalse(home_page_setting())
+
+	def test_a_home_page_nothing_serves_is_skipped(self):
+		with site_without_home_page():
+			frappe.db.set_single_value("Builder Settings", "home_page", "test-missing-home")
+			self.assertIsNone(get_website_user_home_page())
+			draft = insert_page("test-draft-home", "Draft Home")
+			frappe.db.set_single_value("Builder Settings", "home_page", draft.route)
+			self.assertIsNone(get_website_user_home_page())
+			draft.publish_to_staging()
+			self.assertEqual(get_website_user_home_page(), "test-draft-home")
+
+	def test_the_root_follows_once_the_home_page_goes_live(self):
+		with site_without_home_page():
+			insert_page("test-other-live", "Other Live").publish()
+			page = insert_page("test-later-home", "Later Home")
+			frappe.db.set_single_value("Builder Settings", "home_page", page.route)
+			frappe.cache.delete_key("home_page")
+			with self.set_user("Guest"):
+				self.assertNotEqual(get_home_page(), "test-later-home")
+			page.publish()
+			with self.set_user("Guest"):
+				self.assertEqual(get_home_page(), "test-later-home")
+

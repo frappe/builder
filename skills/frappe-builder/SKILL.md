@@ -19,6 +19,7 @@ With a shell, read `reference/cli.md` first: `scripts/builder.py` in this skill'
 - A new page: create a `Builder Page` with `page_title` and `route`.
 - Preview a draft: `builder.api.get_page_preview_html` with `page` renders it with the live data script and scripts. An error there is the error visitors would get.
 - Publish a page with its `publish` method; it returns the route. Over REST, POST `/api/resource/Builder Page/<name>` with `{"run_method": "publish"}` in the JSON body.
+- The site's root (`/`) serves the page whose route is Builder Settings `home_page`. Publishing the site's only live page makes it the home page when nothing else answers `/`; to change it, set `home_page` to another live page's route.
 
 Only a page's block tree has a draft; visitors see it after publish. Everything else is live when saved: a page's data script and fields, client scripts, tokens, Builder Settings, and component saves (unpinned instances change at once; `builder.api.sync_component` then rewrites the live blocks of every page that embeds the component).
 

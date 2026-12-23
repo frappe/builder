@@ -287,6 +287,13 @@ const usePageStore = defineStore("pageStore", {
 				.then(async () => {
 					this.activePage = await this.fetchActivePage(this.selectedPage as string);
 					this.snapshotsVersion++;
+					if (!staging && !this.isHomePage(this.activePage)) {
+						// the site's only live page becomes its home page when nothing else answers the site's root
+						await builderSettings.reload();
+						if (this.isHomePage(this.activePage)) {
+							toast.success(__("This page is now your site's home page"));
+						}
+					}
 					if (openInBrowser) {
 						this.openPageInBrowser(this.activePage as BuilderPage);
 					}

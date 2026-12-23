@@ -330,6 +330,8 @@ class BuilderPage(WebsiteGenerator):
 		get_web_pages_with_dynamic_routes.clear_cache()
 		find_page_with_path.clear_cache()
 		clear_cache(self.route)
+		# the site's root falls back while no page serves the home page's route (get_website_user_home_page)
+		frappe.cache.delete_key("home_page")
 
 	def cleanup_standard_page_exports(self, app: str) -> None:
 		"""Delete this page's exported files, and its orphaned dependencies, from the given app."""
@@ -432,6 +434,7 @@ class BuilderPage(WebsiteGenerator):
 		self.published_at = now()
 		self.promote_draft_blocks()
 		self.save()
+		self.claim_site_root()
 		capture(
 			"builder_page_published", "builder", properties=self.publish_event_properties(is_first_publish)
 		)
@@ -888,6 +891,23 @@ class BuilderPage(WebsiteGenerator):
 	def is_home_page(self):
 		"""Check if this page is set as the home page in Builder Settings."""
 		return frappe.get_cached_value("Builder Settings", "Builder Settings", "home_page") == self.route
+
+	def claim_site_root(self):
+		"""Make this live page the site's home page when it is the site's only live page and nothing answers the
+		site's root yet, so visitors at the site's address see it instead of a login page."""
+		from builder.builder.doctype.builder_settings.builder_settings import site_has_home_page
+
+		if self.is_template or self.authenticated_access or not self.route:
+			return
+		if ":" in self.route or "<" in self.route:
+			return
+		if frappe.db.exists("Builder Page", {"published": 1, "is_template": 0, "name": ("!=", self.name)}):
+			return
+		if site_has_home_page():
+			return
+		settings = frappe.get_single("Builder Settings")
+		settings.home_page = self.route
+		settings.save(ignore_permissions=True)
 
 
 def replace_component_in_blocks(blocks, target_component, replace_with) -> list[dict]:
