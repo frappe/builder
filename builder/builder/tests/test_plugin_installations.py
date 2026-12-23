@@ -55,6 +55,14 @@ class TestInstallations(IntegrationTestCase):
 		self.assertFalse(frappe.has_permission("Builder Plugin", "read"))
 		self.assertEqual(listed(PLUGIN)["name"], PLUGIN)
 
+	def test_a_bob_plugin_has_an_entry_only_for_its_creator(self):
+		make_installation(PLUGIN, source="Bob")
+		self.assertTrue(listed(PLUGIN)["entry_url"])
+
+		frappe.set_user(make_user())
+
+		self.assertIsNone(listed(PLUGIN)["entry_url"])
+
 
 class TestEnableAndDisable(IntegrationTestCase):
 	def setUp(self):

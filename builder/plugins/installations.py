@@ -129,7 +129,8 @@ def describe_installation(installation: str) -> dict:
 		"description": row.description,
 		"icon": row.get_file_url(row.icon),
 		"version": row.version,
-		"entry_url": row.entry_url,
+		# the editor loads only a row with an entry
+		"entry_url": row.entry_url if is_runnable_for_user(row) else None,
 		"source": row.source,
 		"hub_url": row.hub_url,
 		"source_app": row.source_app,
@@ -138,6 +139,11 @@ def describe_installation(installation: str) -> dict:
 		"install_error": row.install_error,
 		"is_development": row.version == DEV_PLUGIN_VERSION,
 	}
+
+
+def is_runnable_for_user(row) -> bool:
+	"""A Bob plugin is code that one site user had Bob write, so it runs only in that user's editor."""
+	return row.source != "Bob" or row.owner == frappe.session.user
 
 
 def describe_source(row) -> str:

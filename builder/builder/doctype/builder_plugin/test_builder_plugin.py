@@ -4,7 +4,12 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from builder.builder.tests.plugin_fixtures import drop_installations, make_installation, write_entry
+from builder.builder.tests.plugin_fixtures import (
+	drop_installations,
+	make_installation,
+	make_user,
+	write_entry,
+)
 
 PLUGIN = "acme/released"
 
@@ -45,6 +50,26 @@ class TestBuilderPlugin(IntegrationTestCase):
 
 		installation.source = "Hub"
 		with self.assertRaises(frappe.ValidationError):
+			installation.save()
+
+	def test_only_the_creator_can_release_a_bob_plugin(self):
+		installation = make_installation(PLUGIN, source="Bob")
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(make_user())
+
+		installation.checksum = "00000000000b"
+		with self.assertRaises(frappe.PermissionError):
+			installation.save()
+
+		installation.reload()
+		installation.enabled = 0
+		installation.save()
+
+	def test_no_one_can_change_who_owns_a_bob_plugin(self):
+		installation = make_installation(PLUGIN, source="Bob")
+
+		installation.owner = make_user()
+		with self.assertRaises(frappe.PermissionError):
 			installation.save()
 
 	def test_a_dev_row_becomes_an_app_plugin_only_through_the_app_sync(self):
