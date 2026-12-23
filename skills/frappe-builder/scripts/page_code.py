@@ -26,8 +26,8 @@ class PageCode:
 				yield (
 					"warn",
 					field,
-					f"{url} is an uploaded file the editor can't show or edit; make it a Builder Client Script"
-					" and link it in client_scripts",
+					f"{url} is an uploaded file the editor can't show or edit; make your code a Builder Client"
+					" Script linked in client_scripts, and load a library from its CDN",
 				)
 
 	def overrides(self):

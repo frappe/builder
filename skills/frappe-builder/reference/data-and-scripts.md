@@ -57,6 +57,7 @@ A `Builder Client Script` (`script_type` `JavaScript` or `CSS`) is a file pages 
 - Toggle classes with `classList`: assigning `className` drops the block's `fb-` class and all its styles.
 - Published pages have no Frappe JS: `fetch('/api/method/...')` with the `X-Frappe-CSRF-Token: frappe.csrf_token` header.
 - Page and site-wide scripts don't run in the editor canvas.
+- A library loads with `import()` from a CDN at an exact version, its addons from the same CDN and version so they share one copy: `https://esm.sh/three@0.188.0` and `https://esm.sh/three@0.188.0/examples/jsm/controls/OrbitControls.js` (or jsDelivr's `/+esm` URLs). A page script is a classic script, where `import … from` and top-level `await` are syntax errors that stop the whole file, so it awaits inside a function: `(async () => { const THREE = await import("https://esm.sh/three@0.188.0"); … })();`. A component script is already an async function and awaits directly.
 
 ## Forms that save
 
