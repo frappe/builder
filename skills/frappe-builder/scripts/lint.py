@@ -36,6 +36,9 @@ SHORTHANDS = {
 }
 
 
+HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
+# distinct hard-coded colours a tree may carry, with no token in use, before its brand colours should be tokens
+TOKENISE_AT = 4
 DYNAMIC_PROP_READ = re.compile(r"\bprops(\.get\(|\??\.?\[)\s*[A-Za-z_]")
 
 
@@ -102,11 +105,34 @@ class Block:
 		return script
 
 
+class Palette:
+	"""The colours a tree's styles hard-code, against the site's Color tokens."""
+
+	def __init__(self, tokens: dict[str, str]):
+		self.token_of = {
+			normal_hex(value): name for name, value in tokens.items() if HEX.fullmatch(value or "")
+		}
+		self.hard_coded: set[str] = set()
+		self.held: dict[str, list[str]] = {}  # colour a token holds -> where it is hard-coded instead
+		self.uses_tokens = False
+
+	@property
+	def untokenised(self) -> bool:
+		return len(self.hard_coded) >= TOKENISE_AT and not self.uses_tokens
+
+	def read(self, text: str, where: str):
+		self.uses_tokens = self.uses_tokens or "var(--" in text
+		for colour in map(normal_hex, HEX.findall(text)):
+			self.hard_coded.add(colour)
+			if colour in self.token_of:
+				self.held.setdefault(colour, []).append(where)
+
+
 class Linter:
 	def __init__(
 		self,
 		roots: list[dict],
-		tokens: set[str] | None,
+		tokens: dict[str, str] | None,
 		components: set[str] | None,
 		kind="page",
 		definitions: dict[str, dict] | None = None,
@@ -114,6 +140,7 @@ class Linter:
 	):
 		self.roots = [Block(root, str(index)) for index, root in enumerate(roots)]
 		self.tokens = tokens
+		self.palette = Palette(tokens or {})
 		self.components = components
 		self.definitions = definitions or {}
 		self.kind = kind
@@ -145,7 +172,27 @@ class Linter:
 				self.check_block(block)
 		if self.kind == "component" and self.roots:
 			self.check_props(self.roots[0])
+		self.check_palette()
 		return self.issues
+
+	def check_palette(self):
+		palette = self.palette
+		for colour, places in palette.held.items():
+			self.issues.append(
+				(
+					"warn",
+					places[0],
+					f"{colour} is token var(--{palette.token_of[colour]}) but is hard-coded in"
+					f" {len(places)} style(s), first here; use the token",
+				)
+			)
+		if palette.untokenised and self.roots:
+			self.add(
+				"warn",
+				self.roots[0],
+				f"{len(palette.hard_coded)} colours are hard-coded and no style uses a token;"
+				" make the brand colours Builder Tokens and use var(--<name>)",
+			)
 
 	def check_block(self, block: Block):
 		self.check_element(block)
@@ -242,6 +289,7 @@ class Linter:
 			)
 		if prop == "fontFamily" and (re.search(r"[,'\"]", text) or text.strip() == "inherit"):
 			self.add("error", block, f"{field}.fontFamily: one bare family name ({text!r})")
+		self.palette.read(text, f"{block.label} {field}.{key}")
 		if self.tokens is not None:
 			for handle in re.findall(r"var\(--([\w-]+)\)", text):
 				if handle not in self.tokens:
@@ -304,3 +352,9 @@ class Linter:
 			self.add("error", block, "fb- classes change on every render; select your own classes")
 		if re.search(r"\.innerHTML\s*=", js):
 			self.add("warn", block, "setting innerHTML throws in the editor canvas; use textContent")
+
+
+def normal_hex(colour: str) -> str:
+	"""#ABC and #aabbcc as one colour."""
+	colour = colour.lower()
+	return "#" + "".join(digit * 2 for digit in colour[1:]) if len(colour) in (4, 5) else colour

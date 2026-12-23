@@ -36,6 +36,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from lint import Block, Linter
+from page_code import PageCode
 from transfer import SiteCopy
 from tree import InstanceBuilder, block_ids, parse_blocks, walk
 
@@ -289,14 +290,37 @@ def site_names(ctl: Frappectl | None, doctype: str) -> set[str] | None:
 	return {row["name"] for row in ctl.names(doctype)} if ctl else None
 
 
+def site_tokens(ctl: Frappectl | None) -> dict[str, str] | None:
+	if not ctl:
+		return None
+	return {row["name"]: row.get("value") or "" for row in ctl.names("Builder Token", fields="name,value")}
+
+
+def page_code(ctl: Frappectl | None, path: Path) -> PageCode | None:
+	"""The pulled page's head and body HTML, and the CSS of the client scripts it links when there is a site."""
+	doc_path = path.with_name("doc.json")
+	if not doc_path.exists():
+		return None
+	doc = json.loads(doc_path.read_text())
+	linked = (doc.get("client_scripts") or []) if ctl else []
+	styles = {}
+	for row in linked:
+		script = ctl.get("Builder Client Script", row["builder_script"])
+		if script.get("script_type") == "CSS":
+			styles[script["name"]] = script.get("script") or ""
+	return PageCode(doc.get("head_html"), doc.get("body_html"), styles)
+
+
 def lint(ctl: Frappectl | None, path: Path) -> int:
 	kind = "component" if path.name == "block.json" else "page"
 	roots, components = roots_of(path), site_names(ctl, "Builder Component")
 	definitions = {cid: ctl.definition(cid) for cid in used_components(roots) & (components or set())}
 	script = path.with_name("data_script.py")
 	data_script = script.read_text() if kind == "component" and script.exists() else ""
-	linter = Linter(roots, site_names(ctl, "Builder Token"), components, kind, definitions, data_script)
+	linter = Linter(roots, site_tokens(ctl), components, kind, definitions, data_script)
 	issues = linter.run()
+	if kind == "page" and (code := page_code(ctl, path)):
+		issues += code.run()
 	for level, where, message in issues:
 		print(f"{level:5} {where}: {message}")
 	errors = sum(1 for level, _, _ in issues if level == "error")
