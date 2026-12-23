@@ -162,11 +162,21 @@ def contrast_note(rows: list[dict] | None) -> str:
 		lines.append(f"- and {len(rows) - MAX_CONTRAST_LINES} more")
 	return (
 		"\n\nUnreadable text, measured on this render in light and dark mode (visitors get the one "
-		"their device uses):\n" + "\n".join(lines) + "\nA colour that stays fixed next to one that "
-		"changes with the theme is the cause: give the text and the background behind it both "
-		"tokens (a dark block is background on the ink token, text on the paper token), or keep "
-		"both fixed. Fix these before you finish. This list already covers both themes, so a "
-		"dark capture isn't needed to find them; keep a preview to confirm the fix."
+		"their device uses):\n" + "\n".join(lines) + "\nPick a text colour further from its "
+		"background. " + theme_cause(rows) + "Fix these before you finish. This list already covers "
+		"both themes, so a dark capture isn't needed to find them; keep a preview to confirm the fix."
+	)
+
+
+def theme_cause(rows: list[dict]) -> str:
+	"""Blame the theme only where a fixed colour meets one that changes with it: two fixed
+	colours are simply too close, and tokens wouldn't help."""
+	if all(row["fgFixed"] == row["bgFixed"] for row in rows):
+		return ""
+	return (
+		"Where one colour stays fixed and the other changes with the theme, that is the cause: "
+		"give the text and the background behind it both tokens (a dark block is background on "
+		"the ink token, text on the paper token), or keep both fixed. "
 	)
 
 

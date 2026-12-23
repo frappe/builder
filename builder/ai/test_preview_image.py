@@ -9,7 +9,12 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.loop import AgentRunner
 from builder.ai.agent.page.workspace import PageWorkspace
-from builder.ai.agent.tools.preview import attach_block_images, render_page_image, run_preview_page
+from builder.ai.agent.tools.preview import (
+	attach_block_images,
+	contrast_note,
+	render_page_image,
+	run_preview_page,
+)
 from builder.ai.screen import ScreenContext
 from builder.ai.session import page_home
 from builder.ai.test_page_changes import heading, make_page
@@ -294,3 +299,28 @@ class TestPreviewPageErrors(IntegrationTestCase):
 		self.assertIn("NameError", out)
 		self.assertIn("line 3", out)
 		self.assertEqual(ctx.workspace.preview_count, 0)
+
+
+class TestContrastNote(IntegrationTestCase):
+	def row(self, fg_fixed: bool, bg_fixed: bool) -> dict:
+		return {
+			"scheme": "light",
+			"tag": "p",
+			"text": "Fresh bread",
+			"fg": "rgb(120, 120, 120)",
+			"bg": "rgb(130, 130, 130)",
+			"fgFixed": fg_fixed,
+			"bgFixed": bg_fixed,
+			"ratio": 1.1,
+		}
+
+	def test_two_fixed_colours_too_close_are_not_blamed_on_the_theme(self):
+		note = contrast_note([self.row(True, True)])
+
+		self.assertIn("Pick a text colour further from its background.", note)
+		self.assertNotIn("that is the cause", note)
+
+	def test_a_fixed_colour_on_a_themed_one_is_named_as_the_cause(self):
+		note = contrast_note([self.row(True, True), self.row(True, False)])
+
+		self.assertIn("changes with the theme, that is the cause", note)
