@@ -11,18 +11,19 @@ With a shell, read `reference/cli.md` first: `scripts/builder.py` in this skill'
 
 ## 1. Edit loop
 
+- **Work on a page in markup** (`reference/markup.md`): `builder.page_markup.read_page`, `edit_page` and `write_page` (on an MCP server, the tools of those names) read and change its draft as lines of markup, with Builder's checks, instead of its block JSON. Before you build or redesign a page, read `reference/design.md` and settle the direction it asks for.
 - A page's tree is `draft_blocks`, or `blocks` while the draft is empty; a component's is `block`. Each is JSON stored as a string: write the whole tree back to `draft_blocks` (or `block`) together with the `modified` value you read. If someone saved in between, the write fails instead of overwriting them: read again and merge.
 - Before a page's first edit, call its `create_manual_snapshot` method with a `label`. To roll back, call `restore_snapshot` with that `Builder Snapshot`'s name: it puts the tree back into the draft.
 - Ask the human to close editor tabs on the page before you write and reload them after: an open tab saves its old tree over your draft on its next edit.
 - A new page: create a `Builder Page` with `page_title` and `route`, and build it as section 2 says.
 - Lint after each write: `builder.lint.lint_page` with `page` checks the draft tree, `head_html`, `body_html` and linked CSS against the site's tokens and components; `builder.lint.lint_component` with `component` checks a definition. Fix every error, and fix each warning or tell the human why it stays. From a shell, `builder.py push` lints first.
-- Preview a draft: `builder.api.get_page_preview_html` with `page` renders it with the live data script and scripts. An error there is the error visitors would get.
+- Preview a draft: `builder.api.get_page_preview_html` with `page` renders it with the live data script and scripts. An error there is the error visitors would get. Look at it too: a screenshot at desktop and mobile (on frappe.page, `screenshot_page`) after each build or change shows what markup can't.
 - Publish a page with its `publish` method; it returns the route. Over REST, POST `/api/resource/Builder Page/<name>` with `{"run_method": "publish"}` in the JSON body.
 - The site's root (`/`) serves the page whose route is Builder Settings `home_page`. Publishing the site's only live page makes it the home page when nothing else answers `/`; to change it, set `home_page` to another live page's route.
 
 Only a page's block tree has a draft; visitors see it after publish. Everything else is live when saved: a page's data script and fields, client scripts, tokens, Builder Settings, and component saves (unpinned instances change at once; `builder.api.sync_component` then rewrites the live blocks of every page that embeds the component).
 
-Done when lint reports no errors, the preview (or the live route, for live writes) shows the change, and the human knows what is live and what is still a draft.
+Done when lint reports no errors, a screenshot of the preview (or the live route, for live writes) shows the change at desktop and mobile, and the human knows what is live and what is still a draft.
 
 ## 2. Build for the editor
 
@@ -44,6 +45,8 @@ The human keeps editing what you build in Builder's editor, so build it from Bui
 
 ## Reference
 
+- `reference/markup.md`: reading and changing a page as markup, and edit scripts.
+- `reference/design.md`: direction, craft rules, layout systems, imagery, pages you play with, AI tells.
 - `reference/blocks.md`: block JSON, styles, breakpoints, tokens, bindings, repeaters, visibility.
 - `reference/data-and-scripts.md`: data scripts on both executors, dynamic routes, client scripts and load order, forms that save.
 - `reference/components.md`: building components, instances and overrides, the editor sandbox, pins and sync. `examples/tabs/` is a working component.
