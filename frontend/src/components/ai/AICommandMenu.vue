@@ -40,7 +40,7 @@
 			class="relative max-h-72 divide-y divide-outline-elevation-2 overflow-y-auto">
 			<div v-for="section in sections" :key="section.key" class="p-1.5">
 				<div
-					v-if="section.group"
+					v-if="section.heading"
 					class="flex h-7 items-center px-2 text-sm font-medium leading-tighter text-ink-gray-4">
 					{{ section.group }}
 				</div>
@@ -120,14 +120,29 @@ const breadcrumb = computed(() =>
 // Enter belongs to the field on a level that has one, so no row may look like it would run
 const highlighted = computed(() => (level.value?.input ? -1 : activeIndex.value));
 
-// consecutive rows that share a group render as one Dropdown-style group
+// consecutive rows that share a group and section render as one Dropdown-style group; the group's label heads
+// only its first section
 const sections = computed(() => {
-	const out: { key: string; group?: string; hasIcons: boolean; rows: { item: MenuItem; index: number }[] }[] =
-		[];
+	const out: {
+		key: string;
+		group?: string;
+		section?: string;
+		heading: boolean;
+		hasIcons: boolean;
+		rows: { item: MenuItem; index: number }[];
+	}[] = [];
 	items.value.forEach((item, index) => {
 		let section = out.at(-1);
-		if (!section || section.group !== item.group) {
-			section = { key: `${index}-${item.group ?? ""}`, group: item.group, hasIcons: false, rows: [] };
+		if (!section || section.group !== item.group || section.section !== item.section) {
+			const heading = !!item.group && section?.group !== item.group;
+			section = {
+				key: `${index}-${item.group ?? ""}-${item.section ?? ""}`,
+				group: item.group,
+				section: item.section,
+				heading,
+				hasIcons: false,
+				rows: [],
+			};
 			out.push(section);
 		}
 		section.rows.push({ item, index });

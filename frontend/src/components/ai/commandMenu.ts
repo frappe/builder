@@ -18,7 +18,10 @@ export type MenuItem = {
 	/** choosing it opens another level */
 	submenu?: boolean;
 	theme?: "red";
+	/** the label over a run of rows; consecutive rows with the same group and section render as one block */
 	group?: string;
+	/** splits a group into blocks with a rule between them and no label of their own, like a provider's labs */
+	section?: string;
 	/** stays listed whatever the filter, like the way to add what the filter didn't find */
 	pinned?: boolean;
 	run: () => MenuStep | Promise<MenuStep>;
