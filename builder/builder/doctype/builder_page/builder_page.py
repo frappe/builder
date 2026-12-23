@@ -899,7 +899,9 @@ class BuilderPage(WebsiteGenerator):
 
 	def route_shared(self, route: str | None = None) -> bool:
 		"""Whether another page has this route (a live page and its staging copy share one)."""
-		return bool(frappe.db.exists("Builder Page", {"route": route or self.route, "name": ("!=", self.name)}))
+		return bool(
+			frappe.db.exists("Builder Page", {"route": route or self.route, "name": ("!=", self.name)})
+		)
 
 	def carry_home_page_from(self, old_route: str | None):
 		"""The home page stays the home page under its new route, so the site's root doesn't lose it."""

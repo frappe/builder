@@ -2924,4 +2924,3 @@ class TestSiteRoot(IntegrationTestCase):
 			page.publish()
 			page.delete()
 			self.assertFalse(home_page_setting())
-
