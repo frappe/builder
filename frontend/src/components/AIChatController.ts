@@ -15,6 +15,7 @@ import type { CreditsEvent } from "@/components/ai/credits";
 import { shortModelLabels } from "@/components/ai/modelLabel";
 import { type AttachedImage, ChatAttachments, sentDocuments, sentImages } from "@/components/ai/attachments";
 import { ChatScroll } from "@/components/ai/chatScroll";
+import { isNewPage } from "@/components/ai/newPage";
 import type { BuildPage } from "@/components/ai/pageChanges";
 import type { AILiveTurn, AIProvider, AITurnRequest, AITurnStep, ChatMessage } from "@/components/ai/types";
 import { buildLocalMessage } from "@/components/ai/blockFields";
@@ -289,6 +290,8 @@ export class AIChatController {
 			if (oldChannel) detachAIChatListeners(this.builderStore.realtime, oldChannel, this.handlers);
 			if (channel) attachAIChatListeners(this.builderStore.realtime, channel, this.handlers);
 			if (!this.canChat.value) return;
+			// a page the user just made gets a chat of its own
+			if (isNewPage(this.pageId.value)) this.newSession();
 			if (!this.sessionId.value && !this.messages.value.length) await this.loadSession();
 			// A build may be mid-stream on this page (opened from a chat's link, or a refresh
 			// mid-generation): replay the buffered stream as live preview.
@@ -392,12 +395,13 @@ export class AIChatController {
 		};
 	}
 
-	/** Load a chat session: the given one, else the current one, else the page's
-	 * most recently used, or a blank chat when there is none. A page can hold
-	 * several parallel sessions; see switchSession/newSession. */
+	/** Load a chat session: the given one, else the current one, else the user's
+	 * most recently used, or a blank chat when there is none or the page is one
+	 * the user just made. See switchSession/newSession. */
 	async loadSession(sessionId?: string) {
 		if (!this.canChat.value || !this.builderStore.isAIEnabled) return;
 		const target = sessionId || this.pendingSessionId || this.sessionId.value || undefined;
+		if (!target && isNewPage(this.pageId.value)) return this.openBlankChat();
 		const epoch = ++this.loadSessionEpoch;
 		this.pendingSessionId = target ?? null;
 		this.isLoadingSession.value = true;
@@ -434,6 +438,14 @@ export class AIChatController {
 				this.pendingSessionId = null;
 			}
 		}
+	}
+
+	/** A blank chat without asking the server, whose answer would be the last chat. */
+	private openBlankChat() {
+		this.invalidateSessionLoads();
+		this.messages.value = [];
+		this.hasLoadedSession.value = true;
+		this.loadSessions();
 	}
 
 	/** Refresh the session-switcher list (fire-and-forget; the panel renders it). */

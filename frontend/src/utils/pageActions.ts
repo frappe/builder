@@ -1,3 +1,4 @@
+import { markNewPage } from "@/components/ai/newPage";
 import builderProjectFolder from "@/data/builderProjectFolder";
 import router from "@/router";
 import useBuilderStore from "@/stores/builderStore";
@@ -69,7 +70,9 @@ export async function insertBlankPage(folder = useBuilderStore().activeFolder): 
 	const page = { page_title: "My Page", draft_blocks: [getRootBlockTemplate()] } as BuilderPage;
 	const projectFolder = await existingFolder(folder);
 	if (projectFolder) page.project_folder = projectFolder;
-	return webPages.insert.submit(page);
+	const inserted: BuilderPage = await webPages.insert.submit(page);
+	markNewPage(inserted.name);
+	return inserted;
 }
 
 // the open page saves through the page store so its unsaved state stays consistent
