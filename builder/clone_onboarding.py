@@ -108,6 +108,12 @@ def disable_clone_user():
 	remove_encrypted_password("User", user, "api_secret")
 
 
+def disable_finished_clone_user():
+	"""Hourly: the page that asks for the status may be closed when the clone finishes."""
+	if frappe.db.exists("User", {"email": CLONE_USER, "enabled": 1}):
+		clone_status()
+
+
 def call_service(endpoint: str, payload: dict, http: str = "POST") -> dict:
 	url = f"{frappe.conf.get('builder_clone_service_url') or SERVICE_URL}/api/method/moveday.api.{endpoint}"
 	session = public_session()
