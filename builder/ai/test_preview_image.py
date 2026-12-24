@@ -1,7 +1,9 @@
 import base64
 import sys
 from contextlib import ExitStack
+from importlib.util import find_spec
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 from frappe.tests import IntegrationTestCase, UnitTestCase
@@ -21,6 +23,7 @@ class TestRenderPageImage(UnitTestCase):
 		render.assert_called_once_with("<p>Hi</p>", width=390, height=844, max_height=8000)
 
 
+@skipUnless(find_spec("frappe.utils.chromium"), "needs frappe.utils.chromium")
 class TestFullPageCapture(UnitTestCase):
 	def setUp(self):
 		super().setUp()
