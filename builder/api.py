@@ -754,6 +754,7 @@ def get_overall_analytics(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	route_filter_type: str = "wildcard",
+	builder_pages_only: bool = False,
 ):
 	return builder_analytics.get_overall_analytics(
 		interval=interval,
@@ -761,6 +762,7 @@ def get_overall_analytics(
 		from_date=from_date,
 		to_date=to_date,
 		route_filter_type=route_filter_type,
+		builder_pages_only=builder_pages_only,
 	)
 
 
