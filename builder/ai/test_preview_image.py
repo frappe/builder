@@ -2,12 +2,21 @@ import base64
 import sys
 from contextlib import ExitStack
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from builder.ai.agent.tools.preview import render_page_image
 from builder.html_preview_image import render_full_page
+
+try:
+	import frappe.utils.chromium
+
+	HAS_CHROMIUM = True
+except ImportError:
+	# older Frappe has no headless Chromium helpers, and render_full_page falls back there
+	HAS_CHROMIUM = False
 
 
 class TestRenderPageImage(UnitTestCase):
@@ -21,6 +30,7 @@ class TestRenderPageImage(UnitTestCase):
 		render.assert_called_once_with("<p>Hi</p>", width=390, height=844, max_height=8000)
 
 
+@skipUnless(HAS_CHROMIUM, "this Frappe has no frappe.utils.chromium")
 class TestFullPageCapture(UnitTestCase):
 	def setUp(self):
 		super().setUp()
@@ -97,6 +107,8 @@ class TestFullPageCapture(UnitTestCase):
 
 		self.generator._close_browser.assert_not_called()
 
+
+class TestFullPageFallback(UnitTestCase):
 	def test_falls_back_to_a_tall_viewport_without_chromium_helpers(self):
 		with (
 			patch.dict(sys.modules, {"frappe.utils.chromium": None}),
