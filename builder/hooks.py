@@ -67,8 +67,8 @@ jinja = {
 # ------------
 
 # before_install = "builder.install.before_install"
-after_install = "builder.install.after_install"
-after_migrate = "builder.install.after_migrate"
+after_install = ["builder.install.after_install", "builder.connector.ensure_gateway_client"]
+after_migrate = ["builder.install.after_migrate", "builder.connector.ensure_gateway_client"]
 after_app_install = "builder.install.after_app_install"
 
 # Uninstallation
