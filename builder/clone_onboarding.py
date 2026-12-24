@@ -7,7 +7,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import get_email_address
+from frappe.utils import add_to_date, get_email_address, now_datetime
 from frappe.utils.password import remove_encrypted_password
 
 from builder.public_fetch import public_session
@@ -106,6 +106,16 @@ def disable_clone_user():
 		return
 	frappe.db.set_value("User", user, {"enabled": 0, "api_key": None})
 	remove_encrypted_password("User", user, "api_secret")
+
+
+def disable_finished_clone_user():
+	"""Hourly: the page that asks for the status may be closed when the clone finishes.
+
+	A key made in the last minutes may belong to a clone that is just starting, while the saved state is still that
+	of the one before."""
+	made = frappe.db.get_value("User", {"email": CLONE_USER, "enabled": 1}, "modified")
+	if made and made < add_to_date(now_datetime(), seconds=-NONCE_SECONDS):
+		clone_status()
 
 
 def call_service(endpoint: str, payload: dict, http: str = "POST") -> dict:

@@ -125,6 +125,7 @@ doc_events = {
 # ---------------
 
 scheduler_events = {
+	"hourly": ["builder.clone_onboarding.disable_finished_clone_user"],
 	"cron": {
 		"*/10 * * * *": [
 			"builder.builder_analytics.ingest_web_page_views_to_duckdb",
