@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
+from frappe.utils import add_to_date, now_datetime
 
 from builder.clone_onboarding import (
 	CLONE_USER,
@@ -16,6 +17,7 @@ from builder.clone_onboarding import (
 	confirm_clone_request,
 	design_for,
 	disable_clone_user,
+	disable_key_of_finished_clone,
 	nonce_key,
 	start_clone,
 )
@@ -82,6 +84,34 @@ class TestCloneStatus(CloneTestCase):
 		service.assert_called_once_with("status", {"move": "m1", "token": "t1"}, http="GET")
 		self.assertEqual(frappe.db.get_value("User", clone_user_id(), ["enabled", "api_key"]), (0, None))
 		disable_clone_user()
+
+
+class TestDisableKeyOfFinishedClone(CloneTestCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_default(STATE_KEY, json.dumps({"clone": "m1", "token": "t1"}))
+		clone_user_keys()
+
+	def issued_minutes_ago(self, minutes: int):
+		issued = add_to_date(now_datetime(), minutes=-minutes)
+		frappe.db.set_value("User", clone_user_id(), "modified", issued, update_modified=False)
+
+	def test_disables_the_key_of_a_clone_nobody_watched_finish(self):
+		self.issued_minutes_ago(30)
+		with patch(SERVICE, return_value={"status": "Done"}):
+			disable_key_of_finished_clone()
+		self.assertEqual(frappe.db.get_value("User", clone_user_id(), ["enabled", "api_key"]), (0, None))
+
+	def test_keeps_the_key_of_a_clone_still_going(self):
+		self.issued_minutes_ago(30)
+		with patch(SERVICE, return_value={"status": "Queued"}):
+			disable_key_of_finished_clone()
+		self.assertEqual(frappe.db.get_value("User", clone_user_id(), "enabled"), 1)
+
+	def test_leaves_a_fresh_key_to_the_start_that_asked_for_it(self):
+		with patch(SERVICE) as service:
+			disable_key_of_finished_clone()
+		service.assert_not_called()
 
 
 class TestConfirmCloneRequest(UnitTestCase):

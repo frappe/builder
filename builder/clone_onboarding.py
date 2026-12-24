@@ -7,7 +7,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import get_email_address
+from frappe.utils import add_to_date, get_email_address, now_datetime
 from frappe.utils.password import remove_encrypted_password
 
 from builder.public_fetch import public_session
@@ -66,6 +66,14 @@ def confirm_clone_request(nonce: str) -> bool:
 		return False
 	frappe.cache.delete_value(key)
 	return True
+
+
+def disable_key_of_finished_clone():
+	"""Hourly, since a clone can finish while nobody has its status open. A key issued in the last few minutes may
+	belong to a start still waiting on the service, so it is left alone."""
+	issued = frappe.db.get_value("User", {"email": CLONE_USER, "api_key": ("is", "set")}, "modified")
+	if issued and issued < add_to_date(now_datetime(), seconds=-NONCE_SECONDS):
+		clone_status()
 
 
 def design_for(look: str) -> dict:
