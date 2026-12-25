@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -209,6 +210,20 @@ class TestBuilderUtils(IntegrationTestCase):
 		rule3 = ColonRule("/test/:name/:id", endpoint="test_endpoint")
 		self.assertEqual(rule3.rule, "/test/<name>/<id>")
 		self.assertEqual(rule3.endpoint, "test_endpoint")
+
+	def test_colon_rule_to_regex(self):
+		def serves(route, path):
+			return bool(re.fullmatch(ColonRule.to_regex(route), path))
+
+		for route in ("blog/:slug", "blog/<slug>"):
+			self.assertTrue(serves(route, "blog/hello world"))
+			self.assertFalse(serves(route, "blog"))
+			self.assertFalse(serves(route, "blog/hello/comments"))
+			self.assertFalse(serves(route, "my/blog/hello"))
+		self.assertTrue(serves("v1.0/:lang/docs/:page", "v1.0/en/docs/setup"))
+		self.assertFalse(serves("v1.0/:lang/docs/:page", "v1x0/en/docs/setup"))
+		# Werkzeug refuses this variable name, so the page is never served
+		self.assertFalse(serves("blog/:my-slug", "blog/hello"))
 
 	def test_clean_data(self):
 		data = {

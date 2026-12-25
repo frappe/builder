@@ -664,6 +664,12 @@ class ColonRule(Rule):
 	def convert_colon_to_brackets(string):
 		return re.sub(r":([a-zA-Z0-9_-]+)", r"<\1>", string)
 
+	@classmethod
+	def to_regex(cls, route):
+		"""Pattern of the paths that `route` serves. As in Werkzeug, a variable stays within one path segment."""
+		parts = re.split(r"<[a-zA-Z_][a-zA-Z0-9_]*>", cls.convert_colon_to_brackets(route))
+		return "[^/]+".join(re.escape(part) for part in parts)
+
 
 def add_composite_index_to_web_page_view():
 	"""
