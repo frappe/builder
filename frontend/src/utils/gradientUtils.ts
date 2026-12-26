@@ -24,7 +24,7 @@ export function parseGradient(gradientStr: string): Gradient | null {
 
 	if (parts[0]) {
 		const firstPart = parts[0].trim();
-		const isAngle = /^(-?\d+(\.\d+)?deg|to\s+(top|bottom|left|right)(\s+(top|bottom|left|right))?)/i.test(firstPart);
+		const isAngle = /^(-?\d+(\.\d+)?(deg|grad|rad|turn)|to\s+(top|bottom|left|right)(\s+(top|bottom|left|right))?)/i.test(firstPart);
 		const isRadialConfig = /^(circle|ellipse|at\s+|closest-side|farthest-side|closest-corner|farthest-corner)/i.test(firstPart);
 
 		if (isAngle || isRadialConfig) {
