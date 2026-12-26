@@ -96,7 +96,7 @@ class BuilderClientScript(StandardFileSync, Document):
 		os.makedirs(os.path.dirname(file_path), exist_ok=True)
 		with open(file_path, "w") as f:
 			script = self.script or ""
-			if script_type == "JavaScript":
+			if script_type == "JavaScript" and "${" not in script:
 				script = jsmin(script, quote_chars="'\"`")
 			if script_type == "CSS":
 				script = compress(script)
