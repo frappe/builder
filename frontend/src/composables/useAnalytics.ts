@@ -44,6 +44,8 @@ export interface CustomDateRange {
 
 export type RouteFilterType = "exact" | "wildcard";
 
+export type PageScope = "all" | "builder";
+
 export interface RouteFilter {
 	value: string;
 	type: RouteFilterType;
@@ -57,6 +59,7 @@ export function useAnalytics({
 	initialRoute = "",
 	initialRouteFilterType = "wildcard",
 	routePersistKey,
+	pageScopePersistKey,
 	extraParams = {},
 	onSuccess,
 }: {
@@ -67,6 +70,7 @@ export function useAnalytics({
 	initialRoute?: string;
 	initialRouteFilterType?: RouteFilterType;
 	routePersistKey?: string;
+	pageScopePersistKey?: string;
 	extraParams?: Record<string, any>;
 	onSuccess?: (res: AnalyticsResponse) => void;
 }) {
@@ -81,6 +85,9 @@ export function useAnalytics({
 	const interval = ref(initialInterval);
 	const route = routePersistKey ? useStorage(routePersistKey, initialRoute) : ref(initialRoute);
 	const routeFilterType = ref<RouteFilterType>(initialRouteFilterType);
+	const pageScope = pageScopePersistKey
+		? useStorage<PageScope>(pageScopePersistKey, "all")
+		: ref<PageScope>("all");
 	const customDateRange = useStorage("builderAnalyticsCustomDateRange", "");
 	const analyticsData = ref<AnalyticsResponse>({
 		total_unique_views: 0,
@@ -363,6 +370,10 @@ export function useAnalytics({
 			params.route_filter_type = routeFilterType.value;
 		}
 
+		if (pageScope.value === "builder") {
+			params.builder_pages_only = true;
+		}
+
 		return params;
 	};
 
@@ -402,7 +413,7 @@ export function useAnalytics({
 	}, 100);
 
 	watch(
-		[range, interval, route, routeFilterType, customDateRange],
+		[range, interval, route, routeFilterType, customDateRange, pageScope],
 		(newValues, oldValues) => {
 			if (newValues[0] !== oldValues?.[0] && newValues[0] !== "custom") {
 				interval.value = "";
@@ -417,6 +428,7 @@ export function useAnalytics({
 		interval,
 		route,
 		customDateRange,
+		pageScope,
 		trackingEnabled,
 		analyticsData,
 		chartConfigWithEvents,

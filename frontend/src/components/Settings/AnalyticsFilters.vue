@@ -8,6 +8,7 @@
 			:allowArbitraryValue="true"
 			:showInputAsOption="true"
 			class="w-44" />
+		<Select v-if="pageScope" size="sm" v-model="modelPageScope" :options="pageScopeOptions" />
 		<Select size="sm" v-model="modelRange" :options="rangeOptions" />
 		<DateRangePicker
 			v-if="modelRange === 'custom'"
@@ -22,6 +23,7 @@
 <script setup lang="ts">
 import { __ } from "@/translation";
 import Autocomplete from "@/components/Controls/Autocomplete.vue";
+import type { PageScope } from "@/composables/useAnalytics";
 import { webPages } from "@/data/webPage";
 import { BuilderPage } from "@/types/doctypes";
 import { filterOptions } from "@/utils/autocompleteOptions";
@@ -46,6 +48,11 @@ const props = defineProps({
 		type: String,
 		default: "",
 	},
+	// left out where the figures are already of a single page
+	pageScope: {
+		type: String as () => PageScope,
+		required: false,
+	},
 	rangeOptions: {
 		type: Array as () => SelectOption[],
 		required: false,
@@ -58,7 +65,12 @@ const props = defineProps({
 		],
 	},
 });
-const emit = defineEmits(["update:range", "update:route", "update:customDateRange"]);
+const emit = defineEmits(["update:range", "update:route", "update:customDateRange", "update:pageScope"]);
+
+const pageScopeOptions: SelectOption[] = [
+	{ label: __("All Pages"), value: "all" },
+	{ label: __("Builder Pages"), value: "builder" },
+];
 
 const modelRange = computed({
 	get: () => props.range,
@@ -89,6 +101,10 @@ const getDefaultDateRange = () => {
 const modelRoute = computed({
 	get: () => props.route,
 	set: (val) => emit("update:route", val),
+});
+const modelPageScope = computed({
+	get: () => props.pageScope,
+	set: (val) => emit("update:pageScope", val),
 });
 // DateRangePicker works with a [from, to] tuple; we persist it as a "from,to" string.
 const customDateRangeValue = computed<DateRangeValue>({

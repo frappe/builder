@@ -6,8 +6,15 @@ import frappe
 import pandas as pd
 from frappe.model.base_document import get_controller
 
+from builder.builder.doctype.builder_page.builder_page import SERVED_PAGE_FILTERS
+from builder.builder.doctype.builder_settings.builder_settings import get_website_user_home_page
+from builder.utils import ColonRule
+
 DUCKDB_TABLE = "web_page_views"
 CLICKS_TABLE = "web_page_clicks"
+# views hold the path as the browser sent it; Frappe serves it decoded and without the slashes around it.
+# TRY, as a visitor can send a path that does not decode
+SERVED_PATH = "TRIM(COALESCE(TRY(url_decode(path)), path), '/ ')"
 
 
 class DuckDBConnection:
@@ -71,13 +78,36 @@ def get_route_filter(route: str | None = None, route_filter_type: str = "wildcar
 		return "path LIKE ?", [f"%{route}%"]
 
 
+def get_builder_pages_filter() -> tuple[str, list]:
+	"""Return a filter clause for the pages Builder serves or has published before, and its bind values."""
+	pages = frappe.get_all(
+		"Builder Page",
+		fields=["route", "dynamic_route"],
+		filters={"route": ["is", "set"]},
+		or_filters={**SERVED_PAGE_FILTERS, "published_at": ["is", "set"]},
+	)
+	routes = [page.route for page in pages if not page.dynamic_route]
+	if get_home_page_route() in routes:
+		routes.append("")  # the site's root
+	patterns = [ColonRule.to_regex(page.route) for page in pages if page.dynamic_route]
+	if not patterns:
+		return f"{SERVED_PATH} = ANY(?)", [routes]
+	return f"({SERVED_PATH} = ANY(?) OR regexp_full_match({SERVED_PATH}, ?))", [routes, "|".join(patterns)]
+
+
+def get_home_page_route() -> str:
+	home_page = get_website_user_home_page() or frappe.db.get_single_value("Website Settings", "home_page")
+	return (home_page or "").strip("/ ")
+
+
 def build_where_clause(
 	route: str | None = None,
 	from_date: str | None = None,
 	to_date: str | None = None,
 	route_filter_type: str = "wildcard",
+	builder_pages_only: bool = False,
 ) -> tuple[str, list]:
-	"""Combine the date and route filters into a single WHERE clause and ordered params."""
+	"""Combine the date, route and Builder pages filters into a single WHERE clause and ordered params."""
 	conditions = []
 	params: list = []
 
@@ -90,6 +120,11 @@ def build_where_clause(
 	if route_clause:
 		conditions.append(route_clause)
 		params += route_params
+
+	if builder_pages_only:
+		pages_clause, pages_params = get_builder_pages_filter()
+		conditions.append(pages_clause)
+		params += pages_params
 
 	where_clause = " AND ".join(conditions) if conditions else "1=1"
 	return where_clause, params
@@ -272,6 +307,7 @@ def get_page_analytics(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	route_filter_type: str = "wildcard",
+	builder_pages_only: bool = False,
 ):
 	"""Get analytics data for a specific page route or all pages"""
 	try:
@@ -280,7 +316,9 @@ def get_page_analytics(
 		if not date_filter:
 			return get_empty_analytics()
 
-		where_clause, params = build_where_clause(route, from_date, to_date, route_filter_type)
+		where_clause, params = build_where_clause(
+			route, from_date, to_date, route_filter_type, builder_pages_only
+		)
 
 		# Use provided interval or default to daily
 		interval = interval or "daily"
@@ -315,9 +353,12 @@ def get_top_pages(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	route_filter_type: str = "wildcard",
+	builder_pages_only: bool = False,
 ):
 	try:
-		inner_clause, params = build_where_clause(route, from_date, to_date, route_filter_type)
+		inner_clause, params = build_where_clause(
+			route, from_date, to_date, route_filter_type, builder_pages_only
+		)
 		where_clause = "" if inner_clause == "1=1" else f"WHERE {inner_clause}"
 
 		with DuckDBConnection(read_only=True) as db:
@@ -342,10 +383,13 @@ def get_top_referrers(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	route_filter_type: str = "wildcard",
+	builder_pages_only: bool = False,
 ):
 	"""Get top referrers from analytics data using SQL for domain extraction"""
 	try:
-		where_clause, params = build_where_clause(route, from_date, to_date, route_filter_type)
+		where_clause, params = build_where_clause(
+			route, from_date, to_date, route_filter_type, builder_pages_only
+		)
 
 		with DuckDBConnection(read_only=True) as db:
 			referrer_query = get_referrer_domain_query(where_clause, 20, table_name)
@@ -363,6 +407,7 @@ def get_overall_analytics(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	route_filter_type: str = "wildcard",
+	builder_pages_only: bool = False,
 ):
 	"""Get overall site analytics with top pages and referrers"""
 	analytics = get_page_analytics(
@@ -372,6 +417,7 @@ def get_overall_analytics(
 		from_date=from_date,
 		to_date=to_date,
 		route_filter_type=route_filter_type,
+		builder_pages_only=builder_pages_only,
 	)
 	analytics["top_pages"] = get_top_pages(
 		table_name=table_name,
@@ -379,6 +425,7 @@ def get_overall_analytics(
 		from_date=from_date,
 		to_date=to_date,
 		route_filter_type=route_filter_type,
+		builder_pages_only=builder_pages_only,
 	)
 	analytics["top_referrers"] = get_top_referrers(
 		table_name=table_name,
@@ -386,6 +433,7 @@ def get_overall_analytics(
 		from_date=from_date,
 		to_date=to_date,
 		route_filter_type=route_filter_type,
+		builder_pages_only=builder_pages_only,
 	)
 	return analytics
 
@@ -419,16 +467,25 @@ def get_page_ctr(
 			return get_empty_ctr()
 
 		where_clause, params = build_where_clause(route, from_date, to_date, route_filter_type)
+		# only Builder pages log clicks, so a rate over several pages leaves out views of other apps' pages
+		is_single_page = bool(route) and route_filter_type == "exact"
+		total_clause, total_params = build_where_clause(
+			route, from_date, to_date, route_filter_type, builder_pages_only=not is_single_page
+		)
 
 		# read-only so this SELECT-only query doesn't take the exclusive write lock and
 		# starve the concurrent get_page_analytics read on the same dashboard load
 		with DuckDBConnection(read_only=True) as db:
 			total_views = (
-				db.execute(f"SELECT COUNT(*) FROM {DUCKDB_TABLE} WHERE {where_clause}", params).fetchone()[0]
+				db.execute(
+					f"SELECT COUNT(*) FROM {DUCKDB_TABLE} WHERE {total_clause}", total_params
+				).fetchone()[0]
 				or 0
 			)
 			total_clicks = (
-				db.execute(f"SELECT COUNT(*) FROM {CLICKS_TABLE} WHERE {where_clause}", params).fetchone()[0]
+				db.execute(
+					f"SELECT COUNT(*) FROM {CLICKS_TABLE} WHERE {total_clause}", total_params
+				).fetchone()[0]
 				or 0
 			)
 

@@ -11,9 +11,11 @@
 						:range="range"
 						:route="route"
 						:customDateRange="customDateRange"
+						:pageScope="pageScope"
 						@update:range="(val) => (range = val)"
 						@update:route="(val) => (route = val)"
-						@update:customDateRange="(val) => (customDateRange = val)" />
+						@update:customDateRange="(val) => (customDateRange = val)"
+						@update:pageScope="(val) => (pageScope = val)" />
 				</template>
 			</AnalyticsOverview>
 			<div class="mt-8 flex flex-col gap-5 md:flex-row md:items-start">
@@ -62,6 +64,7 @@ const {
 	range,
 	route,
 	customDateRange,
+	pageScope,
 	trackingEnabled,
 	analyticsData,
 	chartConfigWithEvents,
@@ -72,5 +75,6 @@ const {
 	apiUrl: "builder.api.get_overall_analytics",
 	initialRange: "last_30_days",
 	routePersistKey: "builderGlobalAnalyticsRoute",
+	pageScopePersistKey: "builderGlobalAnalyticsPageScope",
 });
 </script>
