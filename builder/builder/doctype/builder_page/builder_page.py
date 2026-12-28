@@ -1870,7 +1870,7 @@ def set_fonts_from_html(soup, font_map):
 			if "font-family" in style:
 				font = get_font_family(style.split(":")[1])
 				if font:
-					font_map[font] = {"weights": [400]}
+					font_map.setdefault(font, {"weights": [400]})
 
 
 def extend_block(block, overridden_block):

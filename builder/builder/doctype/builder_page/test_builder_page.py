@@ -2138,6 +2138,25 @@ component.update({
 		self.assertIn("Newsreader", font_map)
 		self.assertIn(700, font_map["Newsreader"]["weights"])
 
+	def test_inline_font_keeps_collected_weights(self):
+		"""A font set on part of a text must not drop the weights and italics other blocks use it in."""
+		from builder.builder.doctype.builder_page.builder_page import get_block_html
+
+		def text(inner_html, styles):
+			return {"element": "p", "innerHTML": inner_html, "baseStyles": styles}
+
+		_, _, font_map, _ = get_block_html(
+			{
+				"element": "div",
+				"originalElement": "body",
+				"children": [
+					text("Heading", {"fontFamily": "Poppins", "fontWeight": "700", "fontStyle": "italic"}),
+					text('<span style="font-family: Poppins">word</span>', {"fontFamily": "Lora"}),
+				],
+			}
+		)
+		self.assertEqual(font_map["Poppins"], {"weights": [700], "italics": [700]})
+
 	def test_intervar_font_skipped(self):
 		"""InterVar should not appear in the font_map — it is loaded via reset.css."""
 		from builder.builder.doctype.builder_page.builder_page import get_block_html
