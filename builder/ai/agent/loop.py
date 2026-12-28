@@ -28,6 +28,7 @@ from builder.ai.agent.events import TurnEvents
 from builder.ai.agent.page.workspace import PageWorkspace
 from builder.ai.agent.pending import PendingAction, request_confirmation
 from builder.ai.agent.registry import ToolContext, ToolRegistry, build_default_registry
+from builder.ai.agent.thinking import RoundThinking
 from builder.ai.agent.workspace import (
 	AgentWorkspace,
 	Card,
@@ -215,6 +216,8 @@ class AgentRunner:
 		# generation taste, and silently swapping a deliberately-picked model is the
 		# surest way to degrade output.
 		self.loop_model = self.model
+		self.keeps_thinking = RoundThinking.kept_for(self.loop_model)
+		self.round_thinking = RoundThinking()
 		# Cache-breakpoint anchors, set by build_messages (see refresh_cache_markers).
 		self.history_end_index = 0
 		self.prompt_index = 0
@@ -508,6 +511,7 @@ class AgentRunner:
 		self.events.clear_text()
 		thinking = self.events.add_step("thinking", status="running")
 		thinking_since: float | None = time.monotonic()
+		self.round_thinking = RoundThinking()
 
 		try:
 			for chunk in stream:
@@ -528,6 +532,7 @@ class AgentRunner:
 				tool_calls = getattr(delta, "tool_calls", None)
 				if reasoning := getattr(delta, "reasoning_content", None):
 					self.events.stream_reasoning(thinking, reasoning)
+				self.round_thinking.read(delta)
 				if thinking_since is not None and (content or tool_calls):
 					self.events.finish_step(thinking, started=thinking_since)
 					thinking_since = None
@@ -612,6 +617,14 @@ class AgentRunner:
 			finish_reason,
 		)
 		return tool_operations, content, raw_tool_calls
+
+	def tool_round_message(self, text: str, raw_tool_calls: list[dict]) -> dict:
+		"""The assistant's side of a tool round, as the next round is sent it, with the round's thinking
+		where the route takes it back (see agent/thinking.py)."""
+		message = {"role": "assistant", "content": text or None, "tool_calls": raw_tool_calls}
+		if self.keeps_thinking and self.round_thinking.blocks:
+			message["thinking_blocks"] = self.round_thinking.blocks
+		return message
 
 	# --- round execution ----------------------------------------------------
 
@@ -943,9 +956,7 @@ class AgentRunner:
 				# conversation, and present_ui persists the timeline with the card.
 				self.commit_round_text(summary_text)
 
-				messages.append(
-					{"role": "assistant", "content": summary_text or None, "tool_calls": raw_tool_calls}
-				)
+				messages.append(self.tool_round_message(summary_text, raw_tool_calls))
 				results = self.run_round(tool_operations)
 				if results is None:
 					return  # terminal card emitted + persisted
