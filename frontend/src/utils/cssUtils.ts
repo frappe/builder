@@ -91,6 +91,13 @@ function parseBackground(cssText: string): BackgroundValue {
 				continue;
 			}
 
+			if (char === "/") {
+				if (current) tokens.push(current);
+				tokens.push("/");
+				current = "";
+				continue;
+			}
+
 			if (char === " " || char === "\t" || char === "\n") {
 				if (current) {
 					tokens.push(current);
